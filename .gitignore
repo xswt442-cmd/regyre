@@ -1,0 +1,52 @@
+# Local scratch / agent handoffs
+/testplace/
+
+# Go build & test output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+*.prof
+coverage.txt
+
+# Frontend / Node.js
+node_modules/
+coverage/
+*.tsbuildinfo
+.playwright-cli/
+
+# Runtime settings and secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# OS and editors
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+.vs/
+
+# Agent-local state
+.claude/
+.codex/
+.cursor/
+.workbuddy/
+.zcode/
+.qoder/
+.aider*
+*.local.md
