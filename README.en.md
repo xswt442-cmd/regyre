@@ -2,7 +2,7 @@
 
 # regyre
 
-regyre is a local workspace for chronicles. The bookshelf reads books from PostgreSQL.
+regyre is a local workspace for creating chronicles and recording sourced baseline events.
 
 ## Start
 
@@ -24,6 +24,10 @@ go run ./cmd/regyre
 The service migrates the database on startup. To run migrations separately, use `go run ./cmd/regyre migrate`.
 
 Open the [local bookshelf](http://127.0.0.1:8080/). For frontend development, run `npm --prefix web run dev` in another terminal and open the [development page](http://127.0.0.1:5173/).
+
+## Read and record
+
+Create a book from the bookshelf, then add events at the end of its history. An event can include a date or version, a source note, and a link. Copy an event link to reopen its book, branch, and event directly. See the [regyre glossary](docs/development/GLOSSARY.en.md) for terminology.
 
 ## Stop
 

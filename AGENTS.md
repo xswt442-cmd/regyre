@@ -17,8 +17,8 @@ Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) when changing dom
 Start the application and its dedicated PostgreSQL instance using the [README](README.en.md).
 
 - Run `git diff --check` for tracked changes and `gofmt -l cmd internal` for Go formatting. The formatter should list no files.
-- Run `go test ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend.
+- Run `go test ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend. Set `REGYRE_TEST_DATABASE_URL` to a dedicated test database to include PostgreSQL integration tests, which migrate it and write test records.
 - Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend.
-- Check the README pair with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md --strict`.
+- Check documentation with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict`.
 
 Verify persistence against PostgreSQL, tool calls with an MCP client, and reading and graph interactions in a browser.
