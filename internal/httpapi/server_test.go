@@ -29,3 +29,31 @@ func TestLocalHostOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestSameOrigin(t *testing.T) {
+	handler := sameOrigin(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		origin string
+		want   int
+	}{
+		{"", http.StatusNoContent},
+		{"http://127.0.0.1:5173", http.StatusNoContent},
+		{"http://127.0.0.1:8080", http.StatusForbidden},
+		{"https://example.test", http.StatusForbidden},
+		{"null", http.StatusForbidden},
+	} {
+		t.Run(tc.origin, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:5173/api/books", nil)
+			if tc.origin != "" {
+				request.Header.Set("Origin", tc.origin)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != tc.want {
+				t.Errorf("status = %d, want %d", response.Code, tc.want)
+			}
+		})
+	}
+}
