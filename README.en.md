@@ -31,6 +31,8 @@ Create a book from the bookshelf, then add events at the end of its history. An 
 
 Fork from any visible event by giving the branch a name and a hypothesis. The child inherits the history through the fork point, and the parent and child can advance independently. An append can include multiple events and explanations of their causal links.
 
+Open the graph from the reader to explore all branches in the book. Solid lines connect predecessors, and dashed lines show causal links. Select an event to see its text, sources, and causal explanations, fork from it, or return to the reader.
+
 ## Connect an external agent
 
 After starting the service, connect from the same machine to `http://127.0.0.1:8080/mcp` over Streamable HTTP. The following command adds regyre to Claude Code. Use the same address and transport in another MCP client.
