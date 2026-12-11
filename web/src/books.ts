@@ -16,6 +16,9 @@ export interface Branch {
   name: string;
   headEventId: string | null;
   baseline: boolean;
+  parentBranchId: string | null;
+  forkEventId: string | null;
+  hypothesis: string;
 }
 
 export interface Source {
@@ -34,9 +37,16 @@ export interface ChronicleEvent {
   kind: string;
 }
 
+export interface CausalEdge {
+  sourceEventId: string;
+  targetEventId: string;
+  explanation: string;
+}
+
 export interface BranchDetail {
   branch: Branch;
   events: ChronicleEvent[];
+  causality: CausalEdge[];
 }
 
 export interface EventInput {
@@ -55,6 +65,41 @@ export interface AppendEventInput {
 export interface AppendEventResult {
   event: ChronicleEvent;
   headEventId: string | null;
+}
+
+export interface BatchEventInput extends EventInput {
+  key: string;
+}
+
+export interface CausalSourceInput {
+  eventId?: string;
+  key?: string;
+}
+
+export interface CausalEdgeInput {
+  source: CausalSourceInput;
+  targetKey: string;
+  explanation: string;
+}
+
+export interface AppendEventsInput {
+  operationId: string;
+  expectedHeadId: string | null;
+  events: BatchEventInput[];
+  causality: CausalEdgeInput[];
+}
+
+export interface AppendEventsResult {
+  events: ChronicleEvent[];
+  eventIds: Record<string, string>;
+  headEventId: string | null;
+  causality: CausalEdge[];
+}
+
+export interface ForkInput {
+  eventId: string;
+  name: string;
+  hypothesis: string;
 }
 
 export class ApiError extends Error {
@@ -121,7 +166,11 @@ function isBranch(value: unknown): value is Branch {
     typeof value.bookId === "string" &&
     typeof value.name === "string" &&
     (value.headEventId === null || typeof value.headEventId === "string") &&
-    typeof value.baseline === "boolean"
+    typeof value.baseline === "boolean" &&
+    (value.parentBranchId === null ||
+      typeof value.parentBranchId === "string") &&
+    (value.forkEventId === null || typeof value.forkEventId === "string") &&
+    typeof value.hypothesis === "string"
   );
 }
 
@@ -152,12 +201,23 @@ function isChronicleEvent(value: unknown): value is ChronicleEvent {
   );
 }
 
+function isCausalEdge(value: unknown): value is CausalEdge {
+  return (
+    isRecord(value) &&
+    typeof value.sourceEventId === "string" &&
+    typeof value.targetEventId === "string" &&
+    typeof value.explanation === "string"
+  );
+}
+
 function isBranchDetail(value: unknown): value is BranchDetail {
   return (
     isRecord(value) &&
     isBranch(value.branch) &&
     Array.isArray(value.events) &&
-    value.events.every(isChronicleEvent)
+    value.events.every(isChronicleEvent) &&
+    Array.isArray(value.causality) &&
+    value.causality.every(isCausalEdge)
   );
 }
 
@@ -166,6 +226,23 @@ function isAppendEventResult(value: unknown): value is AppendEventResult {
     isRecord(value) &&
     isChronicleEvent(value.event) &&
     (value.headEventId === null || typeof value.headEventId === "string")
+  );
+}
+
+function isAppendEventsResult(
+  value: unknown,
+): value is AppendEventsResult {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.events) &&
+    value.events.every(isChronicleEvent) &&
+    isRecord(value.eventIds) &&
+    Object.values(value.eventIds).every(
+      (eventId) => typeof eventId === "string",
+    ) &&
+    (value.headEventId === null || typeof value.headEventId === "string") &&
+    Array.isArray(value.causality) &&
+    value.causality.every(isCausalEdge)
   );
 }
 
@@ -383,6 +460,52 @@ export async function appendEvent(
   return payload;
 }
 
+export async function appendEvents(
+  bookId: string,
+  branchId: string,
+  input: AppendEventsInput,
+): Promise<AppendEventsResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/branches/${encodeURIComponent(branchId)}/events`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isAppendEventsResult(payload)) {
+    throw new Error("保存批次接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function forkBranch(
+  bookId: string,
+  parentBranchId: string,
+  input: ForkInput,
+): Promise<Branch> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/branches/${encodeURIComponent(parentBranchId)}/forks`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isBranch(payload)) {
+    throw new Error("创建分支接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
 export function getRequestErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
@@ -394,6 +517,8 @@ export function getRequestErrorMessage(error: unknown): string {
         return "请求的史书、分支或事件不存在。";
       case "invalid":
         return `提交内容未通过服务端校验。${error.message}`;
+      case "outside_history":
+        return "因果来源不在当前分支或本批事件中。草稿仍在，请修正后重试。";
       case "unavailable":
         return "本地服务暂时不可用。检查服务与数据库连接后重试。";
       case "forbidden":

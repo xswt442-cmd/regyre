@@ -5,20 +5,23 @@ import {
   useRef,
   useState,
 } from "react";
+import EventComposer from "./EventComposer";
 import {
-  ApiError,
   appendEvent,
+  appendEvents,
   fetchBook,
   fetchBranch,
   fetchBranches,
+  forkBranch,
   getRequestErrorMessage,
-  type AppendEventInput,
-  type AppendEventResult,
+  type AppendEventsInput,
+  type AppendEventsResult,
   type BookDetail,
   type Branch,
   type BranchDetail,
-  type EventInput,
-  type Source,
+  type ChronicleEvent,
+  type CausalEdge,
+  type ForkInput,
 } from "./books";
 import {
   AppLink,
@@ -45,53 +48,18 @@ type BranchState =
   | { status: "ready"; detail: BranchDetail }
   | { status: "error"; message: string };
 
-interface SourceDraft {
-  key: string;
-  label: string;
-  url: string;
+interface ForkFieldErrors {
+  name?: string;
+  hypothesis?: string;
 }
 
-interface EventDraft {
-  title: string;
-  body: string;
-  displayTime: string;
-  sources: SourceDraft[];
-}
-
-interface SourceFieldErrors {
-  label?: string;
-  url?: string;
-}
-
-interface EventFieldErrors {
-  title?: string;
-  body?: string;
-  sources: Record<string, SourceFieldErrors>;
-}
-
-interface EventFailure {
-  message: string;
-  canReloadHead: boolean;
-  currentHeadId: string | null;
-}
-
-const emptyDraft: EventDraft = {
-  title: "",
-  body: "",
-  displayTime: "",
-  sources: [],
-};
-
-function createOperationId(): string {
-  return crypto.randomUUID();
-}
-
-function createSourceDraft(): SourceDraft {
-  return {
-    key: crypto.randomUUID(),
-    label: "",
-    url: "",
-  };
+interface ForkFormProps {
+  bookId: string;
+  parentBranchId: string;
+  event: ChronicleEvent;
+  formId: string;
+  onFork: (input: ForkInput) => Promise<void>;
+  onCancel: () => void;
 }
 
 function safeHttpUrl(value: string | undefined): string | null {
@@ -118,242 +86,126 @@ function safeHttpUrl(value: string | undefined): string | null {
 
 function branchLabel(branch: Branch): string {
   const name = branch.name.trim() || "未命名分支";
-  return branch.baseline ? `${name}（基线）` : name;
+  return branch.baseline ? `${name}（基线）` : `${name}（推演）`;
 }
 
-function eventKindLabel(kind: string): string {
-  return kind === "baseline" ? "基线记录" : "推演记录";
+function eventTitle(event: ChronicleEvent): string {
+  return event.title.trim() || "未命名事件";
 }
 
-function normalizedEvent(draft: EventDraft): EventInput {
-  const displayTime = draft.displayTime.trim();
-  const sources: Source[] = draft.sources.map((source) => {
-    const url = source.url.trim();
-
-    if (url) {
-      return {
-        label: source.label.trim(),
-        url,
-      };
-    }
-
-    return {
-      label: source.label.trim(),
-    };
-  });
-
-  if (displayTime) {
-    return {
-      title: draft.title.trim(),
-      body: draft.body.trim(),
-      displayTime,
-      sources,
-    };
+function eventKindLabel(kind: string, baselineBranch: boolean): string {
+  if (kind === "baseline") {
+    return baselineBranch ? "基线记录" : "共享基线";
   }
 
-  return {
-    title: draft.title.trim(),
-    body: draft.body.trim(),
-    sources,
-  };
+  if (kind === "speculation") {
+    return "分叉推测";
+  }
+
+  return "推演记录";
 }
 
-function validateEventDraft(draft: EventDraft): EventFieldErrors {
-  const errors: EventFieldErrors = { sources: {} };
-
-  if (!draft.title.trim()) {
-    errors.title = "请填写事件标题。";
+function branchLineage(
+  branches: Branch[],
+  currentBranch: Branch | undefined,
+): Branch[] {
+  if (!currentBranch) {
+    return [];
   }
 
-  if (!draft.body.trim()) {
-    errors.body = "请填写事件正文。";
-  }
-
-  for (const source of draft.sources) {
-    const sourceErrors: SourceFieldErrors = {};
-
-    if (!source.label.trim()) {
-      sourceErrors.label = "请填写来源说明。";
-    }
-
-    if (source.url.trim() && !safeHttpUrl(source.url.trim())) {
-      sourceErrors.url = "请输入完整的 http 或 https 链接。";
-    }
-
-    if (sourceErrors.label || sourceErrors.url) {
-      errors.sources[source.key] = sourceErrors;
-    }
-  }
-
-  return errors;
-}
-
-function hasEventErrors(errors: EventFieldErrors): boolean {
-  return Boolean(
-    errors.title ||
-      errors.body ||
-      Object.keys(errors.sources).length > 0,
+  const branchesById = new Map(
+    branches.map((branch) => [branch.id, branch]),
   );
+  const lineage: Branch[] = [];
+  const visited = new Set<string>();
+  let cursor: Branch | undefined = currentBranch;
+
+  while (cursor && !visited.has(cursor.id)) {
+    lineage.push(cursor);
+    visited.add(cursor.id);
+    cursor = cursor.parentBranchId
+      ? branchesById.get(cursor.parentBranchId)
+      : undefined;
+  }
+
+  return lineage;
 }
 
-interface EventComposerProps {
-  branch: Branch;
-  expectedHeadId: string | null;
-  onAppend: (input: AppendEventInput) => Promise<AppendEventResult>;
-  onReloadHead: () => Promise<void>;
+function mergeCausality(
+  current: CausalEdge[],
+  next: CausalEdge[],
+): CausalEdge[] {
+  const edges = new Map<string, CausalEdge>();
+
+  for (const edge of [...current, ...next]) {
+    edges.set(
+      `${edge.sourceEventId}\u0000${edge.targetEventId}\u0000${edge.explanation}`,
+      edge,
+    );
+  }
+
+  return [...edges.values()];
 }
 
-function EventComposer({
-  branch,
-  expectedHeadId,
-  onAppend,
-  onReloadHead,
-}: EventComposerProps) {
+function ForkForm({
+  bookId,
+  parentBranchId,
+  event,
+  formId,
+  onFork,
+  onCancel,
+}: ForkFormProps) {
   const baseId = useId();
   const submitRef = useRef(false);
-  const operationRef = useRef<{
-    id: string;
-    payloadKey: string | null;
-  }>({
-    id: createOperationId(),
-    payloadKey: null,
-  });
-  const [draft, setDraft] = useState<EventDraft>(emptyDraft);
-  const [errors, setErrors] = useState<EventFieldErrors>({ sources: {} });
-  const [failure, setFailure] = useState<EventFailure | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [hypothesis, setHypothesis] = useState("");
+  const [errors, setErrors] = useState<ForkFieldErrors>({});
+  const [requestError, setRequestError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [reloading, setReloading] = useState(false);
 
-  const titleId = `${baseId}-title`;
-  const bodyId = `${baseId}-body`;
-  const displayTimeId = `${baseId}-display-time`;
-  const titleErrorId = `${baseId}-title-error`;
-  const bodyErrorId = `${baseId}-body-error`;
-
-  function updateSource(
-    key: string,
-    patch: Partial<Pick<SourceDraft, "label" | "url">>,
-  ): void {
-    setDraft((current) => ({
-      ...current,
-      sources: current.sources.map((source) =>
-        source.key === key ? { ...source, ...patch } : source,
-      ),
-    }));
-    setErrors((current) => {
-      const nextSources = { ...current.sources };
-      delete nextSources[key];
-      return { ...current, sources: nextSources };
-    });
-    setFailure(null);
-    setStatus(null);
-  }
-
-  function addSource(): void {
-    setDraft((current) => ({
-      ...current,
-      sources: [...current.sources, createSourceDraft()],
-    }));
-    setFailure(null);
-    setStatus(null);
-  }
-
-  function removeSource(key: string): void {
-    setDraft((current) => ({
-      ...current,
-      sources: current.sources.filter((source) => source.key !== key),
-    }));
-    setErrors((current) => {
-      const nextSources = { ...current.sources };
-      delete nextSources[key];
-      return { ...current, sources: nextSources };
-    });
-    setFailure(null);
-    setStatus(null);
-  }
-
-  async function reloadHead(): Promise<void> {
-    if (reloading) {
-      return;
-    }
-
-    setReloading(true);
-    setFailure(null);
-
-    try {
-      await onReloadHead();
-      setStatus("已读取最新末尾。草稿仍在，可以再次保存。");
-    } catch (error) {
-      setFailure({
-        message: getRequestErrorMessage(error),
-        canReloadHead: false,
-        currentHeadId: null,
-      });
-    } finally {
-      setReloading(false);
-    }
-  }
+  const nameId = `${baseId}-name`;
+  const hypothesisId = `${baseId}-hypothesis`;
+  const nameErrorId = `${baseId}-name-error`;
+  const hypothesisErrorId = `${baseId}-hypothesis-error`;
+  const title = eventTitle(event);
 
   async function handleSubmit(
-    event: FormEvent<HTMLFormElement>,
+    submitEvent: FormEvent<HTMLFormElement>,
   ): Promise<void> {
-    event.preventDefault();
+    submitEvent.preventDefault();
 
     if (submitRef.current) {
       return;
     }
 
-    const nextErrors = validateEventDraft(draft);
-    setErrors(nextErrors);
-    setFailure(null);
-    setStatus(null);
+    const nextErrors: ForkFieldErrors = {};
 
-    if (hasEventErrors(nextErrors)) {
-      return;
+    if (!name.trim()) {
+      nextErrors.name = "请填写分支名称。";
     }
 
-    const input = normalizedEvent(draft);
-    const payloadKey = JSON.stringify({
-      expectedHeadId,
-      event: input,
-    });
+    if (!hypothesis.trim()) {
+      nextErrors.hypothesis = "请填写改变的条件。";
+    }
 
-    if (operationRef.current.payloadKey !== payloadKey) {
-      operationRef.current = {
-        id: createOperationId(),
-        payloadKey,
-      };
+    setErrors(nextErrors);
+    setRequestError(null);
+
+    if (nextErrors.name || nextErrors.hypothesis) {
+      return;
     }
 
     submitRef.current = true;
     setSubmitting(true);
 
     try {
-      await onAppend({
-        operationId: operationRef.current.id,
-        expectedHeadId,
-        event: input,
+      await onFork({
+        eventId: event.id,
+        name: name.trim(),
+        hypothesis: hypothesis.trim(),
       });
-      setDraft(emptyDraft);
-      setErrors({ sources: {} });
-      setStatus("事件已保存到当前分支末尾。");
-      operationRef.current = {
-        id: createOperationId(),
-        payloadKey: null,
-      };
     } catch (error) {
-      const isHeadConflict =
-        error instanceof ApiError &&
-        error.code === "conflict" &&
-        error.currentHeadId !== null;
-
-      setFailure({
-        message: getRequestErrorMessage(error),
-        canReloadHead: isHeadConflict,
-        currentHeadId:
-          error instanceof ApiError ? error.currentHeadId : null,
-      });
+      setRequestError(getRequestErrorMessage(error));
     } finally {
       submitRef.current = false;
       setSubmitting(false);
@@ -361,233 +213,113 @@ function EventComposer({
   }
 
   return (
-    <section className="composer" aria-labelledby="composer-title">
-      <header className="composer__header">
-        <h2 id="composer-title">继续写</h2>
+    <section
+      className="fork-form"
+      id={formId}
+      aria-labelledby={`${formId}-title`}
+    >
+      <header className="fork-form__header">
+        <h4 id={`${formId}-title`}>从《{title}》分叉</h4>
         <p>
-          保存到 <strong>{branchLabel(branch)}</strong> 的当前末尾。
+          分叉点{" "}
+          <AppLink
+            href={bookPath(bookId, parentBranchId, event.id)}
+            aria-label={`打开分叉点《${title}》`}
+          >
+            《{title}》
+          </AppLink>{" "}
+          <code>{event.id}</code>
         </p>
       </header>
 
       <form
-        className="event-form"
-        name="event-composer"
+        className="fork-form__fields"
         onSubmit={handleSubmit}
-        aria-labelledby="composer-title"
+        aria-labelledby={`${formId}-title`}
         aria-busy={submitting}
         noValidate
       >
         <div className="field">
-          <label htmlFor={titleId}>事件标题</label>
+          <label htmlFor={nameId}>分支名称</label>
           <input
             className="input"
-            id={titleId}
-            name="event-title"
-            value={draft.title}
-            onChange={(event) => {
-              setDraft((current) => ({
+            id={nameId}
+            name="fork-name"
+            value={name}
+            onChange={(changeEvent) => {
+              setName(changeEvent.target.value);
+              setErrors((current) => ({
                 ...current,
-                title: event.target.value,
+                name: undefined,
               }));
-              setErrors((current) => ({ ...current, title: undefined }));
-              setFailure(null);
-              setStatus(null);
+              setRequestError(null);
             }}
-            aria-invalid={Boolean(errors.title)}
-            aria-describedby={errors.title ? titleErrorId : undefined}
+            aria-invalid={Boolean(errors.name)}
+            aria-describedby={errors.name ? nameErrorId : undefined}
             autoComplete="off"
+            autoFocus
             disabled={submitting}
           />
-          {errors.title && (
-            <p className="field-error" id={titleErrorId}>
-              {errors.title}
+          {errors.name && (
+            <p className="field-error" id={nameErrorId}>
+              {errors.name}
             </p>
           )}
         </div>
 
         <div className="field">
-          <label htmlFor={bodyId}>事件正文</label>
+          <label htmlFor={hypothesisId}>分叉假设</label>
           <textarea
-            className="textarea"
-            id={bodyId}
-            name="event-body"
-            value={draft.body}
-            onChange={(event) => {
-              setDraft((current) => ({
+            className="textarea textarea--short"
+            id={hypothesisId}
+            name="fork-hypothesis"
+            value={hypothesis}
+            onChange={(changeEvent) => {
+              setHypothesis(changeEvent.target.value);
+              setErrors((current) => ({
                 ...current,
-                body: event.target.value,
+                hypothesis: undefined,
               }));
-              setErrors((current) => ({ ...current, body: undefined }));
-              setFailure(null);
-              setStatus(null);
+              setRequestError(null);
             }}
-            aria-invalid={Boolean(errors.body)}
-            aria-describedby={errors.body ? bodyErrorId : undefined}
-            rows={8}
+            aria-invalid={Boolean(errors.hypothesis)}
+            aria-describedby={
+              errors.hypothesis ? hypothesisErrorId : undefined
+            }
+            placeholder="例如：如果这一版推迟扩展接口会怎样"
+            rows={4}
             disabled={submitting}
           />
-          {errors.body && (
-            <p className="field-error" id={bodyErrorId}>
-              {errors.body}
+          {errors.hypothesis && (
+            <p className="field-error" id={hypothesisErrorId}>
+              {errors.hypothesis}
             </p>
           )}
         </div>
 
-        <div className="field">
-          <label htmlFor={displayTimeId}>日期或版本</label>
-          <input
-            className="input"
-            id={displayTimeId}
-            name="display-time"
-            value={draft.displayTime}
-            onChange={(event) => {
-              setDraft((current) => ({
-                ...current,
-                displayTime: event.target.value,
-              }));
-              setFailure(null);
-              setStatus(null);
-            }}
-            placeholder="例如：约 1840 年、v2.1"
-            autoComplete="off"
-            disabled={submitting}
-          />
-          <p className="field-hint">
-            可选。按资料原样填写，不必是精确日期。
+        {requestError && (
+          <p className="status-message status-message--error" role="alert">
+            {requestError}
           </p>
-        </div>
+        )}
 
-        <fieldset className="source-editor">
-          <legend>资料来源</legend>
-          <p className="field-hint">
-            可暂不附来源。阅读页会明确标出无来源记录。
-          </p>
-
-          {draft.sources.map((source, index) => {
-            const sourceErrors = errors.sources[source.key];
-            const labelId = `${baseId}-source-label-${source.key}`;
-            const urlId = `${baseId}-source-url-${source.key}`;
-            const labelErrorId = `${baseId}-source-label-error-${source.key}`;
-            const urlErrorId = `${baseId}-source-url-error-${source.key}`;
-
-            return (
-              <div className="source-row" key={source.key}>
-                <div className="source-row__header">
-                  <span className="source-row__number">来源 {index + 1}</span>
-                  <button
-                    className="text-button"
-                    type="button"
-                    onClick={() => removeSource(source.key)}
-                    aria-label={`删除第 ${index + 1} 条来源`}
-                    disabled={submitting}
-                  >
-                    删除
-                  </button>
-                </div>
-
-                <div className="field">
-                  <label htmlFor={labelId}>来源说明</label>
-                  <input
-                    className="input"
-                    id={labelId}
-                    name={`source-label-${index}`}
-                    value={source.label}
-                    onChange={(event) =>
-                      updateSource(source.key, {
-                        label: event.target.value,
-                      })
-                    }
-                    aria-invalid={Boolean(sourceErrors?.label)}
-                    aria-describedby={
-                      sourceErrors?.label ? labelErrorId : undefined
-                    }
-                    placeholder="例如：馆藏档案编号、访谈或文章"
-                    autoComplete="off"
-                    disabled={submitting}
-                  />
-                  {sourceErrors?.label && (
-                    <p className="field-error" id={labelErrorId}>
-                      {sourceErrors.label}
-                    </p>
-                  )}
-                </div>
-
-                <div className="field">
-                  <label htmlFor={urlId}>来源链接</label>
-                  <input
-                    className="input"
-                    id={urlId}
-                    name={`source-url-${index}`}
-                    type="url"
-                    value={source.url}
-                    onChange={(event) =>
-                      updateSource(source.key, {
-                        url: event.target.value,
-                      })
-                    }
-                    aria-invalid={Boolean(sourceErrors?.url)}
-                    aria-describedby={
-                      sourceErrors?.url ? urlErrorId : undefined
-                    }
-                    placeholder="https://"
-                    inputMode="url"
-                    autoComplete="url"
-                    disabled={submitting}
-                  />
-                  {sourceErrors?.url && (
-                    <p className="field-error" id={urlErrorId}>
-                      {sourceErrors.url}
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-
+        <div className="fork-form__actions">
           <button
-            className="button button--secondary"
-            type="button"
-            onClick={addSource}
+            className="button button--primary"
+            type="submit"
             disabled={submitting}
           >
-            添加来源
+            {submitting ? "正在创建…" : "创建分支"}
           </button>
-        </fieldset>
-
-        {failure && (
-          <div className="status-message status-message--error" role="alert">
-            <p>{failure.message}</p>
-            {failure.currentHeadId && (
-              <p className="status-message__detail">
-                服务端当前末尾：<code>{failure.currentHeadId}</code>
-              </p>
-            )}
-            {failure.canReloadHead && (
-              <button
-                className="button button--secondary"
-                type="button"
-                onClick={reloadHead}
-                disabled={reloading || submitting}
-              >
-                {reloading ? "正在读取…" : "读取最新末尾"}
-              </button>
-            )}
-          </div>
-        )}
-
-        {status && (
-          <p className="status-message status-message--success" role="status">
-            {status}
-          </p>
-        )}
-
-        <button
-          className="button button--primary button--full"
-          type="submit"
-          disabled={submitting}
-        >
-          {submitting ? "正在保存…" : "保存事件"}
-        </button>
+          <button
+            className="button button--quiet"
+            type="button"
+            onClick={onCancel}
+            disabled={submitting}
+          >
+            取消分叉
+          </button>
+        </div>
       </form>
     </section>
   );
@@ -640,6 +372,7 @@ export default function ReaderPage({
   });
   const [notice, setNotice] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
+  const [forkEventId, setForkEventId] = useState<string | null>(null);
 
   const readyBook = bookState.status === "ready" ? bookState.book : null;
   const branches = bookState.status === "ready" ? bookState.branches : [];
@@ -653,8 +386,12 @@ export default function ReaderPage({
     : undefined;
   const effectiveBranch = requestedBranch ?? fallbackBranch;
   const effectiveBranchId = effectiveBranch?.id ?? null;
-  const readyBranch =
+  const loadedBranch =
     branchState.status === "ready" ? branchState.detail : null;
+  const readyBranch =
+    loadedBranch && loadedBranch.branch.id === effectiveBranchId
+      ? loadedBranch
+      : null;
   const selectedEventId = readyBranch
     ? (eventParam &&
         readyBranch.events.some((event) => event.id === eventParam)
@@ -663,6 +400,20 @@ export default function ReaderPage({
           readyBranch.events.at(-1)?.id ??
           null)
     : eventParam;
+
+  const currentBranch =
+    readyBranch?.branch ?? requestedBranch ?? fallbackBranch;
+  const lineage = branchLineage(branches, currentBranch);
+  const currentHypothesis = currentBranch?.hypothesis.trim() ?? "";
+  const ancestorHypotheses = lineage.slice(1).filter(
+    (branch) => branch.hypothesis.trim(),
+  );
+  const branchById = new Map(
+    branches.map((branch) => [branch.id, branch]),
+  );
+  const eventById = new Map(
+    readyBranch?.events.map((event) => [event.id, event]) ?? [],
+  );
 
   const bookTitle =
     readyBook?.title.trim() || (readyBook ? "未命名史书" : "正在打开史书");
@@ -680,6 +431,7 @@ export default function ReaderPage({
     setBookState({ status: "loading" });
     setBranchState({ status: "idle" });
     setNotice(null);
+    setForkEventId(null);
 
     Promise.all([
       fetchBook(bookId, controller.signal),
@@ -739,9 +491,7 @@ export default function ReaderPage({
       return;
     }
 
-    if (
-      bookState.branches.some((branch) => branch.id === branchParam)
-    ) {
+    if (bookState.branches.some((branch) => branch.id === branchParam)) {
       return;
     }
 
@@ -773,9 +523,14 @@ export default function ReaderPage({
 
     const controller = new AbortController();
     setBranchState({ status: "loading" });
+    setForkEventId(null);
 
     fetchBranch(bookId, effectiveBranchId, controller.signal)
       .then((detail) => {
+        if (detail.branch.id !== effectiveBranchId) {
+          return;
+        }
+
         setBranchState({ status: "ready", detail });
         setBookState((current) => {
           if (current.status !== "ready") {
@@ -812,6 +567,11 @@ export default function ReaderPage({
     }
 
     const detail = branchState.detail;
+
+    if (detail.branch.id !== effectiveBranchId) {
+      return;
+    }
+
     const eventExists =
       eventParam !== null &&
       detail.events.some((event) => event.id === eventParam);
@@ -830,10 +590,14 @@ export default function ReaderPage({
         replace: true,
       });
     }
-  }, [bookId, branchState, eventParam]);
+  }, [bookId, branchState, effectiveBranchId, eventParam]);
 
   useEffect(() => {
-    if (!eventParam || branchState.status !== "ready") {
+    if (
+      !eventParam ||
+      !readyBranch ||
+      !readyBranch.events.some((event) => event.id === eventParam)
+    ) {
       return;
     }
 
@@ -846,7 +610,7 @@ export default function ReaderPage({
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [eventParam, branchState.status]);
+  }, [eventParam, readyBranch]);
 
   useEffect(() => {
     if (!copyMessage) {
@@ -863,9 +627,9 @@ export default function ReaderPage({
   }, [copyMessage]);
 
   function handleBranchChange(nextBranchId: string): void {
-    const branch = branches.find((item) => item.id === nextBranchId);
     setNotice(null);
-    navigate(bookPath(bookId, nextBranchId, branch?.headEventId));
+    setForkEventId(null);
+    navigate(bookPath(bookId, nextBranchId));
   }
 
   async function copyEventLink(eventId: string | null): Promise<void> {
@@ -924,36 +688,109 @@ export default function ReaderPage({
   }
 
   async function appendToCurrentBranch(
-    input: AppendEventInput,
-  ): Promise<AppendEventResult> {
+    input: AppendEventsInput,
+  ): Promise<AppendEventsResult> {
     if (!readyBranch) {
       throw new Error("当前分支尚未读取完成。");
     }
 
-    const result = await appendEvent(
-      bookId,
-      readyBranch.branch.id,
-      input,
-    );
-    const nextEvents = readyBranch.events.some(
-      (item) => item.id === result.event.id,
-    )
-      ? readyBranch.events
-      : [...readyBranch.events, result.event];
+    let result: AppendEventsResult;
+
+    if (input.events.length === 1 && input.causality.length === 0) {
+      const [event] = input.events;
+
+      if (!event) {
+        throw new Error("续写请求缺少事件。");
+      }
+
+      const legacyResult = await appendEvent(bookId, readyBranch.branch.id, {
+        operationId: input.operationId,
+        expectedHeadId: input.expectedHeadId,
+        event: {
+          title: event.title,
+          body: event.body,
+          displayTime: event.displayTime,
+          sources: event.sources,
+        },
+      });
+      result = {
+        events: [legacyResult.event],
+        eventIds: { [event.key]: legacyResult.event.id },
+        headEventId: legacyResult.headEventId,
+        causality: [],
+      };
+    } else {
+      result = await appendEvents(bookId, readyBranch.branch.id, input);
+    }
+
+    const nextEvents = [...readyBranch.events];
+
+    for (const event of result.events) {
+      if (!nextEvents.some((item) => item.id === event.id)) {
+        nextEvents.push(event);
+      }
+    }
+
     const nextDetail: BranchDetail = {
       branch: {
         ...readyBranch.branch,
         headEventId: result.headEventId,
       },
       events: nextEvents,
+      causality: mergeCausality(
+        readyBranch.causality,
+        result.causality,
+      ),
     };
+    const targetEventId =
+      result.headEventId ??
+      result.events.at(-1)?.id ??
+      readyBranch.branch.headEventId;
 
     setBranchState({ status: "ready", detail: nextDetail });
     updateBranchMetadata(nextDetail);
-    saveLastLocation(bookId, nextDetail.branch.id, result.event.id);
-    navigate(bookPath(bookId, nextDetail.branch.id, result.event.id));
+    saveLastLocation(bookId, nextDetail.branch.id, targetEventId);
+    navigate(bookPath(bookId, nextDetail.branch.id, targetEventId));
 
     return result;
+  }
+
+  async function createBranch(input: ForkInput): Promise<void> {
+    if (!readyBranch) {
+      throw new Error("当前分支尚未读取完成。");
+    }
+
+    const branch = await forkBranch(
+      bookId,
+      readyBranch.branch.id,
+      input,
+    );
+
+    setBookState((current) => {
+      if (current.status !== "ready") {
+        return current;
+      }
+
+      const branchExists = current.branches.some(
+        (item) => item.id === branch.id,
+      );
+
+      return {
+        ...current,
+        branches: branchExists
+          ? current.branches.map((item) =>
+              item.id === branch.id ? branch : item,
+            )
+          : [...current.branches, branch],
+      };
+    });
+    setForkEventId(null);
+    setNotice(
+      `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
+    );
+    navigate(
+      bookPath(bookId, branch.id, branch.headEventId ?? input.eventId),
+    );
   }
 
   if (bookState.status === "loading") {
@@ -990,8 +827,6 @@ export default function ReaderPage({
 
   const book = bookState.book;
   const description = book.description.trim() || "暂无介绍。";
-  const currentBranch =
-    readyBranch?.branch ?? requestedBranch ?? fallbackBranch;
 
   return (
     <main className="page page--reader" id="main-content">
@@ -1050,6 +885,65 @@ export default function ReaderPage({
         </p>
       )}
 
+      {currentBranch && (
+        <section
+          className={`branch-context ${
+            currentBranch.baseline
+              ? "branch-context--baseline"
+              : "branch-context--speculation"
+          }`}
+          aria-labelledby="branch-context-title"
+        >
+          <div className="branch-context__identity">
+            <p className="branch-context__label">
+              {currentBranch.baseline ? "当前基线" : "当前推演"}
+            </p>
+            <h2 id="branch-context-title">
+              {currentBranch.name.trim() || "未命名分支"}
+            </h2>
+          </div>
+
+          {currentHypothesis ? (
+            <div className="branch-context__hypothesis">
+              <h3>当前假设</h3>
+              <p>{currentHypothesis}</p>
+            </div>
+          ) : (
+            <p className="branch-context__baseline-copy">
+              沿已记录事件继续阅读和续写。
+            </p>
+          )}
+
+          {ancestorHypotheses.length > 0 && (
+            <details className="ancestor-hypotheses">
+              <summary>祖先假设（{ancestorHypotheses.length}）</summary>
+              <ol>
+                {ancestorHypotheses.map((branch) => {
+                  const parent = branch.parentBranchId
+                    ? branchById.get(branch.parentBranchId)
+                    : undefined;
+                  const forkEvent = branch.forkEventId
+                    ? eventById.get(branch.forkEventId)
+                    : undefined;
+                  const context =
+                    forkEvent?.title.trim() ||
+                    parent?.name.trim() ||
+                    "分叉点";
+
+                  return (
+                    <li key={branch.id}>
+                      <strong>{branch.name.trim() || "未命名分支"}</strong>
+                      <span>在《{context}》处</span>
+                      <p>{branch.hypothesis.trim()}</p>
+                    </li>
+                  );
+                })}
+              </ol>
+            </details>
+          )}
+        </section>
+      )}
+
       <div className="reader-layout">
         <section className="chronicle" aria-labelledby="chronicle-title">
           <header className="chronicle__header">
@@ -1103,19 +997,48 @@ export default function ReaderPage({
             <ol className="event-list">
               {readyBranch.events.map((event) => {
                 const isSelected = event.id === selectedEventId;
-                const eventTitle = event.title.trim() || "未命名事件";
+                const title = eventTitle(event);
+                const isSpeculation = event.kind === "speculation";
+                const forkFormId = `fork-${event.id}`;
+                const forkHypothesis =
+                  readyBranch.branch.forkEventId === event.id
+                    ? readyBranch.branch.hypothesis.trim()
+                    : "";
+                const relatedCausality = readyBranch.causality.filter(
+                  (edge) =>
+                    edge.sourceEventId === event.id ||
+                    edge.targetEventId === event.id,
+                );
+                const eventClasses = [
+                  "event-item",
+                  isSelected ? "event-item--selected" : "",
+                  isSpeculation
+                    ? "event-item--speculation"
+                    : "event-item--baseline",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
 
                 return (
                   <li
-                    className={`event-item${isSelected ? " event-item--selected" : ""}`}
+                    className={eventClasses}
                     id={`event-${event.id}`}
                     key={event.id}
                   >
                     <article>
                       <header className="event-heading">
                         <div className="event-heading__main">
-                          <p className="event-kind">
-                            {eventKindLabel(event.kind)}
+                          <p
+                            className={`event-kind ${
+                              isSpeculation
+                                ? "event-kind--speculation"
+                                : "event-kind--baseline"
+                            }`}
+                          >
+                            {eventKindLabel(
+                              event.kind,
+                              readyBranch.branch.baseline,
+                            )}
                           </p>
                           <h3>
                             <AppLink
@@ -1129,7 +1052,7 @@ export default function ReaderPage({
                                 isSelected ? "location" : undefined
                               }
                             >
-                              {eventTitle}
+                              {title}
                             </AppLink>
                           </h3>
                         </div>
@@ -1142,12 +1065,78 @@ export default function ReaderPage({
 
                       <p className="event-body">{event.body}</p>
 
+                      {forkHypothesis && (
+                        <section
+                          className="event-hypothesis"
+                          aria-labelledby={`fork-hypothesis-${event.id}`}
+                        >
+                          <h4 id={`fork-hypothesis-${event.id}`}>分叉假设</h4>
+                          <p>{forkHypothesis}</p>
+                        </section>
+                      )}
+
+                      {relatedCausality.length > 0 && (
+                        <section
+                          className="event-causality"
+                          aria-label={`《${title}》的因果关系`}
+                        >
+                          <h4>因果关系</h4>
+                          <ul>
+                            {relatedCausality.map((edge) => {
+                              const source = eventById.get(
+                                edge.sourceEventId,
+                              );
+                              const target = eventById.get(
+                                edge.targetEventId,
+                              );
+
+                              return (
+                                <li
+                                  key={`${edge.sourceEventId}-${edge.targetEventId}-${edge.explanation}`}
+                                >
+                                  <p className="causal-path">
+                                    {source ? (
+                                      <AppLink
+                                        href={bookPath(
+                                          bookId,
+                                          readyBranch.branch.id,
+                                          source.id,
+                                        )}
+                                      >
+                                        《{eventTitle(source)}》
+                                      </AppLink>
+                                    ) : (
+                                      <span>{edge.sourceEventId}</span>
+                                    )}
+                                    <span aria-hidden="true">→</span>
+                                    {target ? (
+                                      <AppLink
+                                        href={bookPath(
+                                          bookId,
+                                          readyBranch.branch.id,
+                                          target.id,
+                                        )}
+                                      >
+                                        《{eventTitle(target)}》
+                                      </AppLink>
+                                    ) : (
+                                      <span>{edge.targetEventId}</span>
+                                    )}
+                                  </p>
+                                  <p>{edge.explanation}</p>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </section>
+                      )}
+
                       <footer className="event-footer">
                         <div>
                           {event.sources.length > 0 ? (
                             <ul
                               className="source-list"
-                              aria-label={`《${eventTitle}》的资料来源`}
+                              aria-label={`《${title}》的资料来源`}
                             >
                               {event.sources.map((source, sourceIndex) => {
                                 const href = safeHttpUrl(source.url);
@@ -1178,15 +1167,46 @@ export default function ReaderPage({
                             <p className="source-empty">未附来源</p>
                           )}
                         </div>
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() => copyEventLink(event.id)}
-                          aria-label={`复制《${eventTitle}》链接`}
-                        >
-                          复制链接
-                        </button>
+                        <div className="event-actions">
+                          <button
+                            className="text-button"
+                            type="button"
+                            onClick={() => copyEventLink(event.id)}
+                            aria-label={`复制《${title}》链接`}
+                          >
+                            复制链接
+                          </button>
+                          <button
+                            className="text-button"
+                            type="button"
+                            onClick={() =>
+                              setForkEventId((current) =>
+                                current === event.id ? null : event.id,
+                              )
+                            }
+                            aria-label={`从《${title}》分叉`}
+                            aria-expanded={forkEventId === event.id}
+                            aria-controls={
+                              forkEventId === event.id
+                                ? forkFormId
+                                : undefined
+                            }
+                          >
+                            从此事件分叉
+                          </button>
+                        </div>
                       </footer>
+
+                      {forkEventId === event.id && (
+                        <ForkForm
+                          bookId={bookId}
+                          parentBranchId={readyBranch.branch.id}
+                          event={event}
+                          formId={forkFormId}
+                          onFork={createBranch}
+                          onCancel={() => setForkEventId(null)}
+                        />
+                      )}
                     </article>
                   </li>
                 );
@@ -1200,6 +1220,7 @@ export default function ReaderPage({
             <EventComposer
               key={readyBranch.branch.id}
               branch={readyBranch.branch}
+              visibleEvents={readyBranch.events}
               expectedHeadId={readyBranch.branch.headEventId}
               onAppend={appendToCurrentBranch}
               onReloadHead={reloadCurrentBranch}
