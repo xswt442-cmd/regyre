@@ -18,7 +18,7 @@ The creation of a child branch at a visible event in its parent. That event is t
 
 **Hypothesis**
 
-The condition under which a child branch explores what follows its fork point.
+The condition under which a child branch explores what follows its fork point. It applies when the current visible history includes that fork point.
 
 **Event**
 

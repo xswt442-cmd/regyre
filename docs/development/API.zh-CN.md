@@ -87,12 +87,20 @@ CausalEdge {
   sourceEventId, targetEventId, explanation: string
 }
 
-History { branch: Branch, events: Event[], causality: CausalEdge[] }
+BranchHypothesis { branchId, branchName, forkEventId, hypothesis: string }
+
+History {
+  branch: Branch
+  events: Event[]
+  causality: CausalEdge[]
+  activeHypotheses: BranchHypothesis[]
+}
 
 BranchContext {
   book: Book
   branch: Branch
   lineage: Branch[]
+  activeHypotheses: BranchHypothesis[]
   snapshotHeadId: string | null
   events: Event[]
   causality: CausalEdge[]
@@ -177,6 +185,8 @@ BatchResult {
 分页从根向末尾返回事件。响应中的 `nextAfterEventId` 是下一页游标。没有下一页时该字段为 `null`。
 
 响应中的 `branch.headEventId` 和 `lineage` 末端固定到 `snapshotHeadId`。分页因果边只包含本页或 `selectedEvent` 的目标，来源可以是快照中任一可见事件。
+
+`lineage` 记录分支的创建来源。`activeHypotheses` 按分支创建顺序列出分叉点在可见历史中的假设，覆盖整个快照。分叉点在快照之外时，`branch` 和 `lineage` 中对应的 `hypothesis` 为空字符串。正文接口也返回 `activeHypotheses`，以当前末尾为准。
 
 ## HTTP 错误
 

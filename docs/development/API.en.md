@@ -87,12 +87,20 @@ CausalEdge {
   sourceEventId, targetEventId, explanation: string
 }
 
-History { branch: Branch, events: Event[], causality: CausalEdge[] }
+BranchHypothesis { branchId, branchName, forkEventId, hypothesis: string }
+
+History {
+  branch: Branch
+  events: Event[]
+  causality: CausalEdge[]
+  activeHypotheses: BranchHypothesis[]
+}
 
 BranchContext {
   book: Book
   branch: Branch
   lineage: Branch[]
+  activeHypotheses: BranchHypothesis[]
   snapshotHeadId: string | null
   events: Event[]
   causality: CausalEdge[]
@@ -177,6 +185,8 @@ The batch writes events, causal links, the new head, and the operation record in
 Pages return events from root to head. `nextAfterEventId` is the cursor for the next page and is `null` when no page remains.
 
 The returned `branch.headEventId` and final `lineage` entry are pinned to `snapshotHeadId`. Paginated causal links have targets in the page or `selectedEvent`. A source can be any visible event in the snapshot.
+
+`lineage` records how the branch was created. `activeHypotheses` lists hypotheses whose fork points are visible anywhere in the snapshot, in branch creation order. For fork points outside the snapshot, the corresponding `hypothesis` in `branch` and `lineage` is an empty string. The history endpoint also returns `activeHypotheses`, using the current head.
 
 ## HTTP errors
 

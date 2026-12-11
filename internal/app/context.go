@@ -216,6 +216,19 @@ func (s *Service) ReadContext(
 			result.Lineage[len(result.Lineage)-1].HeadEventID = result.SnapshotHeadID
 		}
 	}
+	var visibleForHypotheses map[string]struct{}
+	if result.SnapshotHeadID != nil && result.Branch.ParentBranchID != nil {
+		visibleForHypotheses, err = loadVisibleEventIDs(ctx, tx, *result.SnapshotHeadID)
+		if err != nil {
+			return BranchContext{}, err
+		}
+	}
+	result.ActiveHypotheses = scopeHypotheses(result.Lineage, visibleForHypotheses)
+	if result.Branch.ForkEventID != nil {
+		if _, visible := visibleForHypotheses[*result.Branch.ForkEventID]; !visible {
+			result.Branch.Hypothesis = ""
+		}
+	}
 
 	if input.AfterEventID != "" {
 		if result.SnapshotHeadID == nil {

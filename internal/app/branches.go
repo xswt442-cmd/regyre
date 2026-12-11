@@ -289,6 +289,26 @@ func readBranchLineage(
 	return lineage, nil
 }
 
+// Scope the ancestral hypotheses to the visible history while retaining branch provenance.
+func scopeHypotheses(lineage []Branch, visible map[string]struct{}) []BranchHypothesis {
+	active := make([]BranchHypothesis, 0)
+	for i := range lineage {
+		branch := &lineage[i]
+		if branch.ForkEventID == nil {
+			continue
+		}
+		if _, ok := visible[*branch.ForkEventID]; !ok {
+			branch.Hypothesis = ""
+			continue
+		}
+		active = append(active, BranchHypothesis{
+			BranchID: branch.ID, BranchName: branch.Name,
+			ForkEventID: *branch.ForkEventID, Hypothesis: branch.Hypothesis,
+		})
+	}
+	return active
+}
+
 func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, error) {
 	if err := validateUUID("bookId", bookID); err != nil {
 		return nil, err
@@ -363,8 +383,9 @@ func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (Hist
 	defer tx.Rollback()
 
 	history := History{
-		Events:    make([]Event, 0),
-		Causality: make([]CausalEdge, 0),
+		Events:           make([]Event, 0),
+		Causality:        make([]CausalEdge, 0),
+		ActiveHypotheses: make([]BranchHypothesis, 0),
 	}
 	history.Branch, err = loadBranchRecord(ctx, tx, bookID, branchID)
 	if err != nil {
@@ -378,8 +399,17 @@ func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (Hist
 		}
 
 		targetEventIDs := make([]string, len(history.Events))
+		visible := make(map[string]struct{}, len(history.Events))
 		for index, event := range history.Events {
 			targetEventIDs[index] = event.ID
+			visible[event.ID] = struct{}{}
+		}
+		if history.Branch.ParentBranchID != nil {
+			lineage, err := readBranchLineage(ctx, tx, bookID, branchID)
+			if err != nil {
+				return History{}, err
+			}
+			history.ActiveHypotheses = scopeHypotheses(lineage, visible)
 		}
 		history.Causality, err = readVisibleCausalityEdges(
 			ctx,

@@ -122,7 +122,7 @@ func NewServer(service *app.Service, origin string) *mcp.Server {
 	}, tools.forkBranch)
 	addTool(server, &mcp.Tool{
 		Name:        "read_context",
-		Description: "Read book background, branch lineage, fixed snapshot head, visible events, causality, and pagination. For a next page, reuse the returned snapshotHeadId with nextAfterEventId as afterEventId. Use eventId to return one visible event as selectedEvent. limit defaults to 50 and is capped at 200.",
+		Description: "Read book background, branch provenance, activeHypotheses, fixed snapshot head, visible events, causality, and pagination. Use activeHypotheses for the conditions that apply to the snapshot. For a next page, reuse snapshotHeadId with nextAfterEventId as afterEventId. Use eventId to return one visible event as selectedEvent. limit defaults to 50 and is capped at 200.",
 	}, tools.readContext)
 	addTool(server, &mcp.Tool{
 		Name:        "append_events",

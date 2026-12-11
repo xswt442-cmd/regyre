@@ -28,9 +28,17 @@ type Event struct {
 }
 
 type History struct {
-	Branch    Branch       `json:"branch"`
-	Events    []Event      `json:"events"`
-	Causality []CausalEdge `json:"causality"`
+	Branch           Branch             `json:"branch"`
+	Events           []Event            `json:"events"`
+	Causality        []CausalEdge       `json:"causality"`
+	ActiveHypotheses []BranchHypothesis `json:"activeHypotheses"`
+}
+
+type BranchHypothesis struct {
+	BranchID    string `json:"branchId"`
+	BranchName  string `json:"branchName"`
+	ForkEventID string `json:"forkEventId"`
+	Hypothesis  string `json:"hypothesis"`
 }
 
 type EventInput struct {
@@ -65,14 +73,15 @@ type ContextInput struct {
 }
 
 type BranchContext struct {
-	Book             Book         `json:"book"`
-	Branch           Branch       `json:"branch"`
-	Lineage          []Branch     `json:"lineage"`
-	SnapshotHeadID   *string      `json:"snapshotHeadId"`
-	Events           []Event      `json:"events"`
-	Causality        []CausalEdge `json:"causality"`
-	NextAfterEventID *string      `json:"nextAfterEventId"`
-	SelectedEvent    *Event       `json:"selectedEvent,omitempty"`
+	Book             Book               `json:"book"`
+	Branch           Branch             `json:"branch"`
+	Lineage          []Branch           `json:"lineage"`
+	ActiveHypotheses []BranchHypothesis `json:"activeHypotheses"`
+	SnapshotHeadID   *string            `json:"snapshotHeadId"`
+	Events           []Event            `json:"events"`
+	Causality        []CausalEdge       `json:"causality"`
+	NextAfterEventID *string            `json:"nextAfterEventId"`
+	SelectedEvent    *Event             `json:"selectedEvent,omitempty"`
 }
 
 type BatchInput struct {
