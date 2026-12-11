@@ -45,6 +45,8 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 Open the returned reader links in a browser. MCP and the bookshelf use the same local database. The application assumes a trusted single user on the local machine and binds to a loopback interface.
 
+See the [HTTP and MCP API](docs/development/API.en.md) for inputs and errors, the [architecture](docs/development/ARCHITECTURE.en.md) for components and persistence, and the [engineering guide](AGENTS.md#verify) for verification commands.
+
 ## Stop
 
 Press Ctrl+C in the Go service and frontend development terminals. Run `docker compose stop` to stop PostgreSQL and preserve the data volume.

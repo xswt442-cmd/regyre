@@ -21,4 +21,12 @@ Start the application and its dedicated PostgreSQL instance using the [README](R
 - Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend.
 - Check documentation with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict`.
 
-Verify persistence against PostgreSQL, tool calls with an MCP client, and reading and graph interactions in a browser.
+For end-to-end verification, build the frontend and install Chromium with `npm --prefix web exec -- playwright install chromium`. With Compose running, create an empty test database and run the suite. This PowerShell example uses a separate database from the main application.
+
+```powershell
+docker compose exec -T postgres createdb -U regyre regyre_e2e
+$env:REGYRE_E2E_DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre_e2e?sslmode=disable'
+npm --prefix web run test:e2e
+```
+
+Use a fresh database on each run. The suite builds and restarts Go on port 8083, calls Streamable HTTP MCP, and exercises the built application in Chromium. Set `REGYRE_BROWSER_CHANNEL=msedge` to use installed Microsoft Edge. Test artifacts are stored in `testplace/e2e-results/`.

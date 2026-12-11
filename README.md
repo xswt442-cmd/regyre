@@ -45,6 +45,8 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 客户端返回的阅读链接可直接在浏览器打开。MCP 和书架使用同一个本机数据库。应用采用本机单用户信任模型，监听地址限于回环接口。
 
+接口参数和错误见 [HTTP 与 MCP API](docs/development/API.zh-CN.md)。组件职责和持久化规则见 [架构](docs/development/ARCHITECTURE.zh-CN.md)，验证命令见 [工程准则](AGENTS.md#verify)。
+
 ## 停止
 
 在 Go 服务和前端开发终端分别按 Ctrl+C。运行 `docker compose stop` 可停止数据库并保留数据卷。
