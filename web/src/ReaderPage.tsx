@@ -31,6 +31,7 @@ import {
   navigate,
   saveLastLocation,
   useDocumentTitle,
+  useLocation,
 } from "./routing";
 
 interface ReaderPageProps {
@@ -125,6 +126,7 @@ export default function ReaderPage({
   branchParam,
   eventParam,
 }: ReaderPageProps) {
+  const location = useLocation();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [bookRequestKey, setBookRequestKey] = useState(0);
   const [branchRequestKey, setBranchRequestKey] = useState(0);
@@ -196,37 +198,18 @@ export default function ReaderPage({
       fetchBranches(bookId, controller.signal),
     ])
       .then(([book, nextBranches]) => {
+        if (controller.signal.aborted) {
+          return;
+        }
         if (nextBranches.length === 0) {
           throw new Error("这部史书没有可读取的分支。");
         }
-
-        const branch =
-          (branchParam
-            ? nextBranches.find((item) => item.id === branchParam)
-            : undefined) ??
-          nextBranches.find((item) => item.id === book.baselineBranchId) ??
-          nextBranches.find((item) => item.baseline) ??
-          nextBranches[0];
-
-        if (!branch) {
-          throw new Error("这部史书没有可读取的分支。");
-        }
-
         setBookState({
           status: "ready",
           book,
           branches: nextBranches,
         });
 
-        if (branchParam !== branch.id) {
-          if (branchParam) {
-            setNotice("链接中的分支不存在，已打开基线分支。");
-          }
-
-          navigate(bookPath(bookId, branch.id, eventParam), {
-            replace: true,
-          });
-        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) {
@@ -245,37 +228,23 @@ export default function ReaderPage({
   }, [bookId, bookRequestKey]);
 
   useEffect(() => {
-    if (bookState.status !== "ready" || !branchParam) {
+    if (
+      !effectiveBranchId ||
+      branchParam === effectiveBranchId ||
+      getLocationSnapshot() !== location
+    ) {
       return;
     }
-
-    if (bookState.branches.some((branch) => branch.id === branchParam)) {
-      return;
+    if (branchParam) {
+      setNotice("链接中的分支不存在，已打开基线分支。");
     }
-
-    const baseline =
-      bookState.branches.find(
-        (branch) => branch.id === bookState.book.baselineBranchId,
-      ) ??
-      bookState.branches.find((branch) => branch.baseline) ??
-      bookState.branches[0];
-
-    if (!baseline) {
-      return;
-    }
-
-    setNotice("链接中的分支不存在，已打开基线分支。");
-    navigate(bookPath(bookId, baseline.id, eventParam), {
+    navigate(bookPath(bookId, effectiveBranchId, eventParam), {
       replace: true,
     });
-  }, [bookState, branchParam, eventParam, bookId]);
+  }, [bookId, branchParam, effectiveBranchId, eventParam, location]);
 
   useEffect(() => {
     if (!effectiveBranchId) {
-      return;
-    }
-
-    if (branchParam && !requestedBranch) {
       return;
     }
 
@@ -320,7 +289,7 @@ export default function ReaderPage({
   }, [bookId, effectiveBranchId, branchRequestKey]);
 
   useEffect(() => {
-    if (branchState.status !== "ready") {
+    if (branchState.status !== "ready" || getLocationSnapshot() !== location) {
       return;
     }
 
@@ -348,7 +317,7 @@ export default function ReaderPage({
         replace: true,
       });
     }
-  }, [bookId, branchState, effectiveBranchId, eventParam]);
+  }, [bookId, branchState, effectiveBranchId, eventParam, location]);
 
   useEffect(() => {
     if (
