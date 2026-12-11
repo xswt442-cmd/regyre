@@ -304,7 +304,15 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 		return nil, ErrNotFound
 	}
 
-	rows, err := s.db.QueryContext(ctx, `
+	return listBookBranches(ctx, s.db, bookID)
+}
+
+type branchQuerier interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func listBookBranches(ctx context.Context, query branchQuerier, bookID string) ([]Branch, error) {
+	rows, err := query.QueryContext(ctx, `
 		SELECT
 			id,
 			book_id,

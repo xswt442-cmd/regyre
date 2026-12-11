@@ -37,6 +37,10 @@ func booksAPI(service *app.Service) http.Handler {
 		book, err := service.GetBook(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, book, err)
 	})
+	mux.HandleFunc("GET /api/books/{book}/graph", func(w http.ResponseWriter, r *http.Request) {
+		graph, err := service.ReadGraph(r.Context(), r.PathValue("book"))
+		writeResult(w, http.StatusOK, graph, err)
+	})
 	mux.HandleFunc("GET /api/books/{book}/branches", func(w http.ResponseWriter, r *http.Request) {
 		branches, err := service.ListBranches(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, struct {
