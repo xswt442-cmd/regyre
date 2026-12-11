@@ -21,6 +21,35 @@ async function fetchGraph(request, origin, bookId) {
   return response.json();
 }
 
+async function causalCardIntersections(page, { sourceId, targetIds }) {
+  await expect(page.locator(".graph-viewport")).toBeVisible();
+  return page.evaluate(({ sourceId, targetIds }) => {
+    const cards = [...document.querySelectorAll(".graph-viewport [data-event-id]")];
+    const edges = [...document.querySelectorAll('path[data-edge-kind="causal"]')].filter(
+      ({ dataset }) => dataset.sourceEventId === sourceId && targetIds.includes(dataset.targetEventId),
+    );
+    const collisions = [];
+    for (const edge of edges) {
+      const matrix = edge.getScreenCTM();
+      const length = edge.getTotalLength();
+      const rectangles = cards.filter(({ dataset }) =>
+        dataset.eventId !== sourceId && dataset.eventId !== edge.dataset.targetEventId
+      ).map((card) => card.getBoundingClientRect());
+      for (let s = 0; s <= length; s += 4) {
+        const point = edge.getPointAtLength(s).matrixTransform(matrix);
+        if (rectangles.some((rect) =>
+          point.x > rect.left && point.x < rect.right &&
+          point.y > rect.top && point.y < rect.bottom
+        )) {
+          collisions.push(edge.dataset.targetEventId);
+          break;
+        }
+      }
+    }
+    return { edges: edges.length, collisions };
+  }, { sourceId, targetIds });
+}
+
 async function graphGeometry(page, expectedGraph) {
   const actual = await page.evaluate(() => {
     const viewport = document.querySelector(".graph-viewport");
@@ -603,31 +632,7 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
       await expect(page.getByText(hypothesis, { exact: true }).first()).toBeVisible();
       await expect(page.getByText(/^祖先假设/)).toHaveCount(0);
 
-      const intersections = await page.evaluate(({ sourceId, targetIds }) => {
-        const cards = [...document.querySelectorAll(".graph-viewport [data-event-id]")];
-        const edges = [...document.querySelectorAll('path[data-edge-kind="causal"]')].filter(
-          ({ dataset }) => dataset.sourceEventId === sourceId && targetIds.includes(dataset.targetEventId),
-        );
-        const collisions = [];
-        for (const edge of edges) {
-          const matrix = edge.getScreenCTM();
-          const length = edge.getTotalLength();
-          const rectangles = cards.filter(({ dataset }) =>
-            dataset.eventId !== sourceId && dataset.eventId !== edge.dataset.targetEventId
-          ).map((card) => card.getBoundingClientRect());
-          for (let s = 0; s <= length; s += 4) {
-            const point = edge.getPointAtLength(s).matrixTransform(matrix);
-            if (rectangles.some((rect) =>
-              point.x > rect.left && point.x < rect.right &&
-              point.y > rect.top && point.y < rect.bottom
-            )) {
-              collisions.push(edge.dataset.targetEventId);
-              break;
-            }
-          }
-        }
-        return { edges: edges.length, collisions };
-      }, {
+      const intersections = await causalCardIntersections(page, {
         sourceId: dense.events[0].id,
         targetIds: dense.events.slice(2).map(({ id }) => id),
       });
@@ -640,6 +645,51 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
       await expect(page.getByRole("link", { name: seeded.rootTitle, exact: true }))
         .toHaveAttribute("aria-current", "location");
       await expect(page.getByText(/^祖先假设/)).toHaveCount(0);
+    });
+
+    await test.step("a long causal edge from a shared ancestor clears cards in both lanes", async () => {
+      const client = await connectMcp(server.endpoint, "cross-lane");
+      let book;
+      let root;
+      let fork;
+      let continuation;
+      try {
+        ({ book } = await callSuccess(client, "create_book", { title: "两条构建历史" }));
+        const stages = (label) => Array.from({ length: 6 }, (_, i) => ({
+          key: `stage-${i + 1}`,
+          title: `${label}第 ${i + 1} 阶段`,
+          body: "维护组记录构建结果。",
+          sources: [],
+        }));
+        const baseline = await callSuccess(client, "append_events", {
+          bookId: book.id, branchId: book.baselineBranchId,
+          expectedHeadId: null, operationId: randomUUID(),
+          events: [{ key: "root", title: "首次构建", body: "记录构建基准。", sources: [] }, ...stages("基线")],
+        });
+        root = baseline.eventIds.root;
+        ({ branch: fork } = await callSuccess(client, "fork_branch", {
+          bookId: book.id, parentBranchId: book.baselineBranchId,
+          eventId: root, name: "更换构建流程", hypothesis: "从同一基准调整后续构建流程。",
+        }));
+        continuation = await callSuccess(client, "append_events", {
+          bookId: book.id, branchId: fork.id, expectedHeadId: root, operationId: randomUUID(),
+          events: stages("推演"),
+          causality: [{
+            source: { eventId: root }, targetKey: "stage-6",
+            explanation: "用首次构建留下的基准比较最终结果。",
+          }],
+        });
+      } finally {
+        await client.close();
+      }
+
+      await page.goto(`${server.origin}/books/${book.id}/graph?branch=${fork.id}`);
+      const graph = await fetchGraph(request, server.origin, book.id);
+      expect(graph.events).toHaveLength(13);
+      const intersections = await causalCardIntersections(page, {
+        sourceId: root, targetIds: [continuation.headEventId],
+      });
+      expect(intersections).toEqual({ edges: 1, collisions: [] });
     });
 
     expect(

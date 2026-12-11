@@ -303,6 +303,7 @@ function gutterCausalPath(
   const horizontalDistance = Math.max(1, targetX - sourceX);
   const lead = Math.min(64, columnGap, horizontalDistance / 2);
 
+  // A lane change stays in the column gap immediately before the target.
   return [
     `M ${sourceX.toFixed(2)} ${sourceY.toFixed(2)}`,
     `C ${(sourceX + lead * 0.45).toFixed(2)} ${sourceY.toFixed(2)}`,
@@ -324,7 +325,7 @@ function planCausalTracks(graph: GraphData, depthById: ReadonlyMap<string, numbe
     const target = eventById.get(edge.targetEventId);
     const start = depthById.get(edge.sourceEventId);
     const end = depthById.get(edge.targetEventId);
-    return source && target?.branchId === source.branchId &&
+    return source && target &&
       start !== undefined && end !== undefined && end - start > 1
       ? [{ edge, branchId: source.branchId, start, end }]
       : [];
