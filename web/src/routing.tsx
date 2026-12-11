@@ -1,0 +1,178 @@
+import {
+  type AnchorHTMLAttributes,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useSyncExternalStore,
+} from "react";
+
+const navigationEvent = "regyre:navigate";
+
+function subscribeToLocation(onStoreChange: () => void): () => void {
+  window.addEventListener("popstate", onStoreChange);
+  window.addEventListener(navigationEvent, onStoreChange);
+
+  return () => {
+    window.removeEventListener("popstate", onStoreChange);
+    window.removeEventListener(navigationEvent, onStoreChange);
+  };
+}
+
+function getLocationSnapshot(): string {
+  return `${window.location.pathname}${window.location.search}`;
+}
+
+function getServerSnapshot(): string {
+  return "/";
+}
+
+export function useLocation(): string {
+  return useSyncExternalStore(
+    subscribeToLocation,
+    getLocationSnapshot,
+    getServerSnapshot,
+  );
+}
+
+export function navigate(
+  href: string,
+  options: { replace?: boolean } = {},
+): void {
+  const current = getLocationSnapshot();
+
+  if (current === href) {
+    return;
+  }
+
+  if (options.replace) {
+    window.history.replaceState(null, "", href);
+  } else {
+    window.history.pushState(null, "", href);
+    window.scrollTo({ top: 0, left: 0 });
+  }
+
+  window.dispatchEvent(new Event(navigationEvent));
+}
+
+interface AppLinkProps
+  extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
+  href: string;
+  children: ReactNode;
+}
+
+export function AppLink({
+  href,
+  children,
+  onClick,
+  ...anchorProps
+}: AppLinkProps) {
+  function handleClick(event: MouseEvent<HTMLAnchorElement>): void {
+    onClick?.(event);
+
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+
+    event.preventDefault();
+    navigate(href);
+  }
+
+  return (
+    <a {...anchorProps} href={href} onClick={handleClick}>
+      {children}
+    </a>
+  );
+}
+
+export function bookPath(
+  bookId: string,
+  branchId?: string | null,
+  eventId?: string | null,
+): string {
+  const path = `/books/${encodeURIComponent(bookId)}`;
+  const params = new URLSearchParams();
+
+  if (branchId) {
+    params.set("branch", branchId);
+  }
+
+  if (eventId) {
+    params.set("event", eventId);
+  }
+
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
+
+export interface SavedLocation {
+  branch: string;
+  event: string | null;
+}
+
+function lastLocationKey(bookId: string): string {
+  return `regyre:last-location:${bookId}`;
+}
+
+export function readLastLocation(bookId: string): SavedLocation | null {
+  try {
+    const value = window.localStorage.getItem(lastLocationKey(bookId));
+
+    if (!value) {
+      return null;
+    }
+
+    const parsed = JSON.parse(value) as unknown;
+
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "branch" in parsed &&
+      typeof parsed.branch === "string" &&
+      "event" in parsed &&
+      (parsed.event === null || typeof parsed.event === "string")
+    ) {
+      return {
+        branch: parsed.branch,
+        event: parsed.event,
+      };
+    }
+  } catch (error) {
+    if (error instanceof DOMException || error instanceof SyntaxError) {
+      return null;
+    }
+
+    throw error;
+  }
+
+  return null;
+}
+
+export function saveLastLocation(
+  bookId: string,
+  branchId: string,
+  eventId: string | null,
+): void {
+  try {
+    window.localStorage.setItem(
+      lastLocationKey(bookId),
+      JSON.stringify({ branch: branchId, event: eventId }),
+    );
+  } catch (error) {
+    if (!(error instanceof DOMException)) {
+      throw error;
+    }
+  }
+}
+
+export function useDocumentTitle(title: string): void {
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+}
