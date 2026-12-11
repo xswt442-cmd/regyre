@@ -37,10 +37,21 @@ export interface ChronicleEvent {
   kind: string;
 }
 
-export interface CausalEdge {
+export interface GraphEdge {
   sourceEventId: string;
   targetEventId: string;
+}
+
+export interface CausalEdge extends GraphEdge {
   explanation: string;
+}
+
+export interface GraphData {
+  book: BookDetail;
+  branches: Branch[];
+  events: ChronicleEvent[];
+  predecessors: GraphEdge[];
+  causality: CausalEdge[];
 }
 
 export interface BranchDetail {
@@ -201,12 +212,34 @@ function isChronicleEvent(value: unknown): value is ChronicleEvent {
   );
 }
 
-function isCausalEdge(value: unknown): value is CausalEdge {
+function isGraphEdge(value: unknown): value is GraphEdge {
   return (
     isRecord(value) &&
     typeof value.sourceEventId === "string" &&
-    typeof value.targetEventId === "string" &&
+    typeof value.targetEventId === "string"
+  );
+}
+
+function isCausalEdge(value: unknown): value is CausalEdge {
+  return (
+    isGraphEdge(value) &&
+    "explanation" in value &&
     typeof value.explanation === "string"
+  );
+}
+
+function isGraphData(value: unknown): value is GraphData {
+  return (
+    isRecord(value) &&
+    isBookDetail(value.book) &&
+    Array.isArray(value.branches) &&
+    value.branches.every(isBranch) &&
+    Array.isArray(value.events) &&
+    value.events.every(isChronicleEvent) &&
+    Array.isArray(value.predecessors) &&
+    value.predecessors.every(isGraphEdge) &&
+    Array.isArray(value.causality) &&
+    value.causality.every(isCausalEdge)
   );
 }
 
@@ -417,6 +450,21 @@ export async function fetchBranches(
   return payload.branches;
 }
 
+export async function fetchGraph(
+  bookId: string,
+  signal?: AbortSignal,
+): Promise<GraphData> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/graph`,
+    { method: "GET" },
+    signal,
+  );
+  if (!isGraphData(payload)) {
+    throw new Error("关系图接口返回的数据格式不正确。");
+  }
+  return payload;
+}
+
 export async function fetchBranch(
   bookId: string,
   branchId: string,
@@ -504,6 +552,28 @@ export async function forkBranch(
   }
 
   return payload;
+}
+
+export function safeHttpUrl(value: string | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+
+  try {
+    const url = new URL(value.trim());
+
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      return null;
+    }
+
+    return url.toString();
+  } catch (error) {
+    if (error instanceof TypeError) {
+      return null;
+    }
+
+    throw error;
+  }
 }
 
 export function getRequestErrorMessage(error: unknown): string {

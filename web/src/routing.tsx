@@ -96,7 +96,22 @@ export function bookPath(
   branchId?: string | null,
   eventId?: string | null,
 ): string {
-  const path = `/books/${encodeURIComponent(bookId)}`;
+  return bookViewPath(`/books/${encodeURIComponent(bookId)}`, branchId, eventId);
+}
+
+export function graphPath(
+  bookId: string,
+  branchId?: string | null,
+  eventId?: string | null,
+): string {
+  return bookViewPath(`/books/${encodeURIComponent(bookId)}/graph`, branchId, eventId);
+}
+
+function bookViewPath(
+  path: string,
+  branchId?: string | null,
+  eventId?: string | null,
+): string {
   const params = new URLSearchParams();
 
   if (branchId) {

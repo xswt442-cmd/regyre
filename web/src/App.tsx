@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import logoUrl from "../../logo/transparent-bg/regyre-logo-128.png";
+import GraphPage from "./GraphPage";
 import ReaderPage from "./ReaderPage";
 import ShelfPage from "./ShelfPage";
 import {
@@ -52,22 +53,22 @@ export default function App() {
   const query =
     queryIndex === -1 ? "" : location.slice(queryIndex + 1);
   const searchParams = new URLSearchParams(query);
-  const readerMatch = /^\/books\/([^/]+)\/?$/.exec(pathname);
-  const readerBookId = readerMatch?.[1]
-    ? decodePathSegment(readerMatch[1])
+  const bookMatch = /^\/books\/([^/]+)(\/graph)?\/?$/.exec(pathname);
+  const bookId = bookMatch?.[1]
+    ? decodePathSegment(bookMatch[1])
     : null;
   const isShelf = pathname === "/" || pathname === "";
-  const isReader = Boolean(readerMatch && readerBookId);
 
   let content;
 
   if (isShelf) {
     content = <ShelfPage />;
-  } else if (isReader && readerBookId) {
+  } else if (bookId) {
+    const BookPage = bookMatch?.[2] ? GraphPage : ReaderPage;
     content = (
-      <ReaderPage
-        key={readerBookId}
-        bookId={readerBookId}
+      <BookPage
+        key={bookId}
+        bookId={bookId}
         branchParam={searchParams.get("branch")}
         eventParam={searchParams.get("event")}
       />
@@ -96,7 +97,7 @@ export default function App() {
               <span className="brand-subtitle">史书工作台</span>
             </span>
           </AppLink>
-          {isReader && (
+          {bookId && (
             <nav className="header-nav" aria-label="史书导航">
               <AppLink className="header-link" href="/">
                 返回书架

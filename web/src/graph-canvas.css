@@ -1,0 +1,274 @@
+.graph-shell {
+  --graph-paper: var(--paper, #f5f2ec);
+  --graph-surface: var(--surface, #fffdfa);
+  --graph-ink: var(--ink, #232321);
+  --graph-muted: var(--muted, #56554f);
+  --graph-brass: var(--brass, #775220);
+  --graph-brass-deep: var(--brass-deep, #593b13);
+  --graph-gold: var(--gold, #b78a46);
+  --graph-line: var(--line, #d8d2c7);
+  --graph-line-strong: var(--line-strong, #b9af9e);
+  --graph-focus: var(--focus, #5b3a0f);
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  color: var(--graph-ink);
+}
+
+.graph-frame {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.graph-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--graph-line-strong);
+  background:
+    linear-gradient(
+      90deg,
+      rgba(183, 138, 70, 0.035),
+      transparent 32%
+    ),
+    var(--graph-paper);
+  cursor: grab;
+  scrollbar-color: var(--graph-line-strong) var(--graph-paper);
+  touch-action: pan-x pan-y;
+}
+
+.graph-viewport:focus-visible {
+  outline: 3px solid var(--graph-focus);
+  outline-offset: -3px;
+}
+
+.graph-viewport--panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.graph-scroll-space {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.graph-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.graph-edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.graph-lane-band {
+  fill: rgba(255, 253, 250, 0.58);
+  stroke: rgba(185, 175, 158, 0.38);
+  stroke-width: 1;
+}
+
+.graph-lane-band:nth-child(even) {
+  fill: rgba(234, 216, 184, 0.16);
+}
+
+.graph-lane-band--active {
+  fill: rgba(183, 138, 70, 0.13);
+  stroke: rgba(119, 82, 32, 0.58);
+  stroke-width: 1.5;
+}
+
+.graph-edge {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.graph-edge--predecessor {
+  stroke: var(--graph-brass-deep);
+  stroke-width: 1.8;
+}
+
+.graph-edge--causal {
+  stroke: var(--graph-gold);
+  stroke-dasharray: 7 5;
+  stroke-width: 1.7;
+}
+
+.graph-marker--predecessor {
+  fill: var(--graph-brass-deep);
+}
+
+.graph-marker--causal {
+  fill: var(--graph-gold);
+}
+
+.graph-lane-overlay {
+  position: absolute;
+  z-index: 5;
+  top: 1px;
+  bottom: 1px;
+  left: 1px;
+  width: 152px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.graph-lane-label {
+  position: absolute;
+  left: 8px;
+  display: flex;
+  width: 136px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  border-left: 3px solid var(--graph-line-strong);
+  background: rgba(255, 253, 250, 0.88);
+  color: var(--graph-muted);
+  pointer-events: none;
+}
+
+.graph-lane-label span {
+  overflow: hidden;
+  font-family: var(--font-reading);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-lane-label--active {
+  border-left-color: var(--graph-gold);
+  background: #fbf4e6;
+  color: var(--graph-ink);
+}
+
+.graph-node {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 3px;
+  padding: 10px 12px 9px;
+  overflow: hidden;
+  border: 1px solid var(--graph-line-strong);
+  border-top: 3px solid var(--graph-brass);
+  border-radius: 2px;
+  background: var(--graph-surface);
+  color: var(--graph-ink);
+  font-family: var(--font-ui);
+  text-align: left;
+  box-shadow: 0 3px 0 rgba(89, 59, 19, 0.08);
+}
+
+.graph-node:hover {
+  border-color: var(--graph-brass);
+  background: #fffaf1;
+}
+
+.graph-node:focus-visible {
+  z-index: 4;
+  outline: 3px solid var(--graph-focus);
+  outline-offset: 3px;
+}
+
+.graph-node--active-branch {
+  border-top-color: var(--graph-gold);
+  box-shadow:
+    inset 3px 0 0 rgba(183, 138, 70, 0.62),
+    0 3px 0 rgba(89, 59, 19, 0.08);
+}
+
+.graph-node--selected {
+  z-index: 3;
+  border-color: var(--graph-brass-deep);
+  background: #fbf3e4;
+  box-shadow:
+    0 0 0 3px var(--selection, #ead8b8),
+    inset 0 0 0 1px var(--graph-brass-deep);
+}
+
+.graph-node__kind {
+  overflow: hidden;
+  color: var(--graph-brass-deep);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-node__title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-family: var(--font-reading);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.28;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.graph-node__meta {
+  overflow: hidden;
+  color: var(--graph-muted);
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-empty-note {
+  position: absolute;
+  max-width: 360px;
+  margin: 0;
+  color: var(--graph-muted);
+  font-family: var(--font-reading);
+  font-size: 1rem;
+}
+
+.graph-error {
+  padding: var(--space-6, 24px);
+  border: 1px solid #d8b6b0;
+  border-left: 4px solid var(--error, #8a3028);
+  background: var(--error-surface, #fbefec);
+  color: var(--error, #8a3028);
+}
+
+.graph-error strong {
+  display: block;
+  font-family: var(--font-reading);
+  font-size: 1.25rem;
+}
+
+.graph-error p {
+  margin: var(--space-2, 8px) 0 0;
+}
+
+@media (max-width: 480px) {
+  .graph-node {
+    padding-inline: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .graph-node {
+    transition: none;
+  }
+}
