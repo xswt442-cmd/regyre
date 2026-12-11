@@ -430,7 +430,7 @@ func loadEvent(ctx context.Context, tx *sql.Tx, eventID string) (Event, error) {
 		&event.Kind,
 	)
 	if err != nil {
-		return Event{}, fmt.Errorf("read appended event: %w", err)
+		return Event{}, fmt.Errorf("read event: %w", err)
 	}
 	event.PredecessorID = nullableString(predecessorID)
 	event.DisplayTime = displayTime.String
@@ -443,18 +443,18 @@ func loadEvent(ctx context.Context, tx *sql.Tx, eventID string) (Event, error) {
 		ORDER BY position
 	`, eventID)
 	if err != nil {
-		return Event{}, fmt.Errorf("read appended event sources: %w", err)
+		return Event{}, fmt.Errorf("read event sources: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var source Source
 		if err := rows.Scan(&source.Label, &source.URL); err != nil {
-			return Event{}, fmt.Errorf("read appended event source: %w", err)
+			return Event{}, fmt.Errorf("read event source: %w", err)
 		}
 		event.Sources = append(event.Sources, source)
 	}
 	if err := rows.Err(); err != nil {
-		return Event{}, fmt.Errorf("read appended event sources: %w", err)
+		return Event{}, fmt.Errorf("read event sources: %w", err)
 	}
 	return event, nil
 }

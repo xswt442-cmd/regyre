@@ -71,7 +71,10 @@ func forkBranch(service *app.Service) http.HandlerFunc {
 func readContext(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		input := app.ContextInput{AfterEventID: query.Get("afterEventId")}
+		input := app.ContextInput{
+			AfterEventID: query.Get("afterEventId"),
+			EventID:      query.Get("eventId"),
+		}
 		if query.Has("snapshotHeadId") {
 			head := query.Get("snapshotHeadId")
 			input.SnapshotHeadID = &head

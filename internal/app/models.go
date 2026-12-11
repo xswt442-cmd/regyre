@@ -60,6 +60,7 @@ type ForkInput struct {
 type ContextInput struct {
 	SnapshotHeadID *string `json:"snapshotHeadId,omitempty"`
 	AfterEventID   string  `json:"afterEventId,omitempty"`
+	EventID        string  `json:"eventId,omitempty"`
 	Limit          int     `json:"limit,omitempty"`
 }
 
@@ -71,6 +72,7 @@ type BranchContext struct {
 	Events           []Event      `json:"events"`
 	Causality        []CausalEdge `json:"causality"`
 	NextAfterEventID *string      `json:"nextAfterEventId"`
+	SelectedEvent    *Event       `json:"selectedEvent,omitempty"`
 }
 
 type BatchInput struct {

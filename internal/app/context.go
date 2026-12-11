@@ -32,6 +32,14 @@ func normalizeContextInput(input ContextInput) (ContextInput, error) {
 		input.AfterEventID = ""
 	}
 
+	if input.EventID != "" {
+		eventID, err := canonicalUUID(strings.TrimSpace(input.EventID))
+		if err != nil {
+			return ContextInput{}, fmt.Errorf("%w: eventId must be a UUID", ErrInvalid)
+		}
+		input.EventID = eventID
+	}
+
 	if input.Limit < 0 {
 		return ContextInput{}, fmt.Errorf("%w: limit must not be negative", ErrInvalid)
 	}
@@ -233,6 +241,24 @@ func (s *Service) ReadContext(
 		}
 	}
 
+	if input.EventID != "" {
+		if result.SnapshotHeadID == nil {
+			return BranchContext{}, ErrOutsideHistory
+		}
+		visible, err := isEventVisible(ctx, tx, *result.SnapshotHeadID, input.EventID)
+		if err != nil {
+			return BranchContext{}, err
+		}
+		if !visible {
+			return BranchContext{}, ErrOutsideHistory
+		}
+		event, err := loadEvent(ctx, tx, input.EventID)
+		if err != nil {
+			return BranchContext{}, err
+		}
+		result.SelectedEvent = &event
+	}
+
 	if result.SnapshotHeadID != nil {
 		var hasMore bool
 		result.Events, hasMore, err = readContextEvents(
@@ -253,6 +279,9 @@ func (s *Service) ReadContext(
 		targetEventIDs := make([]string, len(result.Events))
 		for index, event := range result.Events {
 			targetEventIDs[index] = event.ID
+		}
+		if result.SelectedEvent != nil {
+			targetEventIDs = append(targetEventIDs, result.SelectedEvent.ID)
 		}
 		result.Causality, err = readVisibleCausalityEdges(
 			ctx,
