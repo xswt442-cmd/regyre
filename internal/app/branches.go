@@ -8,6 +8,287 @@ import (
 	"fmt"
 )
 
+const eventHistoryCTE = `
+	WITH RECURSIVE history AS (
+		SELECT
+			id,
+			branch_id,
+			predecessor_id,
+			title,
+			body,
+			display_time,
+			event_kind,
+			0 AS distance
+		FROM events
+		WHERE id = $1
+
+		UNION ALL
+
+		SELECT
+			event.id,
+			event.branch_id,
+			event.predecessor_id,
+			event.title,
+			event.body,
+			event.display_time,
+			event.event_kind,
+			history.distance + 1
+		FROM events AS event
+		JOIN history ON event.id = history.predecessor_id
+	)`
+
+const branchLineageCTE = `
+	WITH RECURSIVE lineage AS (
+		SELECT
+			id,
+			book_id,
+			name,
+			head_event_id,
+			baseline,
+			parent_branch_id,
+			fork_event_id,
+			hypothesis,
+			0 AS depth
+		FROM branches
+		WHERE id = $1 AND book_id = $2
+
+		UNION ALL
+
+		SELECT
+			parent.id,
+			parent.book_id,
+			parent.name,
+			parent.head_event_id,
+			parent.baseline,
+			parent.parent_branch_id,
+			parent.fork_event_id,
+			parent.hypothesis,
+			lineage.depth + 1
+		FROM branches AS parent
+		JOIN lineage ON parent.id = lineage.parent_branch_id
+		WHERE parent.book_id = $2
+	)`
+
+type branchHistoryScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanBranchRow(scanner branchHistoryScanner) (Branch, error) {
+	var branch Branch
+	var headEventID, parentBranchID, forkEventID sql.NullString
+	if err := scanner.Scan(
+		&branch.ID,
+		&branch.BookID,
+		&branch.Name,
+		&headEventID,
+		&branch.Baseline,
+		&parentBranchID,
+		&forkEventID,
+		&branch.Hypothesis,
+	); err != nil {
+		return Branch{}, err
+	}
+	branch.HeadEventID = nullableString(headEventID)
+	branch.ParentBranchID = nullableString(parentBranchID)
+	branch.ForkEventID = nullableString(forkEventID)
+	return branch, nil
+}
+
+func scanEventRow(scanner branchHistoryScanner) (Event, error) {
+	var event Event
+	var predecessorID, displayTime sql.NullString
+	var sourcesJSON []byte
+	if err := scanner.Scan(
+		&event.ID,
+		&event.BranchID,
+		&predecessorID,
+		&event.Title,
+		&event.Body,
+		&displayTime,
+		&event.Kind,
+		&sourcesJSON,
+	); err != nil {
+		return Event{}, err
+	}
+	event.PredecessorID = nullableString(predecessorID)
+	event.DisplayTime = displayTime.String
+	event.Sources = make([]Source, 0)
+	if err := json.Unmarshal(sourcesJSON, &event.Sources); err != nil {
+		return Event{}, fmt.Errorf("decode event sources: %w", err)
+	}
+	return event, nil
+}
+
+func loadBranchRecord(
+	ctx context.Context,
+	tx *sql.Tx,
+	bookID, branchID string,
+) (Branch, error) {
+	branch, err := scanBranchRow(tx.QueryRowContext(ctx, `
+		SELECT
+			id,
+			book_id,
+			name,
+			head_event_id,
+			baseline,
+			parent_branch_id,
+			fork_event_id,
+			hypothesis
+		FROM branches
+		WHERE id = $1 AND book_id = $2
+	`, branchID, bookID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Branch{}, ErrNotFound
+	}
+	if err != nil {
+		return Branch{}, fmt.Errorf("get branch: %w", err)
+	}
+	return branch, nil
+}
+
+func readVisibleEvents(
+	ctx context.Context,
+	tx *sql.Tx,
+	headEventID string,
+) ([]Event, error) {
+	rows, err := tx.QueryContext(ctx, eventHistoryCTE+`
+		SELECT
+			history.id,
+			history.branch_id,
+			history.predecessor_id,
+			history.title,
+			history.body,
+			history.display_time,
+			history.event_kind,
+			COALESCE((
+				SELECT jsonb_agg(
+					jsonb_build_object('label', source.label, 'url', source.url)
+					ORDER BY source.position
+				)
+				FROM event_sources AS source
+				WHERE source.event_id = history.id
+			), '[]'::jsonb)
+		FROM history
+		ORDER BY history.distance DESC
+	`, headEventID)
+	if err != nil {
+		return nil, fmt.Errorf("read branch events: %w", err)
+	}
+	defer rows.Close()
+
+	events := make([]Event, 0)
+	for rows.Next() {
+		event, err := scanEventRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read branch event: %w", err)
+		}
+		events = append(events, event)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read branch events: %w", err)
+	}
+	return events, nil
+}
+
+func readVisibleCausalityEdges(
+	ctx context.Context,
+	tx *sql.Tx,
+	headEventID string,
+	targetEventIDs []string,
+) ([]CausalEdge, error) {
+	if headEventID == "" || len(targetEventIDs) == 0 {
+		return make([]CausalEdge, 0), nil
+	}
+
+	rows, err := tx.QueryContext(ctx, eventHistoryCTE+`
+		SELECT
+			edge.source_event_id,
+			edge.target_event_id,
+			edge.explanation
+		FROM causal_edges AS edge
+		JOIN history AS source_history ON source_history.id = edge.source_event_id
+		JOIN history AS target_history ON target_history.id = edge.target_event_id
+		WHERE target_history.id = ANY($2::text[]::uuid[])
+		ORDER BY
+			target_history.distance,
+			source_history.distance,
+			edge.source_event_id,
+			edge.target_event_id
+	`, headEventID, targetEventIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read branch causality: %w", err)
+	}
+	defer rows.Close()
+
+	edges := make([]CausalEdge, 0)
+	for rows.Next() {
+		var edge CausalEdge
+		if err := rows.Scan(
+			&edge.SourceEventID,
+			&edge.TargetEventID,
+			&edge.Explanation,
+		); err != nil {
+			return nil, fmt.Errorf("read branch causality: %w", err)
+		}
+		edges = append(edges, edge)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read branch causality: %w", err)
+	}
+	return edges, nil
+}
+
+func isEventVisible(
+	ctx context.Context,
+	tx *sql.Tx,
+	headEventID, eventID string,
+) (bool, error) {
+	var visible bool
+	if err := tx.QueryRowContext(ctx, eventHistoryCTE+`
+		SELECT EXISTS (SELECT 1 FROM history WHERE id = $2)
+	`, headEventID, eventID).Scan(&visible); err != nil {
+		return false, fmt.Errorf("check event visibility: %w", err)
+	}
+	return visible, nil
+}
+
+func readBranchLineage(
+	ctx context.Context,
+	tx *sql.Tx,
+	bookID, branchID string,
+) ([]Branch, error) {
+	rows, err := tx.QueryContext(ctx, branchLineageCTE+`
+		SELECT
+			id,
+			book_id,
+			name,
+			head_event_id,
+			baseline,
+			parent_branch_id,
+			fork_event_id,
+			hypothesis
+		FROM lineage
+		ORDER BY depth DESC
+	`, branchID, bookID)
+	if err != nil {
+		return nil, fmt.Errorf("read branch lineage: %w", err)
+	}
+	defer rows.Close()
+
+	lineage := make([]Branch, 0)
+	for rows.Next() {
+		branch, err := scanBranchRow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read branch lineage: %w", err)
+		}
+		lineage = append(lineage, branch)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read branch lineage: %w", err)
+	}
+	return lineage, nil
+}
+
 func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, error) {
 	if err := validateUUID("bookId", bookID); err != nil {
 		return nil, err
@@ -24,7 +305,15 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, book_id, name, head_event_id, baseline
+		SELECT
+			id,
+			book_id,
+			name,
+			head_event_id,
+			baseline,
+			parent_branch_id,
+			fork_event_id,
+			hypothesis
 		FROM branches
 		WHERE book_id = $1
 		ORDER BY baseline DESC, name, id
@@ -36,18 +325,10 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 
 	branches := make([]Branch, 0)
 	for rows.Next() {
-		var branch Branch
-		var headEventID sql.NullString
-		if err := rows.Scan(
-			&branch.ID,
-			&branch.BookID,
-			&branch.Name,
-			&headEventID,
-			&branch.Baseline,
-		); err != nil {
+		branch, err := scanBranchRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read branch: %w", err)
 		}
-		branch.HeadEventID = nullableString(headEventID)
 		branches = append(branches, branch)
 	}
 	if err := rows.Err(); err != nil {
@@ -73,100 +354,33 @@ func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (Hist
 	}
 	defer tx.Rollback()
 
-	var history History
-	var headEventID sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, book_id, name, head_event_id, baseline
-		FROM branches
-		WHERE id = $1 AND book_id = $2
-	`, branchID, bookID).Scan(
-		&history.Branch.ID,
-		&history.Branch.BookID,
-		&history.Branch.Name,
-		&headEventID,
-		&history.Branch.Baseline,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return History{}, ErrNotFound
+	history := History{
+		Events:    make([]Event, 0),
+		Causality: make([]CausalEdge, 0),
 	}
+	history.Branch, err = loadBranchRecord(ctx, tx, bookID, branchID)
 	if err != nil {
-		return History{}, fmt.Errorf("get branch: %w", err)
+		return History{}, err
 	}
-	history.Branch.HeadEventID = nullableString(headEventID)
-	history.Events = make([]Event, 0)
 
-	if headEventID.Valid {
-		rows, err := tx.QueryContext(ctx, `
-			WITH RECURSIVE lineage AS (
-				SELECT id, branch_id, predecessor_id, title, body, display_time, event_kind, 0 AS distance
-				FROM events
-				WHERE id = $1
-
-				UNION ALL
-
-				SELECT
-					event.id,
-					event.branch_id,
-					event.predecessor_id,
-					event.title,
-					event.body,
-					event.display_time,
-					event.event_kind,
-					lineage.distance + 1
-				FROM events AS event
-				JOIN lineage ON event.id = lineage.predecessor_id
-			)
-			SELECT
-				lineage.id,
-				lineage.branch_id,
-				lineage.predecessor_id,
-				lineage.title,
-				lineage.body,
-				lineage.display_time,
-				lineage.event_kind,
-				COALESCE((
-					SELECT jsonb_agg(
-						jsonb_build_object('label', source.label, 'url', source.url)
-						ORDER BY source.position
-					)
-					FROM event_sources AS source
-					WHERE source.event_id = lineage.id
-				), '[]'::jsonb)
-			FROM lineage
-			ORDER BY lineage.distance DESC
-		`, headEventID.String)
+	if history.Branch.HeadEventID != nil {
+		history.Events, err = readVisibleEvents(ctx, tx, *history.Branch.HeadEventID)
 		if err != nil {
-			return History{}, fmt.Errorf("read branch events: %w", err)
+			return History{}, err
 		}
-		defer rows.Close()
 
-		for rows.Next() {
-			var event Event
-			var predecessorID sql.NullString
-			var displayTime sql.NullString
-			var sourcesJSON []byte
-			if err := rows.Scan(
-				&event.ID,
-				&event.BranchID,
-				&predecessorID,
-				&event.Title,
-				&event.Body,
-				&displayTime,
-				&event.Kind,
-				&sourcesJSON,
-			); err != nil {
-				return History{}, fmt.Errorf("read branch event: %w", err)
-			}
-			event.PredecessorID = nullableString(predecessorID)
-			event.DisplayTime = displayTime.String
-			event.Sources = make([]Source, 0)
-			if err := json.Unmarshal(sourcesJSON, &event.Sources); err != nil {
-				return History{}, fmt.Errorf("decode event sources: %w", err)
-			}
-			history.Events = append(history.Events, event)
+		targetEventIDs := make([]string, len(history.Events))
+		for index, event := range history.Events {
+			targetEventIDs[index] = event.ID
 		}
-		if err := rows.Err(); err != nil {
-			return History{}, fmt.Errorf("read branch events: %w", err)
+		history.Causality, err = readVisibleCausalityEdges(
+			ctx,
+			tx,
+			*history.Branch.HeadEventID,
+			targetEventIDs,
+		)
+		if err != nil {
+			return History{}, err
 		}
 	}
 

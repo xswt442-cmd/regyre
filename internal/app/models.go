@@ -1,11 +1,14 @@
 package app
 
 type Branch struct {
-	ID          string  `json:"id"`
-	BookID      string  `json:"bookId"`
-	Name        string  `json:"name"`
-	HeadEventID *string `json:"headEventId"`
-	Baseline    bool    `json:"baseline"`
+	ID             string  `json:"id"`
+	BookID         string  `json:"bookId"`
+	Name           string  `json:"name"`
+	HeadEventID    *string `json:"headEventId"`
+	Baseline       bool    `json:"baseline"`
+	ParentBranchID *string `json:"parentBranchId"`
+	ForkEventID    *string `json:"forkEventId"`
+	Hypothesis     string  `json:"hypothesis"`
 }
 
 type Source struct {
@@ -25,8 +28,9 @@ type Event struct {
 }
 
 type History struct {
-	Branch Branch  `json:"branch"`
-	Events []Event `json:"events"`
+	Branch    Branch       `json:"branch"`
+	Events    []Event      `json:"events"`
+	Causality []CausalEdge `json:"causality"`
 }
 
 type EventInput struct {
@@ -45,4 +49,62 @@ type AppendInput struct {
 type AppendResult struct {
 	Event       Event  `json:"event"`
 	HeadEventID string `json:"headEventId"`
+}
+
+type ForkInput struct {
+	Name       string `json:"name"`
+	Hypothesis string `json:"hypothesis"`
+	EventID    string `json:"eventId"`
+}
+
+type ContextInput struct {
+	SnapshotHeadID *string `json:"snapshotHeadId,omitempty"`
+	AfterEventID   string  `json:"afterEventId,omitempty"`
+	Limit          int     `json:"limit,omitempty"`
+}
+
+type BranchContext struct {
+	Book             Book         `json:"book"`
+	Branch           Branch       `json:"branch"`
+	Lineage          []Branch     `json:"lineage"`
+	SnapshotHeadID   *string      `json:"snapshotHeadId"`
+	Events           []Event      `json:"events"`
+	Causality        []CausalEdge `json:"causality"`
+	NextAfterEventID *string      `json:"nextAfterEventId"`
+}
+
+type BatchInput struct {
+	OperationID    string        `json:"operationId"`
+	ExpectedHeadID *string       `json:"expectedHeadId"`
+	Events         []BatchEvent  `json:"events"`
+	Causality      []CausalInput `json:"causality,omitempty"`
+}
+
+type BatchEvent struct {
+	Key string `json:"key"`
+	EventInput
+}
+
+type EventRef struct {
+	EventID string `json:"eventId,omitempty"`
+	Key     string `json:"key,omitempty"`
+}
+
+type CausalInput struct {
+	Source      EventRef `json:"source"`
+	TargetKey   string   `json:"targetKey"`
+	Explanation string   `json:"explanation"`
+}
+
+type CausalEdge struct {
+	SourceEventID string `json:"sourceEventId"`
+	TargetEventID string `json:"targetEventId"`
+	Explanation   string `json:"explanation"`
+}
+
+type BatchResult struct {
+	Events      []Event           `json:"events"`
+	EventIDs    map[string]string `json:"eventIds"`
+	HeadEventID string            `json:"headEventId"`
+	Causality   []CausalEdge      `json:"causality"`
 }
