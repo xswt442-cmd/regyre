@@ -868,7 +868,7 @@ export async function resumeMcp(endpoint, bookTitle) {
   }
 }
 
-async function connectMcp(endpoint, suffix) {
+export async function connectMcp(endpoint, suffix) {
   assertHttpUrl(endpoint, "MCP endpoint");
   const client = new Client(
     {
@@ -901,7 +901,7 @@ async function discoverTools(client) {
   return [...tools.keys()];
 }
 
-async function callSuccess(client, name, args) {
+export async function callSuccess(client, name, args) {
   const result = await callTool(client, name, args);
   assert.notEqual(result.isError, true, `${name} returned IsError`);
   return structuredResult(result, name);
