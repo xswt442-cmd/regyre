@@ -31,6 +31,18 @@ Create a book from the bookshelf, then add events at the end of its history. An 
 
 Fork from any visible event by giving the branch a name and a hypothesis. The child inherits the history through the fork point, and the parent and child can advance independently. An append can include multiple events and explanations of their causal links.
 
+## Connect an external agent
+
+After starting the service, connect from the same machine to `http://127.0.0.1:8080/mcp` over Streamable HTTP. The following command adds regyre to Claude Code. Use the same address and transport in another MCP client.
+
+```sh
+claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
+```
+
+> Use regyre to find “branch name” in “book title,” then read its hypothesis and history. Use the sources to write a continuation and distinguish the evidence from the speculation. Submit the events and causal links from the head you read. On conflict, read the context again before submitting.
+
+Open the returned reader links in a browser. MCP and the bookshelf use the same local database. The application assumes a trusted single user on the local machine and binds to a loopback interface.
+
 ## Stop
 
 Press Ctrl+C in the Go service and frontend development terminals. Run `docker compose stop` to stop PostgreSQL and preserve the data volume.
