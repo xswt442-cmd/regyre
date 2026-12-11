@@ -14,4 +14,11 @@ Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) when changing dom
 
 ## Verify
 
-Run `git diff --check` for tracked changes. Add the application build and test commands here as their entry points land. Verify persistence against PostgreSQL, tool calls with an MCP client, and reading and graph interactions in a browser.
+Start the application and its dedicated PostgreSQL instance using the [README](README.en.md).
+
+- Run `git diff --check` for tracked changes and `gofmt -l cmd internal` for Go formatting. The formatter should list no files.
+- Run `go test ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend.
+- Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend.
+- Check the README pair with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md --strict`.
+
+Verify persistence against PostgreSQL, tool calls with an MCP client, and reading and graph interactions in a browser.
