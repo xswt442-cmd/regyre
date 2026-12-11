@@ -29,6 +29,8 @@ Open the [local bookshelf](http://127.0.0.1:8080/). For frontend development, ru
 
 Create a book from the bookshelf, then add events at the end of its history. An event can include a date or version, a source note, and a link. Copy an event link to reopen its book, branch, and event directly. See the [regyre glossary](docs/development/GLOSSARY.en.md) for terminology.
 
+Fork from any visible event by giving the branch a name and a hypothesis. The child inherits the history through the fork point, and the parent and child can advance independently. An append can include multiple events and explanations of their causal links.
+
 ## Stop
 
 Press Ctrl+C in the Go service and frontend development terminals. Run `docker compose stop` to stop PostgreSQL and preserve the data volume.
