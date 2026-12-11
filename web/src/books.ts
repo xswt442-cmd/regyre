@@ -58,6 +58,14 @@ export interface BranchDetail {
   branch: Branch;
   events: ChronicleEvent[];
   causality: CausalEdge[];
+  activeHypotheses: BranchHypothesis[];
+}
+
+interface BranchHypothesis {
+  branchId: string;
+  branchName: string;
+  forkEventId: string;
+  hypothesis: string;
 }
 
 export interface EventInput {
@@ -250,7 +258,15 @@ function isBranchDetail(value: unknown): value is BranchDetail {
     Array.isArray(value.events) &&
     value.events.every(isChronicleEvent) &&
     Array.isArray(value.causality) &&
-    value.causality.every(isCausalEdge)
+    value.causality.every(isCausalEdge) &&
+    Array.isArray(value.activeHypotheses) &&
+    value.activeHypotheses.every((entry: unknown) =>
+      isRecord(entry) &&
+      typeof entry.branchId === "string" &&
+      typeof entry.branchName === "string" &&
+      typeof entry.forkEventId === "string" &&
+      typeof entry.hypothesis === "string"
+    )
   );
 }
 

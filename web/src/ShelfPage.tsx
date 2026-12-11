@@ -14,6 +14,7 @@ import {
 import {
   AppLink,
   bookPath,
+  getLocationSnapshot,
   navigate,
   readLastLocation,
   useDocumentTitle,
@@ -335,9 +336,12 @@ export default function ShelfPage() {
     setTitleError(null);
     setCreateError(null);
 
+    const requestLocation = getLocationSnapshot();
     createBook(cleanTitle, description.trim())
       .then((book) => {
-        navigate(bookPath(book.id, book.baselineBranchId));
+        if (getLocationSnapshot() === requestLocation) {
+          navigate(bookPath(book.id, book.baselineBranchId));
+        }
       })
       .catch((error: unknown) => {
         setCreateError(getRequestErrorMessage(error));

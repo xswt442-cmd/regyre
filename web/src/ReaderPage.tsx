@@ -26,6 +26,7 @@ import {
 import {
   AppLink,
   bookPath,
+  getLocationSnapshot,
   graphPath,
   navigate,
   saveLastLocation,
@@ -68,32 +69,6 @@ function eventKindLabel(kind: string, baselineBranch: boolean): string {
   }
 
   return "推演记录";
-}
-
-function branchLineage(
-  branches: Branch[],
-  currentBranch: Branch | undefined,
-): Branch[] {
-  if (!currentBranch) {
-    return [];
-  }
-
-  const branchesById = new Map(
-    branches.map((branch) => [branch.id, branch]),
-  );
-  const lineage: Branch[] = [];
-  const visited = new Set<string>();
-  let cursor: Branch | undefined = currentBranch;
-
-  while (cursor && !visited.has(cursor.id)) {
-    lineage.push(cursor);
-    visited.add(cursor.id);
-    cursor = cursor.parentBranchId
-      ? branchesById.get(cursor.parentBranchId)
-      : undefined;
-  }
-
-  return lineage;
 }
 
 function mergeCausality(
@@ -190,14 +165,10 @@ export default function ReaderPage({
 
   const currentBranch =
     readyBranch?.branch ?? requestedBranch ?? fallbackBranch;
-  const lineage = branchLineage(branches, currentBranch);
   const currentHypothesis = currentBranch?.hypothesis.trim() ?? "";
-  const ancestorHypotheses = lineage.slice(1).filter(
-    (branch) => branch.hypothesis.trim(),
-  );
-  const branchById = new Map(
-    branches.map((branch) => [branch.id, branch]),
-  );
+  const ancestorHypotheses = readyBranch?.activeHypotheses.filter(
+    (entry) => entry.branchId !== currentBranch?.id,
+  ) ?? [];
   const eventById = new Map(
     readyBranch?.events.map((event) => [event.id, event]) ?? [],
   );
@@ -314,7 +285,7 @@ export default function ReaderPage({
 
     fetchBranch(bookId, effectiveBranchId, controller.signal)
       .then((detail) => {
-        if (detail.branch.id !== effectiveBranchId) {
+        if (controller.signal.aborted || detail.branch.id !== effectiveBranchId) {
           return;
         }
 
@@ -462,7 +433,11 @@ export default function ReaderPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const requestLocation = getLocationSnapshot();
     const detail = await fetchBranch(bookId, readyBranch.branch.id);
+    if (getLocationSnapshot() !== requestLocation) {
+      return;
+    }
     const targetEventId =
       detail.branch.headEventId ?? detail.events.at(-1)?.id ?? null;
 
@@ -481,6 +456,7 @@ export default function ReaderPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const requestLocation = getLocationSnapshot();
     let result: AppendEventsResult;
 
     if (input.events.length === 1 && input.causality.length === 0) {
@@ -510,6 +486,16 @@ export default function ReaderPage({
       result = await appendEvents(bookId, readyBranch.branch.id, input);
     }
 
+    const currentLocation = getLocationSnapshot();
+    const branchLocation = bookPath(bookId, readyBranch.branch.id);
+    if (
+      currentLocation !== requestLocation &&
+      currentLocation !== branchLocation &&
+      !currentLocation.startsWith(`${branchLocation}&`)
+    ) {
+      return result;
+    }
+
     const nextEvents = [...readyBranch.events];
 
     for (const event of result.events) {
@@ -519,6 +505,7 @@ export default function ReaderPage({
     }
 
     const nextDetail: BranchDetail = {
+      ...readyBranch,
       branch: {
         ...readyBranch.branch,
         headEventId: result.headEventId,
@@ -536,8 +523,10 @@ export default function ReaderPage({
 
     setBranchState({ status: "ready", detail: nextDetail });
     updateBranchMetadata(nextDetail);
-    saveLastLocation(bookId, nextDetail.branch.id, targetEventId);
-    navigate(bookPath(bookId, nextDetail.branch.id, targetEventId));
+    if (currentLocation === requestLocation) {
+      saveLastLocation(bookId, nextDetail.branch.id, targetEventId);
+      navigate(bookPath(bookId, nextDetail.branch.id, targetEventId));
+    }
 
     return result;
   }
@@ -547,6 +536,7 @@ export default function ReaderPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const requestLocation = getLocationSnapshot();
     const branch = await forkBranch(
       bookId,
       readyBranch.branch.id,
@@ -571,6 +561,9 @@ export default function ReaderPage({
           : [...current.branches, branch],
       };
     });
+    if (getLocationSnapshot() !== requestLocation) {
+      return;
+    }
     setForkEventId(null);
     setNotice(
       `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
@@ -711,23 +704,17 @@ export default function ReaderPage({
             <details className="ancestor-hypotheses">
               <summary>祖先假设（{ancestorHypotheses.length}）</summary>
               <ol>
-                {ancestorHypotheses.map((branch) => {
-                  const parent = branch.parentBranchId
-                    ? branchById.get(branch.parentBranchId)
-                    : undefined;
-                  const forkEvent = branch.forkEventId
-                    ? eventById.get(branch.forkEventId)
-                    : undefined;
+                {ancestorHypotheses.map((entry) => {
+                  const forkEvent = eventById.get(entry.forkEventId);
                   const context =
                     forkEvent?.title.trim() ||
-                    parent?.name.trim() ||
                     "分叉点";
 
                   return (
-                    <li key={branch.id}>
-                      <strong>{branch.name.trim() || "未命名分支"}</strong>
+                    <li key={entry.branchId}>
+                      <strong>{entry.branchName}</strong>
                       <span>在《{context}》处</span>
-                      <p>{branch.hypothesis.trim()}</p>
+                      <p>{entry.hypothesis}</p>
                     </li>
                   );
                 })}

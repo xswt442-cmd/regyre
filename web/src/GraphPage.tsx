@@ -21,8 +21,11 @@ import {
 import {
   AppLink,
   bookPath,
+  getLocationSnapshot,
   graphPath,
   navigate,
+  readLastLocation,
+  saveLastLocation,
   useDocumentTitle,
 } from "./routing";
 import "./graph-page.css";
@@ -161,7 +164,7 @@ function resolveLocation(
     return {
       branch: preferredBranch,
       event: requestedEvent,
-      invalidBranch: false,
+      invalidBranch: Boolean(branchParam && !requestedBranch),
       invalidEvent: false,
       switchedBranch: false,
     };
@@ -265,9 +268,10 @@ export default function GraphPage({
   const lineage = data
     ? branchLineage(data.branches, activeBranch)
     : [];
+  const visibleHistory = data && activeBranch ? visibleEventIds(data, activeBranch) : null;
   const ancestorHypotheses = lineage
     .slice(1)
-    .filter((branch) => branch.hypothesis.trim());
+    .filter((branch) => branch.forkEventId && visibleHistory?.has(branch.forkEventId));
   const selectedCausality =
     data && selectedEvent
       ? data.causality.filter(
@@ -340,6 +344,15 @@ export default function GraphPage({
       activeBranch.id,
       selectedEventId,
     );
+    if (selectedEventId) {
+      saveLastLocation(bookId, activeBranch.id, selectedEventId);
+    } else {
+      const lastLocation = readLastLocation(bookId);
+      const savedEvent = lastLocation?.branch === activeBranch.id ? lastLocation.event : null;
+      if (!savedEvent || !visibleEventIds(data, activeBranch).has(savedEvent)) {
+        saveLastLocation(bookId, activeBranch.id, activeBranch.headEventId);
+      }
+    }
 
     if (
       branchParam !== activeBranch.id ||
@@ -349,8 +362,10 @@ export default function GraphPage({
     }
   }, [
     activeBranch?.id,
+    activeBranch?.headEventId,
     bookId,
     branchParam,
+    data,
     eventParam,
     invalidBranch,
     invalidEvent,
@@ -521,6 +536,7 @@ export default function GraphPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const requestLocation = getLocationSnapshot();
     const branch = await forkBranch(bookId, activeBranch.id, input);
 
     setState((current) => {
@@ -544,6 +560,9 @@ export default function GraphPage({
         },
       };
     });
+    if (getLocationSnapshot() !== requestLocation) {
+      return;
+    }
     setForkOpen(false);
     navigate(
       graphPath(

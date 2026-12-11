@@ -18,7 +18,7 @@ function subscribeToLocation(onStoreChange: () => void): () => void {
   };
 }
 
-function getLocationSnapshot(): string {
+export function getLocationSnapshot(): string {
   return `${window.location.pathname}${window.location.search}`;
 }
 
