@@ -294,13 +294,14 @@ function gutterCausalPath(
   source: GraphLayoutNode,
   target: GraphLayoutNode,
   routeY: number,
+  columnGap: number,
 ): string {
   const sourceX = source.x + source.width;
   const sourceY = source.y + source.height / 2;
   const targetX = target.x;
   const targetY = target.y + target.height / 2;
   const horizontalDistance = Math.max(1, targetX - sourceX);
-  const lead = Math.min(64, Math.max(28, horizontalDistance * 0.2));
+  const lead = Math.min(64, columnGap, horizontalDistance / 2);
 
   return [
     `M ${sourceX.toFixed(2)} ${sourceY.toFixed(2)}`,
@@ -312,6 +313,34 @@ function gutterCausalPath(
     `${(targetX - lead * 0.2).toFixed(2)} ${targetY.toFixed(2)}`,
     `${targetX.toFixed(2)} ${targetY.toFixed(2)}`,
   ].join(" ");
+}
+
+const gutterInset = (track: number) => 5 + Math.floor(track / 2) * 4;
+
+function planCausalTracks(graph: GraphData, depthById: ReadonlyMap<string, number>) {
+  const eventById = new Map(graph.events.map((event) => [event.id, event]));
+  const spanning = graph.causality.flatMap((edge) => {
+    const source = eventById.get(edge.sourceEventId);
+    const target = eventById.get(edge.targetEventId);
+    const start = depthById.get(edge.sourceEventId);
+    const end = depthById.get(edge.targetEventId);
+    return source && target?.branchId === source.branchId &&
+      start !== undefined && end !== undefined && end - start > 1
+      ? [{ edge, branchId: source.branchId, start, end }]
+      : [];
+  }).sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const tracks = new Map<GraphData["causality"][number], number>();
+  const trackEndsByBranch = new Map<string, number[]>();
+  for (const { edge, branchId, start, end } of spanning) {
+    const ends = trackEndsByBranch.get(branchId) ?? [];
+    const available = ends.findIndex((previousEnd) => previousEnd < start);
+    const track = available === -1 ? ends.length : available;
+    ends[track] = end;
+    trackEndsByBranch.set(branchId, ends);
+    tracks.set(edge, track);
+  }
+  return { tracks, trackEndsByBranch };
 }
 
 export function buildGraphLayout(
@@ -342,15 +371,24 @@ export function buildGraphLayout(
     depthById,
   );
 
-  const lanes: GraphLayoutLane[] = orderedBranches.map((branch, index) => ({
-    branchId: branch.id,
-    name: laneName(branch, index),
-    index,
-    baseline: branch.baseline,
-    headEventId: branch.headEventId,
-    y: settings.topPadding + index * settings.laneHeight,
-    height: settings.laneHeight - 12,
-  }));
+  const { tracks, trackEndsByBranch } = planCausalTracks(graph, depthById);
+  let laneTop = settings.topPadding;
+  const lanes: GraphLayoutLane[] = orderedBranches.map((branch, index) => {
+    const trackCount = trackEndsByBranch.get(branch.id)?.length ?? 0;
+    const clearance = trackCount ? gutterInset(trackCount - 1) + 4 : 0;
+    const height = Math.max(settings.laneHeight - 12, settings.nodeHeight + 2 * clearance);
+    const lane = {
+      branchId: branch.id,
+      name: laneName(branch, index),
+      index,
+      baseline: branch.baseline,
+      headEventId: branch.headEventId,
+      y: laneTop,
+      height,
+    };
+    laneTop += height + 12;
+    return lane;
+  });
   const laneByBranchId = new Map(
     lanes.map((lane) => [lane.branchId, lane]),
   );
@@ -456,7 +494,6 @@ export function buildGraphLayout(
 
   const causalEdges: GraphLayoutCausalEdge[] = [];
   const causalKeys = new Set<string>();
-  const causalRouteCounts = new Map<number, number>();
   const causalCandidates = [...graph.causality].sort(
     (left, right) => {
       const leftSource = nodeById.get(left.sourceEventId);
@@ -501,16 +538,14 @@ export function buildGraphLayout(
     }
 
     causalKeys.add(pairKey);
-    const spanningSameLane =
-      source.laneIndex === target.laneIndex &&
-      target.depth - source.depth > 1;
+    const track = tracks.get(edge);
     let path = edgePath(
       source,
       target,
       predecessorPairs.has(pairKey) ? 12 : 0,
     );
 
-    if (spanningSameLane) {
+    if (track !== undefined) {
       const lane = lanes[source.laneIndex];
 
       if (!lane) {
@@ -519,15 +554,11 @@ export function buildGraphLayout(
         );
       }
 
-      const routeIndex = causalRouteCounts.get(lane.index) ?? 0;
-      causalRouteCounts.set(lane.index, routeIndex + 1);
-      const useTop = routeIndex % 2 === 0;
-      const routeBand = Math.floor(routeIndex / 2);
-      const gutterInset = 5 + routeBand * 4;
-      const routeY = useTop
-        ? lane.y + gutterInset
-        : lane.y + lane.height - gutterInset;
-      path = gutterCausalPath(source, target, routeY);
+      const inset = gutterInset(track);
+      const routeY = track % 2 === 0
+        ? lane.y + inset
+        : lane.y + lane.height - inset;
+      path = gutterCausalPath(source, target, routeY, settings.columnGap);
     }
 
     causalEdges.push({
@@ -547,7 +578,7 @@ export function buildGraphLayout(
   );
   const graphHeight = Math.max(
     480,
-    settings.topPadding * 2 + lanes.length * settings.laneHeight,
+    laneTop + settings.topPadding,
   );
 
   return {
