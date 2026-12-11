@@ -14,8 +14,10 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/xswt442-cmd/regyre/internal/app"
 	"github.com/xswt442-cmd/regyre/internal/httpapi"
+	"github.com/xswt442-cmd/regyre/internal/mcpapi"
 	"github.com/xswt442-cmd/regyre/internal/postgres"
 )
 
@@ -65,12 +67,22 @@ func run(ctx context.Context, args []string) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	defer listener.Close()
+	service := app.New(db)
+	origin := "http://" + listener.Addr().String()
+	toolServer := mcpapi.NewServer(service, origin)
+	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return toolServer
+	}, &mcp.StreamableHTTPOptions{
+		JSONResponse:        true,
+		SessionTimeout:      15 * time.Minute,
+		MaxRequestBodyBytes: 1 << 20,
+	})
 	server := &http.Server{
-		Handler:           httpapi.Handler(app.New(db), db, "web/dist"),
+		Handler:           httpapi.Handler(service, db, "web/dist", toolHandler),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("regyre listening at http://%s", listener.Addr())
+	log.Printf("regyre listening at %s", origin)
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
 	select {
