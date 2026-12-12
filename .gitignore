@@ -50,3 +50,6 @@ desktop.ini
 .qoder/
 .aider*
 *.local.md
+
+# Python tooling
+__pycache__/
