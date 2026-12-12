@@ -10,7 +10,10 @@ import (
 	"unicode/utf8"
 )
 
-const defaultServerAddr = "127.0.0.1:8080"
+const (
+	defaultServerAddr    = "127.0.0.1:8080"
+	exampleOwnerPassword = "replace-with-a-random-password"
+)
 
 type serverConfig struct {
 	Addr          string
@@ -81,6 +84,9 @@ func loadServerConfig() (serverConfig, error) {
 	config.OwnerEmail = ownerEmail
 
 	ownerPassword := os.Getenv("REGYRE_OWNER_PASSWORD")
+	if ownerPassword == exampleOwnerPassword {
+		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD must not use the example value in hosted mode")
+	}
 	if utf8.RuneCountInString(ownerPassword) < 20 {
 		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD must be at least 20 characters in hosted mode")
 	}

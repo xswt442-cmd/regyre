@@ -212,6 +212,20 @@ func TestLoadServerConfigRejectsShortOwnerPasswordWithoutLeakingIt(t *testing.T)
 	}
 }
 
+func TestLoadServerConfigRejectsExampleOwnerPasswordWithoutLeakingIt(t *testing.T) {
+	const ownerPassword = "replace-with-a-random-password"
+	setValidHostedEnvironment(t)
+	t.Setenv("REGYRE_OWNER_PASSWORD", ownerPassword)
+
+	_, err := loadServerConfig()
+	if err == nil {
+		t.Fatal("loadServerConfig() error = nil, want error")
+	}
+	if strings.Contains(err.Error(), ownerPassword) {
+		t.Fatalf("loadServerConfig() error contains the rejected password: %v", err)
+	}
+}
+
 func TestLoadServerConfigAcceptsTwentyCharacterOwnerPassword(t *testing.T) {
 	setValidHostedEnvironment(t)
 	t.Setenv("REGYRE_OWNER_PASSWORD", strings.Repeat("x", 20))
