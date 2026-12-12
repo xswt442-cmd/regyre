@@ -6,6 +6,7 @@
 
 **新增**
 
+- 在同一分叉点比较两条后续，选择一侧阅读或交给 Agent 继续写。
 - 私人书库支持单账号密码登录。书架分别显示上次阅读和最近续写入口，正文和关系图可复制 Agent 交接指令。
 - 在本地书架查看 PostgreSQL 中的史书。数据库不可用时，书架提供重试操作。
 - 从书架建书，在基线分支录入事件及资料来源，并用事件链接重开正文。
@@ -18,6 +19,7 @@
 
 **Added**
 
+- Compare two continuations from a common fork point and choose either side to read or hand off to an agent.
 - Sign in to a private library with a single owner account. Open the last reading position or latest append from the bookshelf and copy agent instructions from the reader or graph.
 - View books stored in PostgreSQL on the local bookshelf. The bookshelf offers a retry when the database is unavailable.
 - Create a book from the bookshelf, record events and sources on the baseline branch, and reopen the history from an event link.

@@ -32,6 +32,8 @@ POST 请求必须使用 `Content-Type: application/json`。JSON 解码拒绝未�
 /books/{book}/graph?branch={branch}&event={event}
 ```
 
+比较页使用 `/books/{book}/compare?anchor={event}&left={branch}&right={branch}`。两条分支必须属于同一部书，共同前史以指定事件结束。
+
 `event` 可以指向当前分支的共享祖先。正文页遇到无效分支时会提示并打开基线，遇到不属于当前分支的事件时会提示并定位当前末尾。关系图会根据事件所属分支调整选择。
 
 MCP 的 `readerUrl` 和 `eventUrls` 指向阅读器。本机链接使用实际监听地址，托管链接使用配置的公开 HTTPS 地址。

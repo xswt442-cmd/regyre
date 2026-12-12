@@ -35,6 +35,8 @@ Open the graph from the reader to explore all branches in the book. Solid lines 
 
 The bookshelf remembers your reading position in this browser. The latest append link opens the last event successfully added on the server. Older books with just one writing branch use its head. When the order of older writes is uncertain, the bookshelf offers a baseline link.
 
+Choose “比较后续” at a fork point in the reader or graph to compare the original branch with a child, or two children with each other. The shared history appears once. Continue on either side or copy its agent handoff instructions.
+
 ## Connect an external agent
 
 From the reader or graph, choose “交给 Agent 续写” and copy the instructions to an agent with credentials configured. Continuations start at the branch head. To explore a different history after an earlier event, fork there first. If the head has advanced, review the additions before proceeding.

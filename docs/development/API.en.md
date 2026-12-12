@@ -32,6 +32,8 @@ Graph links have this form.
 /books/{book}/graph?branch={branch}&event={event}
 ```
 
+Comparison links use `/books/{book}/compare?anchor={event}&left={branch}&right={branch}`. Both branches must belong to the same book, with shared history ending at the selected event.
+
 `event` can identify a shared ancestor in the selected branch. The reader reports an invalid branch and opens the baseline. It reports an event outside the selected branch and moves to the current head. The graph adjusts its selection to the branch that owns the event.
 
 MCP `readerUrl` and `eventUrls` point to the reader. Local links use the actual listening address, and hosted links use the configured public HTTPS origin.
