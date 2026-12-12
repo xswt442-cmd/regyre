@@ -276,7 +276,7 @@ async function startGateway({
   let stopped = false;
 
   return {
-    origin: `http://${bound.address}:${bound.port}`,
+    origin: `http://${listen.host}:${bound.port}`,
     async stop() {
       if (stopped) {
         return;
@@ -309,10 +309,12 @@ export async function startRegyre() {
 export async function startHostedRegyre({
   databaseURL = requireEnvironment("REGYRE_E2E_HOSTED_DATABASE_URL"),
   upstreamAddress = process.env.REGYRE_E2E_HOSTED_UPSTREAM_ADDR ?? "127.0.0.1:8083",
-  gatewayAddress = process.env.REGYRE_E2E_HOSTED_ADDR ?? "127.0.0.1:8084",
+  gatewayAddress = process.env.REGYRE_E2E_HOSTED_ADDR ?? "localhost:8084",
   publicOrigin = "https://reader.example.test",
   originHost = "origin.example.test",
   gatewaySecret = randomBytes(32).toString("hex"),
+  ownerEmail = "owner@example.test",
+  ownerPassword = randomBytes(10).toString("hex"),
 } = {}) {
   const parsedPublicOrigin = new URL(publicOrigin);
   if (
@@ -324,6 +326,9 @@ export async function startHostedRegyre({
   if (!/^[0-9a-f]{64}$/.test(gatewaySecret)) {
     throw new Error("Hosted E2E gateway secret must be 64 lowercase hexadecimal characters.");
   }
+  if (ownerPassword.length !== 20) {
+    throw new Error("Hosted E2E owner password must be exactly 20 characters.");
+  }
 
   const server = await launchRegyre({
     databaseURL,
@@ -333,9 +338,11 @@ export async function startHostedRegyre({
       REGYRE_PUBLIC_ORIGIN: publicOrigin,
       REGYRE_ORIGIN_HOST: originHost,
       REGYRE_GATEWAY_SECRET: gatewaySecret,
+      REGYRE_OWNER_EMAIL: ownerEmail,
+      REGYRE_OWNER_PASSWORD: ownerPassword,
     },
   });
-  const ownerHeaders = {
+  const gatewayHeaders = {
     Host: originHost,
     "X-Regyre-Gateway-Secret": gatewaySecret,
     "X-Regyre-Client": "owner",
@@ -345,7 +352,7 @@ export async function startHostedRegyre({
   try {
     await waitForReady(server, {
       origin: server.origin,
-      headers: ownerHeaders,
+      headers: gatewayHeaders,
     });
     browserGateway = await startGateway({
       upstreamOrigin: server.origin,
@@ -372,8 +379,13 @@ export async function startHostedRegyre({
     publicOrigin,
     originHost,
     gatewaySecret,
+    ownerEmail,
+    ownerPassword,
     request(path, options) {
       return requestURL(new URL(path, server.origin), options);
+    },
+    gatewayRequest(path, options) {
+      return requestURL(new URL(path, browserGateway.origin), options);
     },
     startGateway(options = {}) {
       return startGateway({

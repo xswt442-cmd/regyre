@@ -12,7 +12,7 @@ function parseJSON(response) {
   return JSON.parse(response.body.toString("utf8"));
 }
 
-function ownerHeaders(server, overrides = {}) {
+function gatewayHeaders(server, overrides = {}) {
   return {
     Host: server.originHost,
     "X-Regyre-Gateway-Secret": server.gatewaySecret,
@@ -72,52 +72,91 @@ function expectPublicReaderURL(value, server, bookId, branchId, eventId) {
   }
 }
 
-test("P7 hosted gateway, identity, browser writes, and MCP links", async ({
+function parseOwnerCookie(response) {
+  const values = response.headers["set-cookie"];
+  const cookies = Array.isArray(values) ? values : values ? [values] : [];
+  const cookie = cookies.find((value) => value.startsWith("__Host-regyre="));
+  assert.ok(cookie, "login did not set __Host-regyre");
+
+  const [pair, ...rawAttributes] = cookie.split(";").map((value) => value.trim());
+  const separator = pair.indexOf("=");
+  const name = pair.slice(0, separator);
+  const value = pair.slice(separator + 1);
+  const attributes = new Map(rawAttributes.map((attribute) => {
+    const index = attribute.indexOf("=");
+    if (index === -1) {
+      return [attribute.toLowerCase(), ""];
+    }
+    return [
+      attribute.slice(0, index).toLowerCase(),
+      attribute.slice(index + 1),
+    ];
+  }));
+
+  assert.equal(name, "__Host-regyre");
+  assert.ok(value);
+  assert.equal(attributes.has("secure"), true);
+  assert.equal(attributes.has("httponly"), true);
+  assert.equal(attributes.get("samesite"), "Lax");
+  assert.equal(attributes.get("path"), "/");
+  assert.equal(attributes.has("domain"), false);
+  return pair;
+}
+
+test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
+  context,
   page,
 }, testInfo) => {
   let server;
   let client;
+  let ownerCookie;
 
   try {
     await test.step("start hosted Go behind a loopback gateway", async () => {
       server = await startHostedRegyre();
       expect(server.publicOrigin).toBe("https://reader.example.test");
       expect(server.originHost).toBe("origin.example.test");
+      assert.equal(server.ownerPassword.length, 20);
     });
 
-    const matrix = await test.step("enforce Host, gateway, identity, and Origin", async () => {
+    const matrix = await test.step("enforce Host, gateway, session, and Origin", async () => {
       const statuses = {};
       const ready = await server.request("/readyz", {
-        headers: ownerHeaders(server),
+        headers: gatewayHeaders(server),
       });
       expect(ready.status).toBe(200);
       expect(parseJSON(ready)).toEqual({ ready: true });
 
-      const books = await server.request("/api/books", {
-        headers: ownerHeaders(server),
-      });
-      expect(books.status).toBe(200);
+      const anonymousBooks = await server.gatewayRequest("/api/books");
+      expect(anonymousBooks.status).toBe(401);
+      statuses.anonymousAPI = anonymousBooks.status;
 
-      const wrongOrigin = await server.request("/api/books", {
+      const wrongOrigin = await server.request("/api/session", {
         method: "POST",
-        headers: ownerHeaders(server, {
+        headers: gatewayHeaders(server, {
           Origin: "https://attacker.example.test",
           "Content-Type": "application/json",
         }),
-        body: "{}",
+        body: JSON.stringify({
+          email: server.ownerEmail,
+          password: server.ownerPassword,
+        }),
       });
       expect(wrongOrigin.status).toBe(403);
-      statuses.wrongAPIOrigin = wrongOrigin.status;
+      statuses.wrongSessionOrigin = wrongOrigin.status;
 
-      const missingOrigin = await server.request("/api/books", {
+      const missingOrigin = await server.request("/api/session", {
         method: "POST",
-        headers: ownerHeaders(server, {
+        headers: gatewayHeaders(server, {
           "Content-Type": "application/json",
         }),
-        body: "{}",
+        body: JSON.stringify({
+          email: server.ownerEmail,
+          password: server.ownerPassword,
+        }),
       });
       expect(missingOrigin.status).toBe(403);
-      statuses.missingAPIOrigin = missingOrigin.status;
+      statuses.missingSessionOrigin = missingOrigin.status;
 
       const wrongMCPOrigin = await server.request("/mcp", {
         method: "POST",
@@ -131,43 +170,35 @@ test("P7 hosted gateway, identity, browser writes, and MCP links", async ({
       statuses.wrongMCPOrigin = wrongMCPOrigin.status;
 
       const wrongHost = await server.request("/readyz", {
-        headers: ownerHeaders(server, {
+        headers: gatewayHeaders(server, {
           Host: "wrong.example.test",
         }),
       });
       expect(wrongHost.status).toBe(403);
       statuses.wrongHost = wrongHost.status;
 
-      const agentReadiness = await server.request("/readyz", {
-        headers: agentHeaders(server),
-      });
-      expect(agentReadiness.status).toBe(403);
-      statuses.agentReadiness = agentReadiness.status;
-
-      const agentAPI = await server.request("/api/books", {
-        headers: agentHeaders(server),
-      });
-      expect(agentAPI.status).toBe(403);
-      statuses.agentAPI = agentAPI.status;
-
-      const missingIdentity = await server.request("/readyz", {
-        headers: {
-          Host: server.originHost,
-          "X-Regyre-Gateway-Secret": server.gatewaySecret,
-        },
-      });
-      expect(missingIdentity.status).toBe(403);
-      statuses.missingIdentity = missingIdentity.status;
-
-      for (const [path, method] of [["/api/books", "GET"], ["/mcp", "POST"]]) {
+      for (const [path, method] of [
+        ["/readyz", "GET"],
+        ["/api/books", "GET"],
+        ["/api/session", "GET"],
+        ["/mcp", "POST"],
+      ]) {
+        const isMCP = path === "/mcp";
+        const clientHeaders = isMCP
+          ? {
+              "X-Regyre-Client": "agent",
+              "Content-Type": "application/json",
+            }
+          : {
+              "X-Regyre-Client": "owner",
+            };
         const missingGateway = await server.request(path, {
           method,
           headers: {
             Host: server.originHost,
-            "X-Regyre-Client": method === "GET" ? "owner" : "agent",
-            ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+            ...clientHeaders,
           },
-          body: method === "POST" ? "{}" : undefined,
+          body: isMCP ? "{}" : undefined,
         });
         expect(missingGateway.status).toBe(401);
 
@@ -176,15 +207,109 @@ test("P7 hosted gateway, identity, browser writes, and MCP links", async ({
           headers: {
             Host: server.originHost,
             "X-Regyre-Gateway-Secret": "0".repeat(64),
-            "X-Regyre-Client": method === "GET" ? "owner" : "agent",
-            ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
+            ...clientHeaders,
           },
-          body: method === "POST" ? "{}" : undefined,
+          body: isMCP ? "{}" : undefined,
         });
         expect(invalidGateway.status).toBe(401);
       }
       statuses.missingGateway = 401;
       statuses.invalidGateway = 401;
+      return statuses;
+    });
+
+    const sessionMatrix = await test.step("authenticate, inspect, and reject owner sessions", async () => {
+      const statuses = {};
+      const anonymousSession = await server.gatewayRequest("/api/session");
+      expect(anonymousSession.status).toBe(401);
+      statuses.anonymousSession = anonymousSession.status;
+
+      const invalidSession = await server.gatewayRequest("/api/session", {
+        headers: {
+          Cookie: "__Host-regyre=invalid",
+        },
+      });
+      expect(invalidSession.status).toBe(401);
+      statuses.invalidSession = invalidSession.status;
+
+      const wrongPassword = server.ownerPassword === "0".repeat(20)
+        ? "1".repeat(20)
+        : "0".repeat(20);
+      for (const credentials of [
+        {
+          email: `other-${server.ownerEmail}`,
+          password: server.ownerPassword,
+        },
+        {
+          email: server.ownerEmail,
+          password: wrongPassword,
+        },
+      ]) {
+        const rejected = await server.gatewayRequest("/api/session", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: server.publicOrigin,
+          },
+          body: JSON.stringify(credentials),
+        });
+        expect(rejected.status).toBe(401);
+      }
+      statuses.rejectedCredentials = 401;
+
+      const login = await server.gatewayRequest("/api/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: server.publicOrigin,
+        },
+        body: JSON.stringify({
+          email: server.ownerEmail,
+          password: server.ownerPassword,
+        }),
+      });
+      expect(login.status).toBe(204);
+      ownerCookie = parseOwnerCookie(login);
+      statuses.login = login.status;
+
+      const currentSession = await server.gatewayRequest("/api/session", {
+        headers: {
+          Cookie: ownerCookie,
+        },
+      });
+      expect(currentSession.status).toBe(204);
+      statuses.currentSession = currentSession.status;
+
+      const books = await server.gatewayRequest("/api/books", {
+        headers: {
+          Cookie: ownerCookie,
+        },
+      });
+      expect(books.status).toBe(200);
+      statuses.ownerAPI = books.status;
+
+      const wrongOrigin = await server.request("/api/books", {
+        method: "POST",
+        headers: gatewayHeaders(server, {
+          Cookie: ownerCookie,
+          Origin: "https://attacker.example.test",
+          "Content-Type": "application/json",
+        }),
+        body: "{}",
+      });
+      expect(wrongOrigin.status).toBe(403);
+      statuses.wrongAPIOrigin = wrongOrigin.status;
+
+      const missingOrigin = await server.request("/api/books", {
+        method: "POST",
+        headers: gatewayHeaders(server, {
+          Cookie: ownerCookie,
+          "Content-Type": "application/json",
+        }),
+        body: "{}",
+      });
+      expect(missingOrigin.status).toBe(403);
+      statuses.missingAPIOrigin = missingOrigin.status;
       return statuses;
     });
 
@@ -261,8 +386,34 @@ test("P7 hosted gateway, identity, browser writes, and MCP links", async ({
       }
     });
 
-    await test.step("browser writes through the localhost gateway", async () => {
+    let logoutMatrix;
+    await test.step("browser session writes and logs out through the loopback gateway", async () => {
       await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+      const loginStatus = await page.evaluate(async ({ email, password }) => {
+        const response = await fetch("/api/session", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ email, password }),
+        });
+        return response.status;
+      }, {
+        email: server.ownerEmail,
+        password: server.ownerPassword,
+      });
+      expect(loginStatus).toBe(204);
+
+      const browserCookie = (await context.cookies(server.origin)).find(
+        ({ name }) => name === "__Host-regyre",
+      );
+      assert.ok(browserCookie, "browser did not store __Host-regyre");
+      assert.equal(browserCookie.secure, true);
+      assert.equal(browserCookie.httpOnly, true);
+      assert.equal(browserCookie.sameSite, "Lax");
+      assert.equal(browserCookie.path, "/");
+
+      await page.reload({ waitUntil: "domcontentloaded" });
       await expect(
         page.getByRole("heading", { name: "本地书架", exact: true }),
       ).toBeVisible();
@@ -290,12 +441,35 @@ test("P7 hosted gateway, identity, browser writes, and MCP links", async ({
         page.getByRole("heading", { name: eventTitle, exact: true }),
       ).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("hosted-reader.png") });
+
+      logoutMatrix = await page.evaluate(async () => {
+        const logout = await fetch("/api/session", { method: "DELETE" });
+        const session = await fetch("/api/session");
+        const books = await fetch("/api/books");
+        return {
+          logout: logout.status,
+          session: session.status,
+          books: books.status,
+        };
+      });
+      expect(logoutMatrix).toEqual({
+        logout: 204,
+        session: 401,
+        books: 401,
+      });
+      expect(
+        (await context.cookies(server.origin)).some(
+          ({ name }) => name === "__Host-regyre",
+        ),
+      ).toBe(false);
     });
 
     await writeFile(testInfo.outputPath("summary.json"), JSON.stringify({
       publicOrigin: server.publicOrigin,
       originHost: server.originHost,
       headerMatrix: matrix,
+      sessionMatrix,
+      logoutMatrix,
       book: {
         id: created.book.id,
         baselineBranchId: created.book.baselineBranchId,
