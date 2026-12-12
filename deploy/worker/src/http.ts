@@ -1,5 +1,7 @@
 import type { AccessIdentity } from "./types.js";
 
+const ownerCookieName = "__Host-regyre";
+
 const sensitiveResponseHeaders = [
   "cf-access-client-id",
   "cf-access-client-secret",
@@ -75,6 +77,10 @@ export function sanitizeResponse(
   originBaseUrl: string,
   version: string,
 ): Response {
+  const sessionCookies =
+    currentUrl.pathname === "/api/session"
+      ? sessionSetCookies(upstream.headers)
+      : [];
   const headers = new Headers(upstream.headers);
   for (const name of [
     ...hopByHopHeaders,
@@ -101,6 +107,9 @@ export function sanitizeResponse(
   for (const [name, value] of noStoreHeaders()) {
     headers.set(name, value);
   }
+  for (const cookie of sessionCookies) {
+    headers.append("Set-Cookie", cookie);
+  }
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Regyre-Worker-Version", version);
 
@@ -109,6 +118,18 @@ export function sanitizeResponse(
     statusText: upstream.statusText,
     headers,
   });
+}
+
+export function ownerCookie(headers: Headers): string | null {
+  const cookie = headers.get("Cookie");
+  if (cookie === null) {
+    return null;
+  }
+  const allowed = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith(`${ownerCookieName}=`));
+  return allowed.length === 0 ? null : allowed.join("; ");
 }
 
 export function sanitizeAssetRequest(request: Request): Request {
@@ -121,6 +142,12 @@ export function sanitizeAssetRequest(request: Request): Request {
     method: request.method,
     headers,
   });
+}
+
+function sessionSetCookies(headers: Headers): string[] {
+  return headers
+    .getSetCookie()
+    .filter((cookie) => cookie.startsWith(`${ownerCookieName}=`));
 }
 
 function publicLocation(

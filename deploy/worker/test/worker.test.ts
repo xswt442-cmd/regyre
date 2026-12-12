@@ -19,10 +19,9 @@ import type { Env } from "../src/types.js";
 const canonicalOrigin = "https://regyre.example.com";
 const originBaseUrl = "https://regyre-origin.example.com";
 const teamDomain = "https://test.cloudflareaccess.com";
-const browserAudience = "a".repeat(64);
 const machineAudience = "b".repeat(64);
-const ownerEmail = "owner@example.com";
 const gatewaySecret = "c".repeat(64);
+const ownerCookie = "__Host-regyre=owner-token";
 
 let privateKey: CryptoKey;
 let getKey: JWTVerifyGetKey;
@@ -37,8 +36,8 @@ beforeAll(async () => {
   getKey = createLocalJWKSet({ keys: [publicJwk] });
 });
 
-describe("edge authentication", () => {
-  it("denies noncanonical default and preview hosts before Access", async () => {
+describe("configuration and request boundaries", () => {
+  it("denies default and preview hosts before any origin or asset request", async () => {
     const harness = createHarness();
     const response = await harness.fetch(
       "https://regyre.workers.dev/books/book-1",
@@ -49,115 +48,381 @@ describe("edge authentication", () => {
     expect(harness.originRequests).toHaveLength(0);
   });
 
-  it("rejects a request without a signed Access assertion", async () => {
-    const harness = createHarness();
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`);
+  it("fails closed when required configuration is missing or invalid", async () => {
+    for (const env of [
+      { ...baseEnv(), ORIGIN_ACCESS_CLIENT_SECRET: "" },
+      { ...baseEnv(), MACHINE_AUD: "not-an-aud" },
+      { ...baseEnv(), CANONICAL_ORIGIN: "http://regyre.example.com" },
+      { ...baseEnv(), ORIGIN_BASE_URL: canonicalOrigin },
+    ]) {
+      const harness = createHarness({ env });
+      const response = await harness.fetch(`${canonicalOrigin}/api/books`);
 
-    expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({
-      error: "invalid_access_assertion",
-    });
-    expect(harness.assetRequests).toHaveLength(0);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: "worker_misconfigured" });
+      expect(harness.originRequests).toHaveLength(0);
+    }
   });
 
-  it("serves all non-dynamic paths through the sanitized asset binding", async () => {
+  it("requires a matching browser Origin for owner mutations", async () => {
+    const missing = createHarness();
+    const missingResponse = await missing.fetch(`${canonicalOrigin}/api/books`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+
+    expect(missingResponse.status).toBe(403);
+    expect(await missingResponse.json()).toEqual({
+      error: "origin_not_allowed",
+    });
+    expect(missing.originRequests).toHaveLength(0);
+
+    const wrong = createHarness();
+    const wrongResponse = await wrong.fetch(`${canonicalOrigin}/api/session`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://attacker.example.net",
+      },
+      body: "{}",
+    });
+
+    expect(wrongResponse.status).toBe(403);
+    expect(wrong.originRequests).toHaveLength(0);
+  });
+
+  it("rejects an MCP Origin that is not the public origin", async () => {
+    const harness = createHarness();
+    const token = await signMachineToken();
+    const response = await harness.fetch(`${canonicalOrigin}/mcp`, {
+      headers: {
+        "CF-Access-Jwt-Assertion": token,
+        Origin: "https://attacker.example.net",
+      },
+    });
+
+    expect(response.status).toBe(403);
+    expect(harness.originRequests).toHaveLength(0);
+  });
+});
+
+describe("owner session gate", () => {
+  it("shows the Chinese login page at the requested deep link on 401", async () => {
     const harness = createHarness({
+      originResponse: new Response(null, { status: 401 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/book-1/graph?branch=branch-1&event=event-2`,
+      {
+        headers: {
+          Accept: "text/html",
+          Authorization: "Bearer user-secret",
+          "CF-Access-Client-Id": "user-client",
+          "CF-Access-Jwt-Assertion": "browser-jwt",
+          Cookie:
+            "CF_Authorization=cloudflare-secret; __Host-regyre=owner-token; theme=dark",
+          "X-Regyre-Client": "spoofed-owner",
+          "X-Regyre-Gateway-Secret": "spoofed-secret",
+        },
+      },
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Content-Security-Policy")).toContain(
+      "connect-src 'self'",
+    );
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.get("WWW-Authenticate")).toBeNull();
+
+    const body = await response.text();
+    expect(body).toContain('method="post"');
+    expect(body).toContain('action="/api/session"');
+    expect(body).toContain("登录书库");
+    expect(body).toContain('fetch("/api/session"');
+    expect(body).toContain("window.location.reload()");
+    expect(body).toContain("邮箱或密码不正确");
+    expect(body).not.toContain(gatewaySecret);
+    expect(body).not.toContain("origin-secret");
+    expect(harness.assetRequests).toHaveLength(0);
+
+    const sessionRequest = harness.originRequests[0];
+    expect(sessionRequest?.url).toBe(`${originBaseUrl}/api/session`);
+    expect(sessionRequest?.method).toBe("GET");
+    expect(sessionRequest?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(sessionRequest?.headers.get("Authorization")).toBeNull();
+    expect(sessionRequest?.headers.get("CF-Access-Client-Id")).toBe(
+      "origin-client",
+    );
+    expect(sessionRequest?.headers.get("CF-Access-Client-Secret")).toBe(
+      "origin-secret",
+    );
+    expect(sessionRequest?.headers.get("X-Regyre-Client")).toBe("owner");
+    expect(sessionRequest?.headers.get("X-Regyre-Gateway-Secret")).toBe(
+      gatewaySecret,
+    );
+  });
+
+  it("serves assets only after GET /api/session returns 204", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 204 }),
       assetResponse: new Response("<html>reader</html>", {
         headers: {
           "Cache-Control": "public, max-age=3600",
           "Content-Type": "text/html",
           ETag: "\"asset\"",
-          "Set-Cookie": "origin=secret",
+          "Set-Cookie": "asset-cookie=secret",
         },
       }),
     });
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/book-1?branch=branch-1`,
+      {
+        headers: {
+          Accept: "text/html",
+          Authorization: "Bearer user-secret",
+          Cookie: `theme=dark; ${ownerCookie}; CF_Authorization=cloudflare-secret`,
+        },
+      },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<html>reader</html>");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("ETag")).toBeNull();
+    expect(response.headers.get("Set-Cookie")).toBeNull();
+
+    expect(harness.originRequests[0]?.url).toBe(`${originBaseUrl}/api/session`);
+    expect(harness.originRequests[0]?.method).toBe("GET");
+    expect(harness.originRequests[0]?.headers.get("Cookie")).toBe(ownerCookie);
+
+    const assetRequest = harness.assetRequests[0];
+    expect(assetRequest?.headers.get("Accept")).toBe("text/html");
+    expect(assetRequest?.headers.get("Authorization")).toBeNull();
+    expect(assetRequest?.headers.get("Cookie")).toBeNull();
+  });
+
+  it("returns an empty login response for HEAD requests", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 401 }),
     });
     const response = await harness.fetch(`${canonicalOrigin}/books/book-1`, {
+      method: "HEAD",
+    });
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+    expect(await response.text()).toBe("");
+  });
+
+  it("fails closed for unexpected session probe statuses", async () => {
+    const harness = createHarness({
+      originResponse: new Response("origin failure", { status: 503 }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`);
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "session_check_failed" });
+    expect(harness.assetRequests).toHaveLength(0);
+  });
+
+  it("fails closed when the session probe cannot reach the origin", async () => {
+    const harness = createHarness({ fetchError: true });
+    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`);
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "session_check_failed" });
+    expect(harness.assetRequests).toHaveLength(0);
+  });
+
+  it("does not probe the session for unsupported asset methods", async () => {
+    const harness = createHarness();
+    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`, {
+      method: "POST",
       headers: {
-        Accept: "text/html",
+        Origin: canonicalOrigin,
+      },
+    });
+
+    expect(response.status).toBe(405);
+    expect(harness.originRequests).toHaveLength(0);
+    expect(harness.assetRequests).toHaveLength(0);
+  });
+
+  it("blocks public readyz health data behind the owner session", async () => {
+    const anonymous = createHarness({
+      originResponse: new Response(null, { status: 401 }),
+    });
+    const anonymousResponse = await anonymous.fetch(`${canonicalOrigin}/readyz`);
+
+    expect(anonymousResponse.status).toBe(401);
+    expect(await anonymousResponse.json()).toEqual({
+      error: "session_required",
+    });
+    expect(anonymous.originRequests).toHaveLength(1);
+    expect(anonymous.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/session`,
+    );
+
+    const owner = createHarness({
+      originResponses: [
+        new Response(null, { status: 204 }),
+        new Response(JSON.stringify({ ready: true }), {
+          headers: {
+            "Content-Type": "application/json",
+          },
+        }),
+      ],
+    });
+    const ownerResponse = await owner.fetch(`${canonicalOrigin}/readyz`, {
+      headers: {
+        Cookie: ownerCookie,
+      },
+    });
+
+    expect(ownerResponse.status).toBe(200);
+    expect(await ownerResponse.json()).toEqual({ ready: true });
+    expect(owner.originRequests.map((request) => request.url)).toEqual([
+      `${originBaseUrl}/api/session`,
+      `${originBaseUrl}/readyz`,
+    ]);
+    expect(owner.originRequests[1]?.headers.get("Cookie")).toBe(ownerCookie);
+  });
+});
+
+describe("owner API proxy", () => {
+  it("lets Go authenticate login and preserves only the owner session cookie", async () => {
+    const upstreamHeaders = new Headers({
+      "Cache-Control": "private, max-age=60",
+      "CF-Access-Client-Secret": "must-not-leak",
+      "Content-Type": "application/json",
+      "X-Regyre-Origin-Secret": "must-not-leak",
+    });
+    upstreamHeaders.append(
+      "Set-Cookie",
+      "__Host-regyre=session-token; Path=/; Secure; HttpOnly; SameSite=Strict",
+    );
+    upstreamHeaders.append("Set-Cookie", "__Host-other=must-not-leak; Path=/; Secure");
+
+    const harness = createHarness({
+      originResponse: new Response(null, {
+        status: 204,
+        headers: upstreamHeaders,
+      }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/session`, {
+      method: "POST",
+      headers: {
         Authorization: "Bearer user-secret",
         "CF-Access-Client-Id": "user-client",
-        "CF-Access-Jwt-Assertion": token,
-        Cookie: "CF_Authorization=user-secret",
-        "X-Regyre-Client": "spoofed",
-        "X-Regyre-Gateway-Secret": "spoofed",
+        "CF-Access-Client-Secret": "user-secret",
+        "CF-Access-Jwt-Assertion": "browser-jwt",
+        "Content-Type": "application/json",
+        Cookie: `CF_Authorization=cloudflare-secret; ${ownerCookie}; theme=dark`,
+        Origin: canonicalOrigin,
+        "X-Regyre-Client": "spoofed-owner",
+        "X-Regyre-Gateway-Secret": "spoofed-secret",
+      },
+      body: JSON.stringify({
+        email: "owner@example.com",
+        password: "not-a-real-secret",
+      }),
+    });
+
+    expect(response.status).toBe(204);
+    expect(response.headers.getSetCookie()).toEqual([
+      "__Host-regyre=session-token; Path=/; Secure; HttpOnly; SameSite=Strict",
+    ]);
+    expect(response.headers.get("CF-Access-Client-Secret")).toBeNull();
+    expect(response.headers.get("X-Regyre-Origin-Secret")).toBeNull();
+
+    const originRequest = harness.originRequests[0];
+    expect(originRequest?.url).toBe(`${originBaseUrl}/api/session`);
+    expect(originRequest?.method).toBe("POST");
+    expect(originRequest?.bodyText).toBe(
+      "{\"email\":\"owner@example.com\",\"password\":\"not-a-real-secret\"}",
+    );
+    expect(originRequest?.headers.get("Origin")).toBe(canonicalOrigin);
+    expect(originRequest?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(originRequest?.headers.get("Authorization")).toBeNull();
+    expect(originRequest?.headers.get("CF-Access-Jwt-Assertion")).toBeNull();
+    expect(originRequest?.headers.get("CF-Access-Client-Id")).toBe(
+      "origin-client",
+    );
+    expect(originRequest?.headers.get("CF-Access-Client-Secret")).toBe(
+      "origin-secret",
+    );
+    expect(originRequest?.headers.get("X-Regyre-Client")).toBe("owner");
+    expect(originRequest?.headers.get("X-Regyre-Gateway-Secret")).toBe(
+      gatewaySecret,
+    );
+  });
+
+  it("sends owner API requests to Go without browser JWT validation", async () => {
+    const harness = createHarness({
+      originResponse: new Response(JSON.stringify({ books: [] }), {
+        headers: {
+          "Content-Type": "application/json",
+        },
+      }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
+      headers: {
+        Cookie: `CF_Authorization=cloudflare-secret; ${ownerCookie}`,
       },
     });
 
     expect(response.status).toBe(200);
-    expect(await response.text()).toBe("<html>reader</html>");
-    expect(response.headers.get("Content-Type")).toBe("text/html");
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("ETag")).toBeNull();
-    expect(response.headers.get("Set-Cookie")).toBeNull();
-    expect(response.headers.get("X-Regyre-Worker-Version")).toBe("test-version");
-
-    const assetRequest = harness.assetRequests[0];
-    expect(assetRequest).toBeDefined();
-    expect(assetRequest?.headers.get("Accept")).toBe("text/html");
-    expect(assetRequest?.headers.get("Authorization")).toBeNull();
-    expect(assetRequest?.headers.get("CF-Access-Client-Id")).toBeNull();
-    expect(assetRequest?.headers.get("CF-Access-Jwt-Assertion")).toBeNull();
-    expect(assetRequest?.headers.get("Cookie")).toBeNull();
-    expect(assetRequest?.headers.get("X-Regyre-Client")).toBeNull();
-    expect(assetRequest?.headers.get("X-Regyre-Gateway-Secret")).toBeNull();
-  });
-
-  it("requires the owner email and a nonempty human subject", async () => {
-    const wrongEmail = await signToken({
-      sub: "human-1",
-      email: "someone@example.com",
-    });
-    const emptySubject = await signToken({
-      sub: "",
-      email: ownerEmail,
-    });
-
-    for (const token of [wrongEmail, emptySubject]) {
-      const harness = createHarness();
-      const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
-        headers: {
-          "CF-Access-Jwt-Assertion": token,
-        },
-      });
-      expect(response.status).toBe(403);
-      expect(harness.originRequests).toHaveLength(0);
-    }
-  });
-
-  it("does not accept a machine assertion for browser or API routes", async () => {
-    const token = await signToken(
-      {
-        common_name: "agent-client.access",
-        sub: "",
-      },
-      machineAudience,
+    expect(await response.json()).toEqual({ books: [] });
+    expect(harness.originRequests[0]?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(harness.originRequests[0]?.headers.get("X-Regyre-Client")).toBe(
+      "owner",
     );
+  });
+
+  it("strips every Set-Cookie header outside /api/session", async () => {
+    const headers = new Headers({
+      "Content-Type": "application/json",
+    });
+    headers.append("Set-Cookie", `${ownerCookie}; Path=/; Secure; HttpOnly`);
+    headers.append("Set-Cookie", "tracking=secret; Path=/");
+    const harness = createHarness({
+      originResponse: new Response("{}", { status: 200, headers }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/books`);
+
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe("MCP authentication and proxy", () => {
+  it("requires a machine JWT before proxying MCP", async () => {
     const harness = createHarness();
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`, {
+    const response = await harness.fetch(`${canonicalOrigin}/mcp`, {
+      method: "POST",
       headers: {
-        "CF-Access-Jwt-Assertion": token,
+        "Content-Type": "application/json",
+        Origin: canonicalOrigin,
       },
+      body: "{}",
     });
 
     expect(response.status).toBe(401);
-    expect(harness.assetRequests).toHaveLength(0);
+    expect(await response.json()).toEqual({
+      error: "invalid_access_assertion",
+    });
+    expect(harness.originRequests).toHaveLength(0);
   });
 
-  it("proxies only /mcp with machine identity and streams protocol data", async () => {
+  it("proxies only MCP with machine identity and streams protocol data", async () => {
     const harness = createHarness({
       originResponse: streamedResponse(),
     });
-    const token = await signToken(
-      {
-        common_name: "agent-client.access",
-        sub: "",
-      },
-      machineAudience,
-    );
+    const token = await signMachineToken();
     const response = await harness.fetch(`${canonicalOrigin}/mcp?session=one`, {
       method: "POST",
       headers: {
@@ -167,7 +432,7 @@ describe("edge authentication", () => {
         "CF-Access-Client-Secret": "user-secret",
         "CF-Access-Jwt-Assertion": token,
         "Content-Type": "application/json",
-        Cookie: "CF_Authorization=user-secret",
+        Cookie: ownerCookie,
         "Last-Event-ID": "event-7",
         "Mcp-Protocol-Version": "2025-11-25",
         "Mcp-Session-Id": "session-1",
@@ -188,7 +453,6 @@ describe("edge authentication", () => {
     expect(response.headers.get("X-Regyre-Origin-Secret")).toBeNull();
 
     const originRequest = harness.originRequests[0];
-    expect(originRequest).toBeDefined();
     expect(originRequest?.url).toBe(`${originBaseUrl}/mcp?session=one`);
     expect(originRequest?.method).toBe("POST");
     expect(originRequest?.bodyText).toBe("{\"jsonrpc\":\"2.0\"}");
@@ -205,15 +469,19 @@ describe("edge authentication", () => {
       gatewaySecret,
     );
     expect(originRequest?.headers.get("Authorization")).toBeNull();
+    expect(originRequest?.headers.get("CF-Access-Jwt-Assertion")).toBeNull();
     expect(originRequest?.headers.get("Cookie")).toBeNull();
     expect(originRequest?.headers.get("X-Regyre-Origin-Secret")).toBeNull();
   });
 
-  it("does not accept a browser assertion for /mcp", async () => {
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
+  it("rejects assertions for another audience", async () => {
+    const token = await signToken(
+      {
+        common_name: "agent-client.access",
+        sub: "",
+      },
+      "a".repeat(64),
+    );
     const harness = createHarness();
     const response = await harness.fetch(`${canonicalOrigin}/mcp`, {
       headers: {
@@ -226,20 +494,14 @@ describe("edge authentication", () => {
   });
 
   it("rejects service-token claims with a subject or missing common name", async () => {
-    const nonemptySubject = await signToken(
-      {
-        common_name: "agent-client.access",
-        sub: "human-1",
-      },
-      machineAudience,
-    );
-    const missingCommonName = await signToken(
-      {
-        common_name: "",
-        sub: "",
-      },
-      machineAudience,
-    );
+    const nonemptySubject = await signToken({
+      common_name: "agent-client.access",
+      sub: "human-1",
+    });
+    const missingCommonName = await signToken({
+      common_name: "",
+      sub: "",
+    });
 
     for (const token of [nonemptySubject, missingCommonName]) {
       const harness = createHarness();
@@ -253,54 +515,30 @@ describe("edge authentication", () => {
     }
   });
 
-  it("rejects global session tokens and assertions for another AUD", async () => {
-    const globalToken = await signToken({
+  it("rejects global session tokens", async () => {
+    const token = await signToken({
       type: "org",
-      sub: "human-1",
-      email: ownerEmail,
+      common_name: "agent-client.access",
+      sub: "",
     });
-    const wrongAudience = await signToken(
-      {
-        sub: "human-1",
-        email: ownerEmail,
+    const harness = createHarness();
+    const response = await harness.fetch(`${canonicalOrigin}/mcp`, {
+      headers: {
+        "CF-Access-Jwt-Assertion": token,
       },
-      machineAudience,
-    );
+    });
 
-    const globalHarness = createHarness();
-    const globalResponse = await globalHarness.fetch(
-      `${canonicalOrigin}/api/books`,
-      {
-        headers: {
-          "CF-Access-Jwt-Assertion": globalToken,
-        },
-      },
-    );
-    expect(globalResponse.status).toBe(403);
-
-    const audienceHarness = createHarness();
-    const audienceResponse = await audienceHarness.fetch(
-      `${canonicalOrigin}/api/books`,
-      {
-        headers: {
-          "CF-Access-Jwt-Assertion": wrongAudience,
-        },
-      },
-    );
-    expect(audienceResponse.status).toBe(401);
+    expect(response.status).toBe(403);
   });
 
   it("fails closed when signing keys cannot be resolved", async () => {
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
+    const token = await signMachineToken();
     const harness = createHarness({
       getKey: async () => {
         throw new Error("keys unavailable");
       },
     });
-    const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
+    const response = await harness.fetch(`${canonicalOrigin}/mcp`, {
       headers: {
         "CF-Access-Jwt-Assertion": token,
       },
@@ -313,102 +551,22 @@ describe("edge authentication", () => {
     expect(harness.originRequests).toHaveLength(0);
   });
 
-  it("fails closed when required configuration is missing or invalid", async () => {
-    for (const env of [
-      { ...baseEnv(), ORIGIN_ACCESS_CLIENT_SECRET: "" },
-      { ...baseEnv(), BROWSER_AUD: machineAudience },
-      { ...baseEnv(), CANONICAL_ORIGIN: "http://regyre.example.com" },
-    ]) {
-      const harness = createHarness({ env });
-      const response = await harness.fetch(`${canonicalOrigin}/api/books`);
-      expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: "worker_misconfigured" });
-      expect(harness.originRequests).toHaveLength(0);
-    }
-  });
-
-  it("does not fall back to assets for unknown API or MCP paths", async () => {
-    const ownerToken = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
-    const machineToken = await signToken(
-      {
-        common_name: "agent-client.access",
-        sub: "",
-      },
-      machineAudience,
-    );
-
-    const apiHarness = createHarness({
-      originResponse: new Response("missing", { status: 404 }),
-    });
-    const apiResponse = await apiHarness.fetch(
-      `${canonicalOrigin}/api/missing`,
-      {
-        headers: {
-          "CF-Access-Jwt-Assertion": ownerToken,
-        },
-      },
-    );
-    expect(apiResponse.status).toBe(404);
-    expect(apiHarness.assetRequests).toHaveLength(0);
-
-    const mcpHarness = createHarness();
-    const mcpResponse = await mcpHarness.fetch(
-      `${canonicalOrigin}/mcp/nested`,
-      {
-        headers: {
-          "CF-Access-Jwt-Assertion": machineToken,
-        },
-      },
-    );
-    expect(mcpResponse.status).toBe(404);
-    expect(mcpHarness.assetRequests).toHaveLength(0);
-    expect(mcpHarness.originRequests).toHaveLength(0);
-  });
-
-  it("does not send unsupported asset methods through the binding", async () => {
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
+  it("does not fall back to assets for unknown MCP paths", async () => {
+    const token = await signMachineToken();
     const harness = createHarness();
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`, {
-      method: "POST",
+    const response = await harness.fetch(`${canonicalOrigin}/mcp/nested`, {
       headers: {
         "CF-Access-Jwt-Assertion": token,
       },
     });
 
-    expect(response.status).toBe(405);
+    expect(response.status).toBe(404);
     expect(harness.assetRequests).toHaveLength(0);
+    expect(harness.originRequests).toHaveLength(0);
   });
 });
 
 describe("origin proxy safety", () => {
-  it("sets owner identity for API requests", async () => {
-    const harness = createHarness();
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
-    const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
-      headers: {
-        "CF-Access-Jwt-Assertion": token,
-        Origin: canonicalOrigin,
-      },
-    });
-
-    expect(response.status).toBe(200);
-    expect(harness.originRequests[0]?.headers.get("X-Regyre-Client")).toBe(
-      "owner",
-    );
-    expect(harness.originRequests[0]?.headers.get("Origin")).toBe(
-      canonicalOrigin,
-    );
-  });
-
   it("does not follow redirects to another origin", async () => {
     const harness = createHarness({
       originResponse: new Response(null, {
@@ -418,15 +576,7 @@ describe("origin proxy safety", () => {
         },
       }),
     });
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
-    const response = await harness.fetch(`${canonicalOrigin}/api/login`, {
-      headers: {
-        "CF-Access-Jwt-Assertion": token,
-      },
-    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/start`);
 
     expect(response.status).toBe(302);
     expect(response.headers.get("Location")).toBe(
@@ -436,7 +586,7 @@ describe("origin proxy safety", () => {
     expect(response.headers.get("CF-Access-Client-Secret")).toBeNull();
   });
 
-  it("follows same-origin GET redirects with a fresh sanitized request", async () => {
+  it("follows same-origin GET redirects with fresh sanitized headers", async () => {
     const harness = createHarness({
       originResponses: [
         new Response(null, {
@@ -448,13 +598,9 @@ describe("origin proxy safety", () => {
         new Response("final", { status: 200 }),
       ],
     });
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
     const response = await harness.fetch(`${canonicalOrigin}/api/start`, {
       headers: {
-        "CF-Access-Jwt-Assertion": token,
+        Cookie: `theme=dark; ${ownerCookie}`,
       },
     });
 
@@ -465,6 +611,7 @@ describe("origin proxy safety", () => {
     expect(harness.originRequests[1]?.headers.get("CF-Access-Client-Id")).toBe(
       "origin-client",
     );
+    expect(harness.originRequests[1]?.headers.get("Cookie")).toBe(ownerCookie);
   });
 
   it("rewrites internal redirects instead of exposing the origin host", async () => {
@@ -476,15 +623,11 @@ describe("origin proxy safety", () => {
         },
       }),
     });
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
     const response = await harness.fetch(`${canonicalOrigin}/api/write`, {
       method: "POST",
       headers: {
-        "CF-Access-Jwt-Assertion": token,
         "Content-Type": "application/json",
+        Origin: canonicalOrigin,
       },
       body: "{\"write\":true}",
     });
@@ -505,15 +648,7 @@ describe("origin proxy safety", () => {
         },
       }),
     });
-    const token = await signToken({
-      sub: "human-1",
-      email: ownerEmail,
-    });
-    const response = await harness.fetch(`${canonicalOrigin}/api/login`, {
-      headers: {
-        "CF-Access-Jwt-Assertion": token,
-      },
-    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/start`);
 
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "upstream_unavailable" });
@@ -526,6 +661,7 @@ interface HarnessOptions {
   assetResponse?: Response;
   originResponse?: Response;
   originResponses?: Response[];
+  fetchError?: boolean;
 }
 
 interface CapturedRequest {
@@ -554,6 +690,9 @@ function createHarness(options: HarnessOptions = {}) {
   const worker = createWorker({
     getKey: options.getKey ?? getKey,
     async fetchOrigin(request) {
+      if (options.fetchError === true) {
+        throw new Error("origin unavailable");
+      }
       const bodyText = request.body === null
         ? ""
         : await request.clone().text();
@@ -592,9 +731,7 @@ function baseEnv(): Env {
   return {
     ASSETS: {} as Fetcher,
     ACCESS_TEAM_DOMAIN: teamDomain,
-    BROWSER_AUD: browserAudience,
     MACHINE_AUD: machineAudience,
-    OWNER_EMAIL: ownerEmail,
     CANONICAL_ORIGIN: canonicalOrigin,
     ORIGIN_BASE_URL: originBaseUrl,
     ORIGIN_ACCESS_CLIENT_ID: "origin-client",
@@ -604,9 +741,16 @@ function baseEnv(): Env {
   };
 }
 
+async function signMachineToken(): Promise<string> {
+  return signToken({
+    common_name: "agent-client.access",
+    sub: "",
+  });
+}
+
 async function signToken(
   claims: JWTPayload,
-  audience = browserAudience,
+  audience = machineAudience,
 ): Promise<string> {
   return new SignJWT({
     type: "app",

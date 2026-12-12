@@ -6,7 +6,6 @@ import {
 } from "jose";
 
 import type { RuntimeConfig } from "./config.js";
-import type { AccessIdentity } from "./types.js";
 
 const assertionHeader = "cf-access-jwt-assertion";
 const remoteKeySets = new Map<string, JWTVerifyGetKey>();
@@ -23,10 +22,9 @@ export class AccessError extends Error {
   }
 }
 
-export async function verifyAccessRequest(
+export async function verifyMachineRequest(
   request: Request,
   config: RuntimeConfig,
-  identity: AccessIdentity,
   getKey: JWTVerifyGetKey = remoteAccessKeys(config.teamDomain),
 ): Promise<void> {
   const token = request.headers.get(assertionHeader);
@@ -34,8 +32,6 @@ export async function verifyAccessRequest(
     throw new AccessError(401, "invalid_access_assertion");
   }
 
-  const audience =
-    identity === "agent" ? config.machineAudience : config.browserAudience;
   let keyFailure = false;
   const trackedGetKey: JWTVerifyGetKey = async (...args) => {
     try {
@@ -51,7 +47,7 @@ export async function verifyAccessRequest(
     const result = await jwtVerify(token, trackedGetKey, {
       algorithms: ["RS256"],
       issuer: config.teamDomain,
-      audience,
+      audience: config.machineAudience,
       requiredClaims: ["aud", "exp", "iat", "iss", "sub", "type"],
     });
     payload = result.payload;
@@ -64,17 +60,6 @@ export async function verifyAccessRequest(
 
   if (payload.type !== "app" || typeof payload.exp !== "number") {
     throw new AccessError(403, "access_identity_rejected");
-  }
-
-  if (identity === "owner") {
-    if (
-      typeof payload.sub !== "string" ||
-      payload.sub.length === 0 ||
-      payload.email !== config.ownerEmail
-    ) {
-      throw new AccessError(403, "access_identity_rejected");
-    }
-    return;
   }
 
   if (

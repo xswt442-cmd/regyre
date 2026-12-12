@@ -1,6 +1,6 @@
 import {
   AccessError,
-  verifyAccessRequest,
+  verifyMachineRequest,
 } from "./auth.js";
 import {
   ConfigurationError,
@@ -14,7 +14,9 @@ import {
   sanitizeAssetRequest,
   sanitizeResponse,
 } from "./http.js";
+import { loginResponse } from "./login.js";
 import {
+  fetchOwnerSession,
   proxyRequest,
   requestLog,
   type OriginFetcher,
@@ -29,7 +31,11 @@ export interface WorkerDependencies {
 
 type Route =
   | { kind: "assets" }
-  | { kind: "proxy"; identity: AccessIdentity }
+  | {
+      kind: "proxy";
+      identity: AccessIdentity;
+      sessionGate?: boolean;
+    }
   | { kind: "reject"; identity: AccessIdentity };
 
 export function createWorker(
@@ -63,34 +69,37 @@ export function createWorker(
 
       const route = classifyRoute(url.pathname);
 
-      let identity: AccessIdentity | undefined;
-      try {
-        identity = route.kind === "assets" ? "owner" : route.identity;
-        await verifyAccessRequest(
-          request,
-          config,
-          identity,
-          dependencies.getKey,
-        );
-      } catch (error) {
-        const accessError =
-          error instanceof AccessError
-            ? error
-            : new AccessError(503, "access_verification_unavailable");
-        logEvent(
-          requestLog(
-            route.kind,
+      const identity = route.kind === "assets" ? "owner" : route.identity;
+      if (identity === "agent") {
+        try {
+          await verifyMachineRequest(request, config, dependencies.getKey);
+        } catch (error) {
+          const accessError =
+            error instanceof AccessError
+              ? error
+              : new AccessError(503, "access_verification_unavailable");
+          logEvent(
+            requestLog(
+              route.kind,
+              accessError.status,
+              identity,
+              config.version,
+              accessError.code,
+            ),
+          );
+          return jsonError(
             accessError.status,
-            identity,
-            config.version,
             accessError.code,
-          ),
+            config.version,
+          );
+        }
+      }
+
+      if (!originAllowed(request, config, identity)) {
+        logEvent(
+          requestLog(route.kind, 403, identity, config.version, "origin_not_allowed"),
         );
-        return jsonError(
-          accessError.status,
-          accessError.code,
-          config.version,
-        );
+        return jsonError(403, "origin_not_allowed", config.version);
       }
 
       if (route.kind === "reject") {
@@ -107,6 +116,21 @@ export function createWorker(
           );
           return jsonError(405, "method_not_allowed", config.version);
         }
+
+        const session = await checkOwnerSession(request, config, fetchOrigin);
+        if (session === "required") {
+          logEvent(
+            requestLog(route.kind, 401, identity, config.version, "session_required"),
+          );
+          return loginResponse(request.method, config.version);
+        }
+        if (session === "unavailable") {
+          logEvent(
+            requestLog(route.kind, 502, identity, config.version, "session_check_failed"),
+          );
+          return jsonError(502, "session_check_failed", config.version);
+        }
+
         try {
           const asset = await config.assets.fetch(sanitizeAssetRequest(request));
           const response = sanitizeResponse(
@@ -125,6 +149,22 @@ export function createWorker(
             requestLog(route.kind, 500, identity, config.version, "asset_error"),
           );
           return jsonError(500, "asset_unavailable", config.version);
+        }
+      }
+
+      if (route.kind === "proxy" && route.sessionGate === true) {
+        const session = await checkOwnerSession(request, config, fetchOrigin);
+        if (session === "required") {
+          logEvent(
+            requestLog(route.kind, 401, identity, config.version, "session_required"),
+          );
+          return jsonError(401, "session_required", config.version);
+        }
+        if (session === "unavailable") {
+          logEvent(
+            requestLog(route.kind, 502, identity, config.version, "session_check_failed"),
+          );
+          return jsonError(502, "session_check_failed", config.version);
         }
       }
 
@@ -153,9 +193,48 @@ function classifyRoute(pathname: string): Route {
     return { kind: "proxy", identity: "owner" };
   }
   if (pathname === "/readyz") {
-    return { kind: "proxy", identity: "owner" };
+    return { kind: "proxy", identity: "owner", sessionGate: true };
   }
   return { kind: "assets" };
+}
+
+async function checkOwnerSession(
+  request: Request,
+  config: RuntimeConfig,
+  fetchOrigin: OriginFetcher,
+): Promise<"authorized" | "required" | "unavailable"> {
+  let response: Response;
+  try {
+    response = await fetchOwnerSession(config, request.headers, fetchOrigin);
+  } catch {
+    return "unavailable";
+  }
+
+  const status = response.status;
+  await response.body?.cancel();
+  if (status === 204) {
+    return "authorized";
+  }
+  if (status === 401) {
+    return "required";
+  }
+  return "unavailable";
+}
+
+function originAllowed(
+  request: Request,
+  config: RuntimeConfig,
+  identity: AccessIdentity,
+): boolean {
+  const origin = request.headers.get("Origin");
+  if (origin === null) {
+    return !(
+      identity === "owner" &&
+      request.method !== "GET" &&
+      request.method !== "HEAD"
+    );
+  }
+  return origin === config.canonicalOrigin;
 }
 
 const worker = createWorker();

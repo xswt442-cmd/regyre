@@ -1,6 +1,7 @@
 import type { RuntimeConfig } from "./config.js";
 import {
   jsonError,
+  ownerCookie,
   sanitizeResponse,
   type LogEvent,
 } from "./http.js";
@@ -19,6 +20,23 @@ const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 const maximumRedirects = 3;
 
 export type OriginFetcher = (request: Request) => Promise<Response>;
+
+export async function fetchOwnerSession(
+  config: RuntimeConfig,
+  incomingHeaders: Headers,
+  fetchOrigin: OriginFetcher,
+): Promise<Response> {
+  return fetchOrigin(
+    originRequest(
+      new URL("/api/session", config.originBaseUrl),
+      "GET",
+      null,
+      incomingHeaders,
+      config,
+      "owner",
+    ),
+  );
+}
 
 export async function proxyRequest(
   request: Request,
@@ -132,6 +150,12 @@ function originRequest(
   headers.set("CF-Access-Client-Secret", config.originAccessClientSecret);
   headers.set("X-Regyre-Gateway-Secret", config.gatewaySecret);
   headers.set("X-Regyre-Client", identity);
+  if (identity === "owner") {
+    const cookie = ownerCookie(incomingHeaders);
+    if (cookie !== null) {
+      headers.set("Cookie", cookie);
+    }
+  }
 
   return new Request(url, {
     method,

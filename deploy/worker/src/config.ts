@@ -3,9 +3,7 @@ import type { Env } from "./types.js";
 export interface RuntimeConfig {
   assets: Fetcher;
   teamDomain: string;
-  browserAudience: string;
   machineAudience: string;
-  ownerEmail: string;
   canonicalOrigin: string;
   originBaseUrl: string;
   originAccessClientId: string;
@@ -18,21 +16,9 @@ export class ConfigurationError extends Error {}
 
 export function loadRuntimeConfig(env: Env): RuntimeConfig {
   const teamDomain = canonicalHttpsOrigin(env.ACCESS_TEAM_DOMAIN, "ACCESS_TEAM_DOMAIN");
-  const browserAudience = requiredValue(env.BROWSER_AUD, "BROWSER_AUD");
   const machineAudience = requiredValue(env.MACHINE_AUD, "MACHINE_AUD");
-  if (!isAccessAudience(browserAudience)) {
-    throw new ConfigurationError("BROWSER_AUD must be a lowercase hexadecimal Access AUD");
-  }
   if (!isAccessAudience(machineAudience)) {
     throw new ConfigurationError("MACHINE_AUD must be a lowercase hexadecimal Access AUD");
-  }
-  if (browserAudience === machineAudience) {
-    throw new ConfigurationError("BROWSER_AUD and MACHINE_AUD must be distinct");
-  }
-
-  const ownerEmail = requiredValue(env.OWNER_EMAIL, "OWNER_EMAIL");
-  if (!/^[^@\s]+@[^@\s]+$/.test(ownerEmail)) {
-    throw new ConfigurationError("OWNER_EMAIL must be a single email address");
   }
 
   const canonicalOrigin = canonicalHttpsOrigin(env.CANONICAL_ORIGIN, "CANONICAL_ORIGIN");
@@ -52,9 +38,7 @@ export function loadRuntimeConfig(env: Env): RuntimeConfig {
   return {
     assets: env.ASSETS,
     teamDomain,
-    browserAudience,
     machineAudience,
-    ownerEmail,
     canonicalOrigin,
     originBaseUrl,
     originAccessClientId: requiredValue(env.ORIGIN_ACCESS_CLIENT_ID, "ORIGIN_ACCESS_CLIENT_ID"),

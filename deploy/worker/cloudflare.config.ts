@@ -4,7 +4,6 @@ import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 const testValues = {
   ACCESS_TEAM_DOMAIN: "https://test.cloudflareaccess.com",
-  BROWSER_AUD: "a".repeat(64),
   MACHINE_AUD: "b".repeat(64),
   CANONICAL_ORIGIN: "https://regyre.example.com",
   ORIGIN_BASE_URL: "https://regyre-origin.example.com",
@@ -54,12 +53,10 @@ export default defineConfig(({ mode }) => ({
     previewUrls: false,
     env: {
       ACCESS_TEAM_DOMAIN: bindings.text(text("ACCESS_TEAM_DOMAIN", mode)),
-      BROWSER_AUD: bindings.text(text("BROWSER_AUD", mode)),
       MACHINE_AUD: bindings.text(text("MACHINE_AUD", mode)),
       CANONICAL_ORIGIN: bindings.text(text("CANONICAL_ORIGIN", mode)),
       ORIGIN_BASE_URL: bindings.text(text("ORIGIN_BASE_URL", mode)),
       VERSION: bindings.text(text("VERSION", mode)),
-      OWNER_EMAIL: bindings.secret(),
       ORIGIN_ACCESS_CLIENT_ID: bindings.secret(),
       ORIGIN_ACCESS_CLIENT_SECRET: bindings.secret(),
       GATEWAY_SECRET: bindings.secret(),
