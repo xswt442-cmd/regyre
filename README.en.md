@@ -33,9 +33,13 @@ Fork from any visible event by giving the branch a name and a hypothesis. The ch
 
 Open the graph from the reader to explore all branches in the book. Solid lines connect predecessors, and dashed lines show causal links. Select an event to see its text, sources, and causal explanations, fork from it, or return to the reader.
 
+The bookshelf remembers your reading position in this browser. The latest append link opens the last event successfully added on the server. Older books with just one writing branch use its head. When the order of older writes is uncertain, the bookshelf offers a baseline link.
+
 ## Connect an external agent
 
-After starting the service, connect from the same machine to `http://127.0.0.1:8080/mcp` over Streamable HTTP. The following command adds regyre to Claude Code. Use the same address and transport in another MCP client.
+From the reader or graph, choose “交给 Agent 续写” and copy the instructions to an agent with credentials configured. Continuations start at the branch head. To explore a different history after an earlier event, fork there first. If the head has advanced, review the additions before proceeding.
+
+In local mode, connect from the same machine to `http://127.0.0.1:8080/mcp` over Streamable HTTP. The following command adds regyre to Claude Code. Use the same address and transport in another MCP client.
 
 ```sh
 claude mcp add --transport http regyre http://127.0.0.1:8080/mcp

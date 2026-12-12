@@ -65,6 +65,7 @@ API 响应设置 `Cache-Control: no-store`。未知 JSON 字段、缺失必填�
 ```text
 Book {
   id, title, description, updatedAt, baselineBranchId: string
+  latestAppend: { branchId, branchName, eventId, eventTitle: string } | null
 }
 
 Branch {

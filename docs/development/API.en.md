@@ -65,6 +65,7 @@ API responses set `Cache-Control: no-store`. Unknown JSON fields, missing requir
 ```text
 Book {
   id, title, description, updatedAt, baselineBranchId: string
+  latestAppend: { branchId, branchName, eventId, eventTitle: string } | null
 }
 
 Branch {
