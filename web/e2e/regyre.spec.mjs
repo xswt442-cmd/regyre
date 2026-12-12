@@ -703,6 +703,46 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
       expect(intersections).toEqual({ edges: 1, collisions: [] });
     });
 
+    await test.step("compare shared history and two empty continuations by ID", async () => {
+      const client = await connectMcp(server.endpoint, "compare");
+      const bookId = seeded.bookId;
+      const anchor = seeded.anchorId;
+      const url = (left, right) =>
+        `${server.origin}/books/${bookId}/compare?anchor=${anchor}&left=${left}&right=${right}`;
+      const left = page.locator('[data-side="left"]');
+      const right = page.locator('[data-side="right"]');
+      try {
+        await page.goto(url(seeded.baselineId, seeded.branchId));
+        await expect(left).toBeVisible();
+        await expect(right).toContainText(seeded.hypothesis);
+        const fork = async (name) => (await callSuccess(client, "fork_branch", {
+          bookId, parentBranchId: seeded.branchId, eventId: anchor, name, hypothesis: name,
+        })).branch;
+        const x = await fork("保留旧版构建");
+        const y = await fork("替换旧版构建");
+        await page.goto(url(x.id, y.id));
+        await expect(left).toContainText("尚未续写");
+        await expect(right).toContainText("尚未续写");
+        const append = async (branchId, body) => callSuccess(client, "append_events", {
+          bookId, branchId, expectedHeadId: anchor, operationId: randomUUID(),
+          events: [{ key: "step", title: "核对构建结果", body, sources: [] }],
+        });
+        const first = await append(x.id, "保留旧工具链并复查。");
+        await page.reload();
+        await expect(left).toContainText(first.events[0].body);
+        await expect(right).toContainText("尚未续写");
+        const second = await append(y.id, "验证新工具链的输出。");
+        await page.reload();
+        await expect(right).toContainText(second.events[0].body);
+        await expect(left).not.toContainText(second.events[0].body);
+        await expect(right).not.toContainText(first.events[0].body);
+        await page.goto(url(x.id, x.id));
+        await expect(page.getByRole("alert")).toBeVisible();
+      } finally {
+        await client.close();
+      }
+    });
+
     expect(
       unexpectedBrowserErrors,
       "unexpected browser console or page errors",
