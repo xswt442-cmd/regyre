@@ -768,6 +768,18 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
         });
         await right.getByRole("button", { name: "更新预览" }).click();
         await expect(preview).toContainText("生成时预期末尾：" + latest.events[0].id);
+        await page.goto(`${server.origin}/books/${bookId}?branch=${y.id}&event=${latest.headEventId}`);
+        await expect(page.locator(`#event-${latest.headEventId} [aria-current]`)).toBeVisible();
+        const external = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: latest.headEventId, operationId: randomUUID(),
+          events: [{ key: "remote", title: "外部追加", body: "同步最新记录。", sources: [] }],
+        });
+        await button(page, "生成交接").click();
+        const handoff = page.locator(".agent-handoff");
+        await handoff.getByRole("link", { name: "《外部追加》" }).click();
+        await expect(page.locator(`#event-${external.headEventId} [aria-current]`)).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("event")).toBe(external.headEventId);
+        await expect(page.getByText(/链接中的事件不在当前分支中/)).toHaveCount(0);
         await page.goto(url(x.id, x.id));
         await expect(page.getByRole("alert")).toBeVisible();
       } finally {

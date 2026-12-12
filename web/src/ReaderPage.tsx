@@ -1002,6 +1002,11 @@ export default function ReaderPage({
                 branch={readyBranch.branch}
                 selectedEvent={selectedEvent}
                 headEvent={headEvent}
+                onOpenNewHead={(detail) => {
+                  setBranchState({ status: "ready", detail });
+                  updateBranchMetadata(detail);
+                  setNotice(null);
+                }}
               />
               <EventComposer
                 key={readyBranch.branch.id}

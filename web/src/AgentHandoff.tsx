@@ -8,6 +8,7 @@ import {
   fetchBranch,
   getRequestErrorMessage,
   type Branch,
+  type BranchDetail,
   type ChronicleEvent,
 } from "./books";
 import {
@@ -22,6 +23,7 @@ interface AgentHandoffProps {
   branch: Branch;
   selectedEvent: ChronicleEvent | null;
   headEvent: ChronicleEvent | null;
+  onOpenNewHead?: (detail: BranchDetail) => void;
 }
 
 interface HandoffState {
@@ -134,13 +136,14 @@ export default function AgentHandoff({
   branch,
   selectedEvent,
   headEvent,
+  onOpenNewHead,
 }: AgentHandoffProps) {
   const baseId = useId();
   const manualCopyRef = useRef<HTMLTextAreaElement>(null);
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<(HandoffPreview & {
     source: HandoffState;
-    head: ChronicleEvent | null;
+    detail: BranchDetail;
   }) | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -157,8 +160,9 @@ export default function AgentHandoff({
   const statusId = `${baseId}-status`;
   const manualCopyId = `${baseId}-manual-copy`;
   const selectedTitle = eventTitle(selectedEvent);
-  const head = preview && !stale ? preview.head : headEvent;
-  const headId = preview && !stale ? preview.headEventId : branch.headEventId;
+  const fresh = preview && !stale ? preview.detail : null;
+  const headId = fresh ? fresh.branch.headEventId : branch.headEventId;
+  const head = fresh ? fresh.events.find(event => event.id === headId) ?? null : headEvent;
   const headTitle = eventTitle(head);
   const selectedReaderPath = bookPath(
     bookId,
@@ -189,7 +193,7 @@ export default function AgentHandoff({
       setPreview({
         ...next,
         source: current,
-        head: detail.events.find(event => event.id === next.headEventId) ?? null,
+        detail,
       });
       setStatus(next.headEventId
         ? `已生成交接预览，预期末尾为 ${next.headEventId}。`
@@ -288,7 +292,13 @@ export default function AgentHandoff({
               <dd>
                 {headId ? (
                   <>
-                    <AppLink href={headReaderPath ?? selectedReaderPath}>
+                    <AppLink
+                      href={headReaderPath ?? selectedReaderPath}
+                      onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                        if (fresh && headId !== branch.headEventId) onOpenNewHead?.(fresh);
+                      }}
+                    >
                       《{headTitle}》
                     </AppLink>
                     <code>{headId}</code>
