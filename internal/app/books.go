@@ -18,18 +18,73 @@ func New(db *sql.DB) *Service {
 }
 
 type Book struct {
-	ID               string    `json:"id"`
-	Title            string    `json:"title"`
-	Description      string    `json:"description"`
-	UpdatedAt        time.Time `json:"updatedAt"`
-	BaselineBranchID string    `json:"baselineBranchId"`
+	ID               string        `json:"id"`
+	Title            string        `json:"title"`
+	Description      string        `json:"description"`
+	UpdatedAt        time.Time     `json:"updatedAt"`
+	BaselineBranchID string        `json:"baselineBranchId"`
+	LatestAppend     *LatestAppend `json:"latestAppend"`
+}
+
+type LatestAppend struct {
+	BranchID   string `json:"branchId"`
+	BranchName string `json:"branchName"`
+	EventID    string `json:"eventId"`
+	EventTitle string `json:"eventTitle"`
+}
+
+const bookSelect = `
+	SELECT
+		book.id,
+		book.title,
+		book.description,
+		book.updated_at,
+		book.baseline_branch_id,
+		book.latest_append_branch_id,
+		book.latest_append_event_id,
+		latest_branch.name,
+		latest_event.title
+	FROM books AS book
+	LEFT JOIN branches AS latest_branch
+		ON latest_branch.id = book.latest_append_branch_id
+	LEFT JOIN events AS latest_event
+		ON latest_event.id = book.latest_append_event_id
+`
+
+type bookScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanBookRow(scanner bookScanner) (Book, error) {
+	var book Book
+	var latestBranchID, latestEventID, latestBranchName, latestEventTitle sql.NullString
+	if err := scanner.Scan(
+		&book.ID,
+		&book.Title,
+		&book.Description,
+		&book.UpdatedAt,
+		&book.BaselineBranchID,
+		&latestBranchID,
+		&latestEventID,
+		&latestBranchName,
+		&latestEventTitle,
+	); err != nil {
+		return Book{}, err
+	}
+	if latestBranchID.Valid {
+		book.LatestAppend = &LatestAppend{
+			BranchID:   latestBranchID.String,
+			BranchName: latestBranchName.String,
+			EventID:    latestEventID.String,
+			EventTitle: latestEventTitle.String,
+		}
+	}
+	return book, nil
 }
 
 func (s *Service) ListBooks(ctx context.Context) ([]Book, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, title, description, updated_at, baseline_branch_id
-		FROM books
-		ORDER BY updated_at DESC, id
+	rows, err := s.db.QueryContext(ctx, bookSelect+`
+		ORDER BY book.updated_at DESC, book.id
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("list books: %w", err)
@@ -38,14 +93,8 @@ func (s *Service) ListBooks(ctx context.Context) ([]Book, error) {
 
 	books := make([]Book, 0)
 	for rows.Next() {
-		var book Book
-		if err := rows.Scan(
-			&book.ID,
-			&book.Title,
-			&book.Description,
-			&book.UpdatedAt,
-			&book.BaselineBranchID,
-		); err != nil {
+		book, err := scanBookRow(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read book: %w", err)
 		}
 		books = append(books, book)
@@ -109,18 +158,9 @@ func (s *Service) GetBook(ctx context.Context, bookID string) (Book, error) {
 		return Book{}, err
 	}
 
-	var book Book
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, title, description, updated_at, baseline_branch_id
-		FROM books
-		WHERE id = $1
-	`, bookID).Scan(
-		&book.ID,
-		&book.Title,
-		&book.Description,
-		&book.UpdatedAt,
-		&book.BaselineBranchID,
-	)
+	book, err := scanBookRow(s.db.QueryRowContext(ctx, bookSelect+`
+		WHERE book.id = $1
+	`, bookID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Book{}, ErrNotFound
 	}

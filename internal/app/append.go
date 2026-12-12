@@ -224,8 +224,13 @@ func (s *Service) appendNormalizedBatch(
 		return BatchResult{}, fmt.Errorf("advance branch: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE books SET updated_at = GREATEST(updated_at, clock_timestamp()) WHERE id = $1
-	`, bookID); err != nil {
+		UPDATE books
+		SET
+			updated_at = GREATEST(updated_at, clock_timestamp()),
+			latest_append_branch_id = $2,
+			latest_append_event_id = $3
+		WHERE id = $1
+	`, bookID, branchID, headEventID); err != nil {
 		return BatchResult{}, fmt.Errorf("touch book: %w", err)
 	}
 

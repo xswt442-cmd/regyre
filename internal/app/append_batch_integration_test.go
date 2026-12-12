@@ -37,6 +37,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, nil)
 	branches, err := service.ListBranches(ctx, book.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,12 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, &app.LatestAppend{
+		BranchID:   baseline.ID,
+		BranchName: baseline.Name,
+		EventID:    first.Event.ID,
+		EventTitle: first.Event.Title,
+	})
 	second, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
 		OperationID:    "batch-integration-second",
 		ExpectedHeadID: &first.Event.ID,
@@ -58,6 +65,12 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, &app.LatestAppend{
+		BranchID:   baseline.ID,
+		BranchName: baseline.Name,
+		EventID:    second.Event.ID,
+		EventTitle: second.Event.Title,
+	})
 
 	batchInput := app.BatchInput{
 		OperationID:    "batch-integration-events",
@@ -102,6 +115,12 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		batch.Causality[1].TargetEventID != batch.Events[1].ID {
 		t.Fatalf("causality = %+v", batch.Causality)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, &app.LatestAppend{
+		BranchID:   baseline.ID,
+		BranchName: baseline.Name,
+		EventID:    batch.HeadEventID,
+		EventTitle: batch.Events[len(batch.Events)-1].Title,
+	})
 
 	later, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
 		OperationID:    "batch-integration-later",
@@ -111,6 +130,13 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	laterLatestAppend := &app.LatestAppend{
+		BranchID:   baseline.ID,
+		BranchName: baseline.Name,
+		EventID:    later.Event.ID,
+		EventTitle: later.Event.Title,
+	}
+	requireLatestAppend(t, service, ctx, book.ID, laterLatestAppend)
 	replayed, err := service.AppendBatch(ctx, book.ID, baseline.ID, batchInput)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +144,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if !reflect.DeepEqual(replayed, batch) {
 		t.Fatalf("replayed batch changed:\nfirst: %+v\nreplay: %+v", batch, replayed)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, laterLatestAppend)
 
 	fork, err := service.Fork(ctx, book.ID, baseline.ID, app.ForkInput{
 		Name:       "Alternative",
@@ -127,6 +154,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, laterLatestAppend)
 	forkBatch, err := service.AppendBatch(ctx, book.ID, fork.ID, app.BatchInput{
 		OperationID:    "batch-integration-fork",
 		ExpectedHeadID: &second.Event.ID,
@@ -146,6 +174,46 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if forkBatch.Events[0].Kind != "speculation" || forkBatch.Events[1].Kind != "speculation" {
 		t.Fatalf("fork event kinds = %+v", forkBatch.Events)
 	}
+	forkLatestAppend := &app.LatestAppend{
+		BranchID:   fork.ID,
+		BranchName: fork.Name,
+		EventID:    forkBatch.HeadEventID,
+		EventTitle: forkBatch.Events[len(forkBatch.Events)-1].Title,
+	}
+	requireLatestAppend(t, service, ctx, book.ID, forkLatestAppend)
+
+	listedBooks, err := service.ListBooks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listedBook *app.Book
+	for index := range listedBooks {
+		if listedBooks[index].ID == book.ID {
+			listedBook = &listedBooks[index]
+			break
+		}
+	}
+	if listedBook == nil || !reflect.DeepEqual(listedBook.LatestAppend, forkLatestAppend) {
+		t.Fatalf("listed latest append = %+v, want %+v", listedBook, forkLatestAppend)
+	}
+	graph, err := service.ReadGraph(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(graph.Book.LatestAppend, forkLatestAppend) {
+		t.Fatalf("graph latest append = %+v, want %+v", graph.Book.LatestAppend, forkLatestAppend)
+	}
+	contextResult, err := service.ReadContext(ctx, book.ID, fork.ID, app.ContextInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(contextResult.Book.LatestAppend, forkLatestAppend) {
+		t.Fatalf(
+			"context latest append = %+v, want %+v",
+			contextResult.Book.LatestAppend,
+			forkLatestAppend,
+		)
+	}
 
 	_, err = service.AppendBatch(ctx, book.ID, fork.ID, app.BatchInput{
 		OperationID:    "batch-integration-sibling",
@@ -162,6 +230,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if !errors.Is(err, app.ErrOutsideHistory) {
 		t.Fatalf("sibling causality error = %v, want ErrOutsideHistory", err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, forkLatestAppend)
 	forkHistory, err := service.ReadBranch(ctx, book.ID, fork.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -203,6 +272,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if !errors.Is(err, app.ErrOutsideHistory) {
 		t.Fatalf("cross-book causality error = %v, want ErrOutsideHistory", err)
 	}
+	requireLatestAppend(t, service, ctx, book.ID, forkLatestAppend)
 	baselineHistory, err := service.ReadBranch(ctx, book.ID, baseline.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -212,5 +282,22 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		*baselineHistory.Branch.HeadEventID != later.Event.ID ||
 		len(baselineHistory.Causality) != 2 {
 		t.Fatalf("cross-book rejection changed baseline: %+v", baselineHistory)
+	}
+}
+
+func requireLatestAppend(
+	t *testing.T,
+	service *app.Service,
+	ctx context.Context,
+	bookID string,
+	want *app.LatestAppend,
+) {
+	t.Helper()
+	book, err := service.GetBook(ctx, bookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(book.LatestAppend, want) {
+		t.Fatalf("latest append = %+v, want %+v", book.LatestAppend, want)
 	}
 }

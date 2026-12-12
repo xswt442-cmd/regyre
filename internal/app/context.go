@@ -57,18 +57,9 @@ func normalizeContextInput(input ContextInput) (ContextInput, error) {
 }
 
 func loadBookRecord(ctx context.Context, tx *sql.Tx, bookID string) (Book, error) {
-	var book Book
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, title, description, updated_at, baseline_branch_id
-		FROM books
-		WHERE id = $1
-	`, bookID).Scan(
-		&book.ID,
-		&book.Title,
-		&book.Description,
-		&book.UpdatedAt,
-		&book.BaselineBranchID,
-	)
+	book, err := scanBookRow(tx.QueryRowContext(ctx, bookSelect+`
+		WHERE book.id = $1
+	`, bookID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Book{}, ErrNotFound
 	}
