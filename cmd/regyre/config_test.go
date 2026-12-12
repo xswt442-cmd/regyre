@@ -1,0 +1,206 @@
+package main
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestLoadServerConfigDefaultsToLocal(t *testing.T) {
+	clearServerConfigEnvironment(t)
+
+	config, err := loadServerConfig()
+	if err != nil {
+		t.Fatalf("loadServerConfig() error = %v", err)
+	}
+	want := serverConfig{Addr: defaultServerAddr}
+	if !reflect.DeepEqual(config, want) {
+		t.Fatalf("loadServerConfig() = %#v, want %#v", config, want)
+	}
+}
+
+func TestLoadServerConfigLocalAcceptsLoopbackAndIgnoresHostedValues(t *testing.T) {
+	tests := []string{
+		"127.0.0.1:0",
+		"[::1]:8080",
+	}
+	for _, addr := range tests {
+		t.Run(addr, func(t *testing.T) {
+			clearServerConfigEnvironment(t)
+			t.Setenv("REGYRE_ADDR", addr)
+			t.Setenv("REGYRE_PUBLIC_ORIGIN", "not a URL")
+			t.Setenv("REGYRE_ORIGIN_HOST", "invalid host")
+			t.Setenv("REGYRE_GATEWAY_SECRET", "not a secret")
+
+			config, err := loadServerConfig()
+			if err != nil {
+				t.Fatalf("loadServerConfig() error = %v", err)
+			}
+			want := serverConfig{Addr: addr}
+			if !reflect.DeepEqual(config, want) {
+				t.Fatalf("loadServerConfig() = %#v, want %#v", config, want)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigHosted(t *testing.T) {
+	clearServerConfigEnvironment(t)
+	t.Setenv("REGYRE_MODE", "hosted")
+	t.Setenv("REGYRE_ADDR", "127.0.0.1:0")
+	t.Setenv("REGYRE_PUBLIC_ORIGIN", "https://Books.Example.com:8443/")
+	t.Setenv("REGYRE_ORIGIN_HOST", "ORIGIN.Example.com")
+	t.Setenv("REGYRE_GATEWAY_SECRET", strings.Repeat("ab", 32))
+
+	config, err := loadServerConfig()
+	if err != nil {
+		t.Fatalf("loadServerConfig() error = %v", err)
+	}
+	want := serverConfig{
+		Addr:          "127.0.0.1:0",
+		Hosted:        true,
+		PublicOrigin:  "https://books.example.com:8443",
+		OriginHost:    "origin.example.com",
+		GatewaySecret: strings.Repeat("ab", 32),
+	}
+	if !reflect.DeepEqual(config, want) {
+		t.Fatalf("loadServerConfig() = %#v, want %#v", config, want)
+	}
+}
+
+func TestLoadServerConfigRejectsInvalidModeAndAddress(t *testing.T) {
+	tests := []struct {
+		name string
+		mode string
+		addr string
+	}{
+		{name: "invalid mode", mode: "production", addr: "127.0.0.1:8080"},
+		{name: "non-loopback address", addr: "192.0.2.1:8080"},
+		{name: "hostname address", addr: "localhost:8080"},
+		{name: "named port", addr: "127.0.0.1:http"},
+		{name: "port out of range", addr: "127.0.0.1:65536"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clearServerConfigEnvironment(t)
+			t.Setenv("REGYRE_MODE", test.mode)
+			t.Setenv("REGYRE_ADDR", test.addr)
+
+			if _, err := loadServerConfig(); err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigRejectsIncompleteHostedConfig(t *testing.T) {
+	tests := []struct {
+		name  string
+		unset string
+	}{
+		{name: "public origin", unset: "REGYRE_PUBLIC_ORIGIN"},
+		{name: "origin host", unset: "REGYRE_ORIGIN_HOST"},
+		{name: "gateway secret", unset: "REGYRE_GATEWAY_SECRET"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			setValidHostedEnvironment(t)
+			t.Setenv(test.unset, "")
+
+			if _, err := loadServerConfig(); err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigRejectsInvalidPublicOrigins(t *testing.T) {
+	tests := []string{
+		"http://books.example.com",
+		"https://user@books.example.com",
+		"https://books.example.com/path",
+		"https://books.example.com//",
+		"https://books.example.com?",
+		"https://books.example.com#",
+		"https://books.example.com:443",
+		"https://books.example.com:0",
+		"https://127.0.0.1",
+		"https://localhost",
+		"https://-books.example.com",
+		"https://books.example.com.",
+	}
+	for _, publicOrigin := range tests {
+		t.Run(publicOrigin, func(t *testing.T) {
+			setValidHostedEnvironment(t)
+			t.Setenv("REGYRE_PUBLIC_ORIGIN", publicOrigin)
+
+			if _, err := loadServerConfig(); err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigRejectsInvalidOriginHost(t *testing.T) {
+	tests := []string{
+		"books.example.com",
+		"origin.example.com:8443",
+		"https://origin.example.com",
+		"*.example.com",
+	}
+	for _, originHost := range tests {
+		t.Run(originHost, func(t *testing.T) {
+			setValidHostedEnvironment(t)
+			t.Setenv("REGYRE_ORIGIN_HOST", originHost)
+
+			if _, err := loadServerConfig(); err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigRejectsInvalidGatewaySecretWithoutLeakingIt(t *testing.T) {
+	tests := []string{
+		strings.Repeat("a", 63),
+		strings.Repeat("a", 65),
+		strings.Repeat("A", 64),
+		"secret-value-" + strings.Repeat("z", 51),
+	}
+	for _, gatewaySecret := range tests {
+		t.Run(gatewaySecret[:8], func(t *testing.T) {
+			setValidHostedEnvironment(t)
+			t.Setenv("REGYRE_GATEWAY_SECRET", gatewaySecret)
+
+			_, err := loadServerConfig()
+			if err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+			if strings.Contains(err.Error(), gatewaySecret) {
+				t.Fatalf("loadServerConfig() error contains the rejected secret: %v", err)
+			}
+		})
+	}
+}
+
+func setValidHostedEnvironment(t *testing.T) {
+	t.Helper()
+	clearServerConfigEnvironment(t)
+	t.Setenv("REGYRE_MODE", "hosted")
+	t.Setenv("REGYRE_PUBLIC_ORIGIN", "https://books.example.com")
+	t.Setenv("REGYRE_ORIGIN_HOST", "origin.example.com")
+	t.Setenv("REGYRE_GATEWAY_SECRET", strings.Repeat("01", 32))
+}
+
+func clearServerConfigEnvironment(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{
+		"REGYRE_MODE",
+		"REGYRE_ADDR",
+		"REGYRE_PUBLIC_ORIGIN",
+		"REGYRE_ORIGIN_HOST",
+		"REGYRE_GATEWAY_SECRET",
+	} {
+		t.Setenv(name, "")
+	}
+}

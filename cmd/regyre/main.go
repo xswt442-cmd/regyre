@@ -34,6 +34,10 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 0 && !migrateOnly {
 		return errors.New("usage: regyre [migrate]")
 	}
+	config, err := loadServerConfig()
+	if err != nil {
+		return err
+	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
@@ -54,21 +58,23 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	addr := os.Getenv("REGYRE_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
-	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
-		return errors.New("REGYRE_ADDR must be a loopback IP and port")
-	}
-	listener, err := net.Listen("tcp", addr)
+	listener, err := net.Listen("tcp", config.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
 	defer listener.Close()
 	service := app.New(db)
-	origin := "http://" + listener.Addr().String()
+	listenOrigin := "http://" + listener.Addr().String()
+	origin := listenOrigin
+	var gateway *httpapi.Gateway
+	if config.Hosted {
+		origin = config.PublicOrigin
+		gateway = &httpapi.Gateway{
+			PublicOrigin: origin,
+			OriginHost:   config.OriginHost,
+			Secret:       config.GatewaySecret,
+		}
+	}
 	toolServer := mcpapi.NewServer(service, origin)
 	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return toolServer
@@ -76,13 +82,15 @@ func run(ctx context.Context, args []string) error {
 		JSONResponse:        true,
 		SessionTimeout:      15 * time.Minute,
 		MaxRequestBodyBytes: 1 << 20,
+		// The hosted gateway validates the exact origin Host before dispatching to MCP.
+		DisableLocalhostProtection: config.Hosted,
 	})
 	server := &http.Server{
-		Handler:           httpapi.Handler(service, db, "web/dist", toolHandler),
+		Handler:           httpapi.Handler(service, db, "web/dist", toolHandler, gateway),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Printf("regyre listening at %s", origin)
+	log.Printf("regyre listening at %s", listenOrigin)
 	result := make(chan error, 1)
 	go func() { result <- server.Serve(listener) }()
 	select {

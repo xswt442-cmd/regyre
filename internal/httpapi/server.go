@@ -14,11 +14,10 @@ import (
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
-func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Handler) http.Handler {
+func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Handler, gateway *Gateway) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/", sameOrigin(booksAPI(service)))
-	mux.Handle("/mcp", sameOrigin(mcpHandler))
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+	api := booksAPI(service)
+	ready := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := db.PingContext(ctx); err != nil {
@@ -27,6 +26,15 @@ func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Ha
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ready": true})
 	})
+	if gateway != nil {
+		mux.Handle("/api/", gateway.protect("owner", api))
+		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
+		mux.Handle("GET /readyz", gateway.protect("owner", ready))
+		return mux
+	}
+	mux.Handle("/api/", sameOrigin(api))
+	mux.Handle("/mcp", sameOrigin(mcpHandler))
+	mux.Handle("GET /readyz", ready)
 	mux.Handle("GET /assets/", http.FileServer(http.Dir(webDir)))
 	index := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
