@@ -78,7 +78,16 @@ export function compareBranches(graph: GraphData, anchorId: string, leftId: stri
   if (left.events[common - 1]?.id !== anchorId) {
     throw new Error("两条分支并未从所选事件分开，请重新选择起点。");
   }
+  const histories = [left, right].map(({ branch, events }) => ({
+    branchId: branch.id,
+    ids: new Set(events.map(event => event.id)),
+  }));
+  const causality = graph.causality.flatMap(edge => {
+    const history = histories.find(({ ids }) =>
+      ids.has(edge.sourceEventId) && ids.has(edge.targetEventId));
+    return history ? [{ ...edge, branchId: history.branchId }] : [];
+  });
   const shared = left.events.splice(0, common);
   right.events.splice(0, common);
-  return { shared, left, right };
+  return { shared, left, right, graph: { ...graph, causality } };
 }

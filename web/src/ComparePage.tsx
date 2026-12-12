@@ -136,11 +136,12 @@ function activeHypotheses(side: ComparisonSide): Branch[] {
   return side.branch.hypothesis.trim() ? [side.branch] : [];
 }
 
+type ComparisonGraph = ReturnType<typeof compareBranches>["graph"];
+
 interface CompareEventProps {
   bookId: string;
-  graph: GraphData;
+  graph: ComparisonGraph;
   event: ChronicleEvent;
-  branchId: string;
   position: string;
   shared: boolean;
   anchor: boolean;
@@ -151,7 +152,6 @@ function CompareEvent({
   bookId,
   graph,
   event,
-  branchId,
   position,
   shared,
   anchor,
@@ -196,7 +196,6 @@ function CompareEvent({
             bookId={bookId}
             graph={graph}
             event={event}
-            branchId={branchId}
             causalEdges={causalEdges}
           />
         </details>
@@ -212,7 +211,6 @@ function CompareEvent({
               bookId={bookId}
               graph={graph}
               event={event}
-              branchId={branchId}
               causalEdges={causalEdges}
             />
           </details>
@@ -224,17 +222,15 @@ function CompareEvent({
 
 interface EventEvidenceProps {
   bookId: string;
-  graph: GraphData;
+  graph: ComparisonGraph;
   event: ChronicleEvent;
-  branchId: string;
-  causalEdges: GraphData["causality"];
+  causalEdges: ComparisonGraph["causality"];
 }
 
 function EventEvidence({
   bookId,
   graph,
   event,
-  branchId,
   causalEdges,
 }: EventEvidenceProps) {
   return (
@@ -284,7 +280,7 @@ function EventEvidence({
                     <AppLink
                       href={bookPath(
                         bookId,
-                        branchId,
+                        edge.branchId,
                         edge.sourceEventId,
                       )}
                     >
@@ -294,7 +290,7 @@ function EventEvidence({
                     <AppLink
                       href={bookPath(
                         bookId,
-                        branchId,
+                        edge.branchId,
                         edge.targetEventId,
                       )}
                     >
@@ -316,7 +312,7 @@ function EventEvidence({
 
 interface ComparisonSidePanelProps {
   bookId: string;
-  graph: GraphData;
+  graph: ComparisonGraph;
   comparison: ReturnType<typeof compareBranches>;
   candidates: Branch[];
   side: SideName;
@@ -426,7 +422,6 @@ function ComparisonSidePanel({
                   bookId={bookId}
                   graph={graph}
                   event={event}
-                  branchId={branch.branch.id}
                   position={
                     index === 0
                       ? "首个独有事件"
@@ -710,11 +705,6 @@ export default function ComparePage({
     rightOptions.find(
       (branch) => branch.id === comparison.right.branch.id,
     ) ?? comparison.right.branch;
-  const sharedBranchId =
-    resolution.candidates[0]?.id ??
-    anchorEvent?.branchId ??
-    comparison.left.branch.id;
-
   return (
     <main className="compare-page" id="main-content">
       <header className="compare-hero">
@@ -765,9 +755,8 @@ export default function ComparePage({
             <li key={event.id}>
               <CompareEvent
                 bookId={bookId}
-                graph={data}
+                graph={comparison.graph}
                 event={event}
-                branchId={sharedBranchId}
                 position={`共享事件 ${index + 1}`}
                 shared
                 anchor={event.id === anchorId}
@@ -805,7 +794,7 @@ export default function ComparePage({
       <div className="compare-sides">
         <ComparisonSidePanel
           bookId={bookId}
-          graph={data}
+          graph={comparison.graph}
           comparison={comparison}
           candidates={resolution.candidates}
           side="left"
@@ -816,7 +805,7 @@ export default function ComparePage({
         />
         <ComparisonSidePanel
           bookId={bookId}
-          graph={data}
+          graph={comparison.graph}
           comparison={comparison}
           candidates={resolution.candidates}
           side="right"
