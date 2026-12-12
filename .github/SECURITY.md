@@ -12,7 +12,7 @@ A report names the affected version, the affected component, the observed behavi
 
 ## Scope
 
-The trust boundaries, request guards, credentials, and data exposed by this repository belong to its own reporting channel. Weaknesses in another project's code belong to that project's reporting channel.
+Report unauthorized access to chronicles, cross-branch data exposure, unsafe browser writes, MCP credential handling and failures of the Worker or origin checks. Include the affected mode (local or hosted). Redact book contents, cookies, service tokens and database URLs. Report upstream dependency flaws privately to the upstream maintainer.
 
 ## Handling
 

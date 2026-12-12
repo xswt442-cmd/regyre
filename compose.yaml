@@ -1,0 +1,23 @@
+name: regyre
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: regyre
+      POSTGRES_USER: regyre
+      POSTGRES_PASSWORD: regyre
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U regyre -d regyre"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

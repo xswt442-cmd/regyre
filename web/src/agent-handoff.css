@@ -1,0 +1,188 @@
+.agent-handoff {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-top: 3px double var(--gold);
+  background:
+    linear-gradient(110deg, rgba(183, 138, 70, 0.08), transparent 42%),
+    var(--surface);
+}
+
+.reader-aside .agent-handoff {
+  margin-bottom: var(--space-4);
+}
+
+.agent-handoff__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+}
+
+.agent-handoff__header h2 {
+  margin: 0;
+  font-family: var(--font-reading);
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.agent-handoff__header p {
+  max-width: 54ch;
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.agent-handoff__header .button {
+  flex: none;
+}
+
+.agent-handoff__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: 0 var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.agent-handoff__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: var(--space-4) 0 0;
+}
+
+.reader-aside .agent-handoff__facts {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.agent-handoff__facts > div {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+
+.agent-handoff__facts dt {
+  color: var(--brass-deep);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.agent-handoff__facts dd {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  margin: var(--space-1) 0 0;
+  line-height: 1.45;
+}
+
+.agent-handoff__facts a {
+  color: var(--brass-deep);
+  font-weight: 650;
+  text-underline-offset: 3px;
+}
+
+.agent-handoff__facts code {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.agent-handoff__meaning {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--gold);
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+
+.agent-handoff__preview-heading h3 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.agent-handoff__preview-heading p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.agent-handoff__preview {
+  max-height: 280px;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-4);
+  overflow: auto;
+  border: 1px solid #3e3b35;
+  background: #2b2925;
+  color: #fffaf0;
+  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  tab-size: 2;
+}
+
+.agent-handoff__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.agent-handoff__status {
+  min-height: 1.65em;
+  margin: 0;
+  color: var(--success);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.65;
+}
+
+.agent-handoff__status--stale {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid #d8b6b0;
+  background: var(--error-surface);
+  color: var(--error);
+}
+
+.agent-handoff__manual {
+  margin-top: 0;
+}
+
+.agent-handoff__manual .textarea {
+  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 720px) {
+  .agent-handoff__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .agent-handoff__header .button {
+    width: 100%;
+  }
+
+  .agent-handoff__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 480px) {
+  .agent-handoff__actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .agent-handoff__actions .button {
+    width: 100%;
+  }
+}

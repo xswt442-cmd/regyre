@@ -1,0 +1,269 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	testOwnerEmail    = "owner@example.test"
+	testOwnerPassword = "synthetic-owner-password"
+	testGatewaySecret = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+)
+
+func TestHostedOwnerSessionLifecycle(t *testing.T) {
+	gateway := testGateway()
+	handler := Handler(nil, nil, "", nil, gateway)
+
+	login := hostedRequest(handler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
+	if login.Code != http.StatusNoContent {
+		t.Fatalf("login status = %d, want %d: %s", login.Code, http.StatusNoContent, login.Body.String())
+	}
+	cookies := login.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("login cookies = %d, want 1", len(cookies))
+	}
+	cookie := cookies[0]
+	if cookie.Name != ownerSessionCookieName || cookie.Value == "" {
+		t.Fatalf("login cookie = %#v", cookie)
+	}
+	if cookie.Path != "/" || !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("login cookie attributes = %#v", cookie)
+	}
+	if cookie.MaxAge != int(ownerSessionLifetime/time.Second) {
+		t.Fatalf("cookie MaxAge = %d, want %d", cookie.MaxAge, int(ownerSessionLifetime/time.Second))
+	}
+	remainingLifetime := time.Until(cookie.Expires)
+	if remainingLifetime < ownerSessionLifetime-time.Minute || remainingLifetime > ownerSessionLifetime {
+		t.Fatalf("cookie lifetime = %s, want %s", remainingLifetime, ownerSessionLifetime)
+	}
+
+	session := hostedRequestWithCookie(handler, http.MethodGet, "/api/session", "", cookie.Name+"="+cookie.Value)
+	if session.Code != http.StatusNoContent {
+		t.Fatalf("session status = %d, want %d: %s", session.Code, http.StatusNoContent, session.Body.String())
+	}
+
+	books := hostedRequest(handler, http.MethodGet, "/api/books", "")
+	if books.Code != http.StatusUnauthorized {
+		t.Fatalf("books without cookie status = %d, want %d", books.Code, http.StatusUnauthorized)
+	}
+
+	otherAPI := hostedRequestWithCookie(
+		handler,
+		http.MethodGet,
+		"/api/unknown",
+		"",
+		cookie.Name+"="+cookie.Value,
+	)
+	if otherAPI.Code != http.StatusNotFound {
+		t.Fatalf("other API with cookie status = %d, want %d", otherAPI.Code, http.StatusNotFound)
+	}
+
+	logout := hostedRequestWithCookie(handler, http.MethodDelete, "/api/session", "", cookie.Name+"="+cookie.Value)
+	if logout.Code != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want %d: %s", logout.Code, http.StatusNoContent, logout.Body.String())
+	}
+	cleared := logout.Result().Cookies()
+	if len(cleared) != 1 || cleared[0].Name != ownerSessionCookieName || cleared[0].MaxAge >= 0 || !cleared[0].Expires.Before(time.Now()) {
+		t.Fatalf("logout cookies = %#v", cleared)
+	}
+}
+
+func TestHostedOwnerLoginRejectsInvalidCredentials(t *testing.T) {
+	handler := Handler(nil, nil, "", nil, testGateway())
+	for _, body := range []string{
+		`{"email":"wrong@example.test","password":"synthetic-owner-password"}`,
+		`{"email":"owner@example.test","password":"wrong-owner-password"}`,
+	} {
+		request := hostedRequest(handler, http.MethodPost, "/api/session", body)
+		if request.Code != http.StatusUnauthorized {
+			t.Fatalf("login status = %d, want %d", request.Code, http.StatusUnauthorized)
+		}
+		if cookies := request.Result().Cookies(); len(cookies) != 0 {
+			t.Fatalf("login set cookies = %#v", cookies)
+		}
+	}
+}
+
+func TestHostedOwnerSessionRejectsInvalidTokens(t *testing.T) {
+	gateway := testGateway()
+	handler := Handler(nil, nil, "", nil, gateway)
+	expired := gateway.newOwnerSessionToken(time.Now().Add(-time.Second))
+	for name, value := range map[string]string{
+		"missing":   "",
+		"malformed": "not-a-token",
+		"expired":   expired,
+		"tampered":  strings.TrimSuffix(expired, "0") + "1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cookie := ""
+			if value != "" {
+				cookie = ownerSessionCookieName + "=" + value
+			}
+			request := hostedRequestWithCookie(handler, http.MethodGet, "/api/session", "", cookie)
+			if request.Code != http.StatusUnauthorized {
+				t.Fatalf("session status = %d, want %d", request.Code, http.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+func TestHostedOwnerSessionIsBoundToConfiguration(t *testing.T) {
+	gateway := testGateway()
+	login := hostedRequest(http.HandlerFunc(gateway.login), http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
+	cookies := login.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("login cookies = %d, want 1", len(cookies))
+	}
+
+	for name, mutate := range map[string]func(*Gateway){
+		"email":          func(g *Gateway) { g.OwnerEmail = "changed@example.test" },
+		"password":       func(g *Gateway) { g.OwnerPassword = "different-synthetic-password" },
+		"gateway secret": func(g *Gateway) { g.Secret = strings.Repeat("10", 32) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := testGateway()
+			mutate(changed)
+			request := httptest.NewRequest(http.MethodGet, "https://books.example.test/api/session", nil)
+			request.Header.Set("Cookie", cookies[0].Name+"="+cookies[0].Value)
+			response := httptest.NewRecorder()
+			http.HandlerFunc(changed.readSession).ServeHTTP(response, request)
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("session status = %d, want %d", response.Code, http.StatusUnauthorized)
+			}
+		})
+	}
+}
+
+func TestGatewayProtectPreservesBoundaryChecks(t *testing.T) {
+	gateway := testGateway()
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(gatewaySecretHeader) != "" || r.Header.Get(gatewayClientHeader) != "" {
+			t.Error("gateway headers reached the protected handler")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := gateway.protect("owner", next)
+
+	tests := []struct {
+		name   string
+		method string
+		host   string
+		secret string
+		client string
+		origin string
+		want   int
+	}{
+		{name: "valid", method: http.MethodGet, host: "origin.example.test", secret: testGatewaySecret, client: "owner", want: http.StatusNoContent},
+		{name: "invalid host", method: http.MethodGet, host: "attacker.example.test", secret: testGatewaySecret, client: "owner", want: http.StatusForbidden},
+		{name: "missing secret", method: http.MethodGet, host: "origin.example.test", client: "owner", want: http.StatusUnauthorized},
+		{name: "wrong secret", method: http.MethodGet, host: "origin.example.test", secret: strings.Repeat("0", 64), client: "owner", want: http.StatusUnauthorized},
+		{name: "wrong client", method: http.MethodGet, host: "origin.example.test", secret: testGatewaySecret, client: "agent", want: http.StatusForbidden},
+		{name: "missing origin", method: http.MethodPost, host: "origin.example.test", secret: testGatewaySecret, client: "owner", want: http.StatusForbidden},
+		{name: "wrong origin", method: http.MethodPost, host: "origin.example.test", secret: testGatewaySecret, client: "owner", origin: "https://attacker.example.test", want: http.StatusForbidden},
+		{name: "valid origin", method: http.MethodPost, host: "origin.example.test", secret: testGatewaySecret, client: "owner", origin: gateway.PublicOrigin, want: http.StatusNoContent},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := httptest.NewRequest(test.method, "https://origin.example.test/api/books", nil)
+			request.Host = test.host
+			if test.secret != "" {
+				request.Header.Set(gatewaySecretHeader, test.secret)
+			}
+			if test.client != "" {
+				request.Header.Set(gatewayClientHeader, test.client)
+			}
+			if test.origin != "" {
+				request.Header.Set("Origin", test.origin)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != test.want {
+				t.Fatalf("status = %d, want %d", response.Code, test.want)
+			}
+		})
+	}
+}
+
+func TestHostedReadyAndMCPDoNotRequireOwnerSession(t *testing.T) {
+	gateway := testGateway()
+	mcpHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := Handler(nil, sql.OpenDB(failingConnector{}), "", mcpHandler, gateway)
+
+	ready := hostedRequest(handler, http.MethodGet, "/readyz", "")
+	if ready.Code != http.StatusServiceUnavailable {
+		t.Fatalf("ready status = %d, want %d", ready.Code, http.StatusServiceUnavailable)
+	}
+
+	mcp := hostedRequestForClient(handler, "agent", http.MethodPost, "/mcp", "")
+	if mcp.Code != http.StatusNoContent {
+		t.Fatalf("MCP status = %d, want %d", mcp.Code, http.StatusNoContent)
+	}
+}
+
+func hostedRequest(handler http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	return hostedRequestWithCookie(handler, method, path, body, "")
+}
+
+func hostedRequestForClient(handler http.Handler, client, method, path, body string) *httptest.ResponseRecorder {
+	return hostedRequestForClientWithCookie(handler, client, method, path, body, "")
+}
+
+func hostedRequestWithCookie(handler http.Handler, method, path, body, cookie string) *httptest.ResponseRecorder {
+	return hostedRequestForClientWithCookie(handler, "owner", method, path, body, cookie)
+}
+
+func hostedRequestForClientWithCookie(handler http.Handler, client, method, path, body, cookie string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, "https://origin.example.test"+path, bytes.NewBufferString(body))
+	request.Host = "origin.example.test"
+	request.Header.Set(gatewaySecretHeader, testGatewaySecret)
+	request.Header.Set(gatewayClientHeader, client)
+	if cookie != "" {
+		request.Header.Set("Cookie", cookie)
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodPost || method == http.MethodDelete {
+		request.Header.Set("Origin", "https://books.example.test")
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func testGateway() *Gateway {
+	return &Gateway{
+		PublicOrigin:  "https://books.example.test",
+		OriginHost:    "origin.example.test",
+		Secret:        testGatewaySecret,
+		OwnerEmail:    testOwnerEmail,
+		OwnerPassword: testOwnerPassword,
+	}
+}
+
+type failingConnector struct{}
+
+func (failingConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, errors.New("test database unavailable")
+}
+
+func (failingConnector) Driver() driver.Driver {
+	return failingDriver{}
+}
+
+type failingDriver struct{}
+
+func (failingDriver) Open(string) (driver.Conn, error) {
+	return nil, errors.New("test database unavailable")
+}

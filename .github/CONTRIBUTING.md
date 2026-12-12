@@ -2,7 +2,7 @@
 
 ## Branches
 
-Pull requests target the development branch recorded in the repository's `AGENTS.md`. Maintainers merge, tag, and publish. Automated checks, where a project has them, run on pull requests.
+Target `dev` for contributions. Maintainers open a release pull request from `dev` to `main` and keep both branches. CI checks the current candidate. See the [review policy](REVIEW_POLICY.md) and [release runbook](../docs/development/RELEASE.md).
 
 ## Pull request descriptions
 

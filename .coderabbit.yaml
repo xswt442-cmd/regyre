@@ -1,0 +1,72 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: zh-CN
+tone_instructions: >-
+  Report reproducible correctness, security, concurrency, data-consistency,
+  compatibility, and CI defects. State affected paths, trigger conditions, and
+  a concrete fix. Omit style-only comments and speculative designs for
+  unimplemented behavior.
+reviews:
+  profile: chill
+  high_level_summary: false
+  poem: false
+  commit_status: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    base_branches:
+      - dev
+      - main
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/package-lock.json"
+    - "!go.sum"
+    - "!web/dist/**"
+    - "!deploy/worker/.cloudflare/**"
+    - "!bin/**"
+    - "!testplace/**"
+    - "!logo/**"
+    - "!**/*.exe"
+    - "!**/*.syso"
+    - "!**/*.png"
+    - "!**/*.ico"
+    - "!**/*.webp"
+  path_instructions:
+    - path: "internal/app/**"
+      instructions: >-
+        Treat branch ancestry and event causality as separate contracts. Check
+        append and fork ordering, idempotency, concurrency, transaction
+        boundaries, conflict behavior, and pagination. HTTP and MCP must use
+        the same application-layer rules.
+    - path: "internal/postgres/**"
+      instructions: >-
+        Check migrations for fresh-database and upgrade paths, constraints,
+        unique indexes, concurrent access, transaction isolation, and
+        preservation of stable event and branch IDs.
+    - path: "internal/httpapi/**"
+      instructions: >-
+        Check HTTP behavior against the shared application rules, including
+        validation, error mapping, authentication boundaries, pagination, and
+        compatibility with the reader.
+    - path: "internal/mcpapi/**"
+      instructions: >-
+        Check MCP behavior against the shared application rules, including tool
+        schemas, validation, error results, session continuity, and compatibility
+        with external agents. Reading a book or its history must not require a
+        model provider.
+    - path: "web/src/**"
+      instructions: >-
+        Check stable event and branch IDs, the distinction between branch
+        ancestry and event edges, snapshot consistency, deep links, comparison
+        isolation, retry states, handoff refresh, and accessible error states.
+    - path: "deploy/worker/**"
+      instructions: >-
+        Check authentication, origin and CORS handling, untrusted headers,
+        secret boundaries, proxy behavior, caching, and whether deployment
+        paths could expose production credentials or bypass intended access
+        controls.
+    - path: ".github/workflows/**"
+      instructions: >-
+        Check job permissions, execution of untrusted pull-request code, fork
+        safety, action and artifact provenance, branch triggers, and release
+        write boundaries.

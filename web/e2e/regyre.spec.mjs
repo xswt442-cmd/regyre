@@ -1,0 +1,809 @@
+import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { expect, test } from "@playwright/test";
+import { callSuccess, connectMcp, resumeMcp, seedMcp } from "./mcp-flow.mjs";
+import { startRegyre } from "./server.mjs";
+
+const button = (page, name) =>
+  page.getByRole("button", { name, exact: true });
+
+async function capture(page, testInfo, name) {
+  const path = testInfo.outputPath(name);
+  await page.screenshot({ path });
+  return path;
+}
+
+async function fetchGraph(request, origin, bookId) {
+  const response = await request.get(
+    `${origin}/api/books/${encodeURIComponent(bookId)}/graph`,
+  );
+  expect(response.ok()).toBe(true);
+  return response.json();
+}
+
+async function causalCardIntersections(page, { sourceId, targetIds }) {
+  await expect(page.locator(".graph-viewport")).toBeVisible();
+  return page.evaluate(({ sourceId, targetIds }) => {
+    const cards = [...document.querySelectorAll(".graph-viewport [data-event-id]")];
+    const edges = [...document.querySelectorAll('path[data-edge-kind="causal"]')].filter(
+      ({ dataset }) => dataset.sourceEventId === sourceId && targetIds.includes(dataset.targetEventId),
+    );
+    const collisions = [];
+    for (const edge of edges) {
+      const matrix = edge.getScreenCTM();
+      const length = edge.getTotalLength();
+      const rectangles = cards.filter(({ dataset }) =>
+        dataset.eventId !== sourceId && dataset.eventId !== edge.dataset.targetEventId
+      ).map((card) => card.getBoundingClientRect());
+      for (let s = 0; s <= length; s += 4) {
+        const point = edge.getPointAtLength(s).matrixTransform(matrix);
+        if (rectangles.some((rect) =>
+          point.x > rect.left && point.x < rect.right &&
+          point.y > rect.top && point.y < rect.bottom
+        )) {
+          collisions.push(edge.dataset.targetEventId);
+          break;
+        }
+      }
+    }
+    return { edges: edges.length, collisions };
+  }, { sourceId, targetIds });
+}
+
+async function graphGeometry(page, expectedGraph) {
+  const actual = await page.evaluate(() => {
+    const viewport = document.querySelector(".graph-viewport");
+    const nodes = [
+      ...document.querySelectorAll(".graph-viewport [data-event-id]"),
+    ];
+    const nodesById = new Map(
+      nodes.map((node) => [node.dataset.eventId, node]),
+    );
+    const edges = [
+      ...document.querySelectorAll(
+        ".graph-viewport path[data-edge-kind]",
+      ),
+    ].map((path) => {
+      const source = nodesById
+        .get(path.dataset.sourceEventId)
+        ?.getBoundingClientRect();
+      const target = nodesById
+        .get(path.dataset.targetEventId)
+        ?.getBoundingClientRect();
+      const matrix = path.getScreenCTM();
+
+      if (!source || !target || !matrix) {
+        throw new Error("Graph edge has a missing endpoint.");
+      }
+
+      const endpoint = (distance) => {
+        const point = path.getPointAtLength(distance);
+        return new DOMPoint(point.x, point.y).matrixTransform(matrix);
+      };
+      const gap = (point, rect) =>
+        Math.hypot(
+          Math.max(rect.left - point.x, 0, point.x - rect.right),
+          Math.max(rect.top - point.y, 0, point.y - rect.bottom),
+        );
+
+      return {
+        kind: path.dataset.edgeKind,
+        source: path.dataset.sourceEventId,
+        target: path.dataset.targetEventId,
+        gap: Math.max(
+          gap(endpoint(0), source),
+          gap(endpoint(path.getTotalLength()), target),
+        ),
+        dash: getComputedStyle(path).strokeDasharray,
+      };
+    });
+
+    return {
+      nodes: nodes.map((node) => node.dataset.eventId),
+      edges,
+      scrollLeft: viewport.scrollLeft,
+      scrollRange: viewport.scrollWidth - viewport.clientWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      innerWidth,
+    };
+  });
+
+  const edgeSignature = (edge) =>
+    [edge.kind, edge.source, edge.target].join(":");
+  const expectedEdges = [
+    ...expectedGraph.predecessors.map((edge) =>
+      edgeSignature({
+        kind: "predecessor",
+        source: edge.sourceEventId,
+        target: edge.targetEventId,
+      }),
+    ),
+    ...expectedGraph.causality.map((edge) =>
+      edgeSignature({
+        kind: "causal",
+        source: edge.sourceEventId,
+        target: edge.targetEventId,
+      }),
+    ),
+  ].sort();
+  const actualEdges = actual.edges.map(edgeSignature).sort();
+
+  expect(actual.nodes).toHaveLength(expectedGraph.events.length);
+  expect(new Set(actual.nodes).size).toBe(expectedGraph.events.length);
+  expect(actualEdges).toEqual(expectedEdges);
+  expect(actual.pageWidth).toBeLessThanOrEqual(actual.innerWidth + 1);
+
+  for (const edge of actual.edges) {
+    expect(edge.gap, JSON.stringify(edge)).toBeLessThanOrEqual(14);
+    expect(edge.dash !== "none").toBe(edge.kind === "causal");
+  }
+
+  return actual;
+}
+
+test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
+  context,
+  page,
+  request,
+}, testInfo) => {
+  let server = null;
+  let offlineExpected = false;
+  let seeded = null;
+  let resumed = null;
+  let graphData = null;
+  let geometryEvidence;
+  const unexpectedBrowserErrors = [];
+
+  function watchPage(browserPage) {
+    browserPage.on("console", (message) => {
+      if (message.type() === "error" && !offlineExpected) {
+        unexpectedBrowserErrors.push(
+          `${browserPage.url()} console: ${message.text()}`,
+        );
+      }
+    });
+    browserPage.on("pageerror", (error) => {
+      if (!offlineExpected) {
+        unexpectedBrowserErrors.push(
+          `${browserPage.url()} pageerror: ${error.message}`,
+        );
+      }
+    });
+  }
+
+  async function stopServer() {
+    if (!server) {
+      return;
+    }
+
+    const runningServer = server;
+    server = null;
+    await runningServer.stop();
+  }
+
+  async function startServer() {
+    server = await startRegyre();
+    return server;
+  }
+
+  watchPage(page);
+  context.on("page", watchPage);
+
+  try {
+    await test.step("empty bookshelf and real MCP seed", async () => {
+      const initial = await startServer();
+      await page.goto(initial.origin, { waitUntil: "domcontentloaded" });
+      await expect(
+        page.getByRole("heading", { name: "本地书架", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "书架还是空的", exact: true }),
+      ).toBeVisible();
+      await capture(page, testInfo, "empty-shelf.png");
+
+      seeded = await seedMcp(initial.endpoint);
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(
+        page.getByRole("link", {
+          name: `打开《${seeded.bookTitle}》`,
+          exact: true,
+        }),
+      ).toBeVisible();
+
+      const graph = await fetchGraph(
+        request,
+        initial.origin,
+        seeded.bookId,
+      );
+      const baselineOnly = graph.events.find(
+        (event) => event.id === seeded.baselineOnlyId,
+      );
+      const sourcedEvent = graph.events.find((event) => event.id === seeded.rootId);
+
+      expect(baselineOnly).toBeTruthy();
+      expect(sourcedEvent).toBeTruthy();
+
+      await page
+        .getByRole("link", {
+          name: `打开《${seeded.bookTitle}》`,
+          exact: true,
+        })
+        .click();
+      await page.getByLabel("分支", { exact: true }).selectOption(seeded.branchId);
+      await expect(page.getByLabel("分支", { exact: true })).toHaveValue(
+        seeded.branchId,
+      );
+      await expect(
+        page.getByText(seeded.hypothesis, { exact: true }).first(),
+      ).toBeVisible();
+
+      const sourcedArticle = page
+        .getByRole("article")
+        .filter({
+          has: page.getByRole("heading", {
+            name: sourcedEvent.title,
+            exact: true,
+          }),
+        })
+        .first();
+      await expect(
+        sourcedArticle.getByRole("link", { name: "打开来源", exact: true }),
+      ).toHaveAttribute("href", /^https?:\/\//);
+      await capture(page, testInfo, "reader-hypothesis.png");
+
+      await page
+        .getByLabel("分支", { exact: true })
+        .selectOption(seeded.baselineId);
+      await expect(
+        page.getByRole("heading", {
+          name: baselineOnly.title,
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(seeded.hypothesis, { exact: true }),
+      ).toHaveCount(0);
+
+      await stopServer();
+      const restarted = await startServer();
+      resumed = await resumeMcp(
+        restarted.endpoint,
+        seeded.bookTitle,
+      );
+
+      expect(resumed.bookId).toBe(seeded.bookId);
+      expect(resumed.baselineId).toBe(seeded.baselineId);
+      expect(resumed.branchId).toBe(seeded.branchId);
+      expect(resumed.anchorId).toBe(seeded.anchorId);
+      expect(resumed.rootId).toBe(seeded.rootId);
+      expect(resumed.baselineOnlyId).toBe(seeded.baselineOnlyId);
+      expect(resumed.hypothesis).toBe(seeded.hypothesis);
+
+      await page.goto(restarted.origin);
+      const row = page.locator(".book-item").filter({ hasText: resumed.bookTitle });
+      const latest = row.locator(".book-latest a");
+      await expect(latest).toHaveAttribute("href", new URL(resumed.readerUrl).pathname + new URL(resumed.readerUrl).search);
+      await expect(row.locator(".book-link")).toHaveAttribute("href", new RegExp(seeded.baselineId));
+      await latest.click();
+      await button(page, "生成交接").click();
+      await button(page, "复制交接指令").click();
+      await expect(page.getByText("交接指令已复制。", { exact: true })).toBeVisible();
+      const handoff = await page.evaluate(() => navigator.clipboard.readText());
+      for (const value of [restarted.endpoint, resumed.bookId, resumed.branchId, resumed.headId, "read_context", "append_events"]) {
+        expect(handoff).toContain(value);
+      }
+      await button(page, "收起").click();
+      await expect(
+        page.getByRole("heading", {
+          name: resumed.bookTitle,
+          exact: true,
+        }),
+      ).toBeVisible();
+    });
+
+    expect(seeded).toBeTruthy();
+    expect(resumed).toBeTruthy();
+    graphData = await fetchGraph(request, server.origin, resumed.bookId);
+    expect(graphData.branches.length).toBeGreaterThanOrEqual(3);
+    expect(graphData.events.length).toBeGreaterThanOrEqual(12);
+    const eventsById = new Map(graphData.events.map((event) => [event.id, event]));
+    const spanningEdges = graphData.causality.filter(({ sourceEventId, targetEventId }) => {
+      const source = eventsById.get(sourceEventId);
+      const target = eventsById.get(targetEventId);
+      return source.branchId === target.branchId && target.predecessorId !== source.id;
+    });
+    expect(spanningEdges.length).toBeGreaterThanOrEqual(2);
+    const graphUrl = new URL(
+      `/books/${encodeURIComponent(resumed.bookId)}/graph`,
+      server.origin,
+    );
+
+    await test.step("DAG, deep links, branches, and narrow geometry", async () => {
+      const activeBranch = graphData.branches.find(
+        (branch) => branch.id === resumed.branchId,
+      );
+      const selectedEventId = resumed.headId ?? activeBranch?.headEventId;
+
+      expect(activeBranch).toBeTruthy();
+      expect(selectedEventId).toBeTruthy();
+      graphUrl.searchParams.set(
+        "branch",
+        activeBranch.id,
+      );
+      graphUrl.searchParams.set("event", selectedEventId);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page
+        .getByRole("link", { name: "关系图", exact: true })
+        .click();
+      await page.waitForURL(
+        (url) =>
+          url.pathname === graphUrl.pathname &&
+          url.searchParams.get("branch") ===
+            graphUrl.searchParams.get("branch") &&
+          url.searchParams.get("event") === selectedEventId,
+      );
+
+      const detailTitle = page.locator("#graph-detail-title");
+      const selectedEvent = graphData.events.find(
+        (event) => event.id === selectedEventId,
+      );
+      expect(selectedEvent).toBeTruthy();
+      await expect(detailTitle).toHaveText(selectedEvent.title);
+      await expect(page.locator(".graph-detail__event-body")).toHaveText(
+        selectedEvent.body,
+      );
+
+      await button(page, "放大").click();
+      await button(page, "放大").click();
+      const viewport = page.locator(".graph-viewport");
+      await viewport.scrollIntoViewIfNeeded();
+      const viewportBox = await viewport.boundingBox();
+      expect(viewportBox).toBeTruthy();
+
+      await page.mouse.move(
+        viewportBox.x + viewportBox.width / 2,
+        viewportBox.y + viewportBox.height / 2,
+      );
+      await page.mouse.wheel(-18_000, 0);
+      await page.waitForFunction(
+        () => document.querySelector(".graph-viewport").scrollLeft <= 5,
+      );
+      const left = await graphGeometry(page, graphData);
+
+      await page.mouse.wheel(18_000, 0);
+      await page.waitForFunction(() => {
+        const element = document.querySelector(".graph-viewport");
+        return (
+          element.scrollLeft + element.clientWidth >=
+          element.scrollWidth - 8
+        );
+      });
+      const right = await graphGeometry(page, graphData);
+      expect(right.scrollRange).toBeGreaterThan(500);
+      expect(right.scrollLeft - left.scrollLeft).toBeGreaterThan(500);
+      await capture(page, testInfo, "desktop-graph.png");
+
+      const baselineOnly = graphData.events.find(
+        (event) => event.id === seeded.baselineOnlyId,
+      );
+      expect(baselineOnly).toBeTruthy();
+
+      await page
+        .locator(`[data-event-id="${seeded.baselineOnlyId}"]`)
+        .press("Enter");
+      await page.waitForURL(
+        (url) =>
+          url.searchParams.get("branch") === seeded.baselineId &&
+          url.searchParams.get("event") === seeded.baselineOnlyId,
+      );
+      await expect(detailTitle).toHaveText(baselineOnly.title);
+      await page.goBack();
+      await page.waitForURL(
+        (url) =>
+          url.searchParams.get("branch") === resumed.branchId &&
+          url.searchParams.get("event") === selectedEventId,
+      );
+      await page.goForward();
+      await page.waitForURL(
+        (url) =>
+          url.searchParams.get("branch") === seeded.baselineId &&
+          url.searchParams.get("event") === seeded.baselineOnlyId,
+      );
+
+      await page
+        .getByLabel("分支", { exact: true })
+        .selectOption(graphUrl.searchParams.get("branch"));
+      await page.waitForURL(
+        (url) =>
+          url.searchParams.get("branch") ===
+            graphUrl.searchParams.get("branch") &&
+          url.searchParams.get("event") === selectedEventId,
+      );
+      await expect(detailTitle).toHaveText(selectedEvent.title);
+
+      const copiedUrl = page.url();
+      await button(page, "复制图链接").click();
+      await expect(
+        page.getByText("图链接已复制。", { exact: true }),
+      ).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+        .toBe(copiedUrl);
+
+      const linkedPage = await context.newPage();
+      await linkedPage.goto(copiedUrl, {
+        waitUntil: "domcontentloaded",
+      });
+      await expect(linkedPage.locator("#graph-detail-title")).toHaveText(
+        selectedEvent.title,
+      );
+      await capture(linkedPage, testInfo, "deep-link.png");
+      await linkedPage.close();
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await expect(detailTitle).toHaveText(selectedEvent.title);
+      expect(page.url()).toBe(copiedUrl);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await capture(page, testInfo, "narrow-detail.png");
+      await page.keyboard.press("Escape");
+      await expect(detailTitle).toBeHidden();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.activeElement?.dataset.eventId ?? null,
+          ),
+        )
+        .toBe(selectedEventId);
+
+      const narrow = await graphGeometry(page, graphData);
+      expect(narrow.pageWidth).toBeLessThanOrEqual(390);
+      await button(page, "适配全图").click();
+      await page.waitForFunction(() => {
+        const element = document.querySelector(".graph-viewport");
+        return element.scrollWidth - element.clientWidth <= 4;
+      });
+      const narrowFit = await graphGeometry(page, graphData);
+      geometryEvidence = {
+        desktopLeft: left.scrollLeft,
+        desktopRight: right.scrollLeft,
+        narrowWidth: narrow.pageWidth,
+        narrowFitScrollRange: narrowFit.scrollRange,
+      };
+      await capture(page, testInfo, "narrow-fit.png");
+      expect(narrowFit.scrollRange).toBeLessThanOrEqual(4);
+    });
+
+    await test.step("missing event and service recovery", async () => {
+      const branchId = new URL(page.url()).searchParams.get("branch");
+      const branch = graphData.branches.find((item) => item.id === branchId);
+      expect(branch?.headEventId).toBeTruthy();
+
+      const missingEventUrl = new URL(
+        `/books/${encodeURIComponent(graphData.book.id)}`,
+        server.origin,
+      );
+      missingEventUrl.searchParams.set("branch", branchId);
+      missingEventUrl.searchParams.set("event", randomUUID());
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(missingEventUrl.href, {
+        waitUntil: "domcontentloaded",
+      });
+      const missingNotice = page.getByText(
+        "链接中的事件不在当前分支中，已定位到当前末尾。",
+        { exact: true },
+      );
+      await expect(missingNotice).toBeVisible();
+      await page.waitForURL(
+        (url) => url.searchParams.get("event") === branch.headEventId,
+      );
+      await button(page, "关闭提示").click();
+      await expect(missingNotice).toBeHidden();
+
+      const graphUrl = new URL(
+        `/books/${encodeURIComponent(graphData.book.id)}/graph`,
+        server.origin,
+      );
+      graphUrl.searchParams.set("branch", branchId);
+      graphUrl.searchParams.set("event", branch.headEventId);
+      await page.goto(graphUrl.href, { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#graph-detail-title")).toBeVisible();
+
+      offlineExpected = true;
+      await stopServer();
+      await page
+        .getByRole("link", { name: "返回正文", exact: true })
+        .first()
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "无法打开史书", exact: true }),
+      ).toBeVisible();
+      await capture(page, testInfo, "offline-reader.png");
+
+      const restarted = await startServer();
+      if (restarted.origin === graphUrl.origin) {
+        await button(page, "重新读取").click();
+      } else {
+        const recovered = new URL(
+          `/books/${encodeURIComponent(graphData.book.id)}`,
+          restarted.origin,
+        );
+        recovered.searchParams.set("branch", branchId);
+        recovered.searchParams.set("event", branch.headEventId);
+        await page.goto(recovered.href, { waitUntil: "domcontentloaded" });
+      }
+      await expect(
+        page.getByRole("heading", {
+          name: graphData.book.title,
+          exact: true,
+        }),
+      ).toBeVisible();
+      offlineExpected = false;
+      await capture(page, testInfo, "recovered-reader.png");
+    });
+
+    await test.step("a late save keeps the branch selected while the request was pending", async () => {
+      await page.goto(resumed.readerUrl);
+      const branch = page.getByLabel("分支", { exact: true });
+      await expect(branch).toHaveValue(resumed.branchId);
+      const title = "导航期间保存的记录";
+      await page.getByLabel("事件标题", { exact: true }).fill(title);
+      await page.getByLabel("事件正文", { exact: true }).fill("保存完成时，读者已切换到另一条分支。");
+
+      const endpoint = `**/api/books/${resumed.bookId}/branches/${resumed.branchId}/events`;
+      let release;
+      let intercepted;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const pending = new Promise((resolve) => { intercepted = resolve; });
+      await page.route(endpoint, async (route) => {
+        intercepted();
+        await gate;
+        await route.continue();
+      }, { times: 1 });
+
+      try {
+        const saved = page.waitForResponse((response) =>
+          response.url().endsWith(`/${resumed.branchId}/events`) &&
+          response.request().method() === "POST");
+        await button(page, "保存事件").click();
+        await pending;
+        await branch.selectOption(resumed.baselineId);
+        await expect(branch).toHaveValue(resumed.baselineId);
+        release();
+        const response = await saved;
+        expect(response.status()).toBe(201);
+        expect((await response.json()).event.title).toBe(title);
+        await page.evaluate(() => new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        expect(new URL(page.url()).searchParams.get("branch")).toBe(resumed.baselineId);
+        await branch.selectOption(resumed.branchId);
+        await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      } finally {
+        release();
+      }
+    });
+
+    await test.step("a graph link with an invalid branch preserves the visible event and reports recovery", async () => {
+      const link = new URL(`/books/${resumed.bookId}/graph`, server.origin);
+      link.searchParams.set("branch", randomUUID());
+      link.searchParams.set("event", resumed.rootId);
+      await page.goto(link.href);
+      await expect(page.locator("#graph-detail-title")).toHaveText(resumed.rootTitle);
+      await expect(page.getByText("链接中的分支不存在，已打开事件所属分支或基线。", { exact: true })).toBeVisible();
+      expect(new URL(page.url()).searchParams.get("branch")).toBe(resumed.baselineId);
+      expect(new URL(page.url()).searchParams.get("event")).toBe(resumed.rootId);
+    });
+
+    await test.step("an earlier refork scopes hypotheses and the graph stores the reading position", async () => {
+      const client = await connectMcp(server.endpoint, "refork");
+      const hypothesis = "从模块化讨论之前推演另一条工具链路径。";
+      let fork;
+      let dense;
+      try {
+        ({ branch: fork } = await callSuccess(client, "fork_branch", {
+          bookId: seeded.bookId, parentBranchId: seeded.branchId,
+          eventId: seeded.rootId, name: "从更早的前史分叉", hypothesis,
+        }));
+        const first = await callSuccess(client, "read_context", {
+          bookId: seeded.bookId, branchId: fork.id, limit: 1,
+        });
+        expect(first.events.map(({ id }) => id)).toEqual([seeded.rootId]);
+        expect(first.lineage.map(({ id }) => id)).toEqual([seeded.baselineId, seeded.branchId, fork.id]);
+        expect(first.lineage[1].hypothesis).toBe("");
+        expect(first.activeHypotheses.map(({ hypothesis }) => hypothesis)).toEqual([hypothesis]);
+        const pinned = await callSuccess(client, "read_context", {
+          bookId: seeded.bookId, branchId: seeded.branchId, snapshotHeadId: seeded.rootId,
+        });
+        expect(pinned.activeHypotheses).toEqual([]);
+        expect(pinned.branch.hypothesis).toBe("");
+
+        const events = Array.from({ length: 13 }, (_, i) => ({
+          key: `stage-${i}`, title: `反事实构建记录 ${i + 1}`,
+          body: `维护组记录第 ${i + 1} 阶段的构建结果。`, sources: [],
+        }));
+        dense = await callSuccess(client, "append_events", {
+          bookId: seeded.bookId, branchId: fork.id, expectedHeadId: seeded.rootId,
+          operationId: randomUUID(), events,
+          causality: events.slice(2).map(({ key }) => ({
+            source: { key: events[0].key }, targetKey: key,
+            explanation: "首轮构建为后续检查提供了输入。",
+          })),
+        });
+        const history = await request.get(`${server.origin}/api/books/${seeded.bookId}/branches/${fork.id}`);
+        expect((await history.json()).activeHypotheses).toEqual(first.activeHypotheses);
+      } finally {
+        await client.close();
+      }
+      await page.goto(`${server.origin}/books/${seeded.bookId}?branch=${seeded.baselineId}&event=${seeded.baselineOnlyId}`);
+      await expect(page.getByLabel("分支", { exact: true })).toHaveValue(seeded.baselineId);
+      await page.goto(`${server.origin}/books/${seeded.bookId}/graph?branch=${fork.id}&event=${seeded.rootId}`);
+      await expect(page.locator("#graph-detail-title")).toHaveText(seeded.rootTitle);
+      await expect(page.getByText(hypothesis, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(/^祖先假设/)).toHaveCount(0);
+
+      const intersections = await causalCardIntersections(page, {
+        sourceId: dense.events[0].id,
+        targetIds: dense.events.slice(2).map(({ id }) => id),
+      });
+      expect(intersections).toEqual({ edges: 11, collisions: [] });
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#graph-detail-title")).toBeHidden();
+      await page.getByRole("link", { name: "返回书架", exact: true }).click();
+      await page.getByRole("link", { name: `打开《${seeded.bookTitle}》`, exact: true }).click();
+      await expect(page.getByLabel("分支", { exact: true })).toHaveValue(fork.id);
+      await expect(page.getByRole("link", { name: seeded.rootTitle, exact: true }))
+        .toHaveAttribute("aria-current", "location");
+      await expect(page.getByText(/^祖先假设/)).toHaveCount(0);
+    });
+
+    await test.step("a long causal edge from a shared ancestor clears cards in both lanes", async () => {
+      const client = await connectMcp(server.endpoint, "cross-lane");
+      let book;
+      let root;
+      let fork;
+      let continuation;
+      try {
+        ({ book } = await callSuccess(client, "create_book", { title: "两条构建历史" }));
+        const stages = (label) => Array.from({ length: 6 }, (_, i) => ({
+          key: `stage-${i + 1}`,
+          title: `${label}第 ${i + 1} 阶段`,
+          body: "维护组记录构建结果。",
+          sources: [],
+        }));
+        const baseline = await callSuccess(client, "append_events", {
+          bookId: book.id, branchId: book.baselineBranchId,
+          expectedHeadId: null, operationId: randomUUID(),
+          events: [{ key: "root", title: "首次构建", body: "记录构建基准。", sources: [] }, ...stages("基线")],
+        });
+        root = baseline.eventIds.root;
+        ({ branch: fork } = await callSuccess(client, "fork_branch", {
+          bookId: book.id, parentBranchId: book.baselineBranchId,
+          eventId: root, name: "更换构建流程", hypothesis: "从同一基准调整后续构建流程。",
+        }));
+        continuation = await callSuccess(client, "append_events", {
+          bookId: book.id, branchId: fork.id, expectedHeadId: root, operationId: randomUUID(),
+          events: stages("推演"),
+          causality: [{
+            source: { eventId: root }, targetKey: "stage-6",
+            explanation: "用首次构建留下的基准比较最终结果。",
+          }],
+        });
+      } finally {
+        await client.close();
+      }
+
+      await page.goto(`${server.origin}/books/${book.id}/graph?branch=${fork.id}`);
+      const graph = await fetchGraph(request, server.origin, book.id);
+      expect(graph.events).toHaveLength(13);
+      const intersections = await causalCardIntersections(page, {
+        sourceId: root, targetIds: [continuation.headEventId],
+      });
+      expect(intersections).toEqual({ edges: 1, collisions: [] });
+    });
+
+    await test.step("compare shared history and two empty continuations by ID", async () => {
+      const client = await connectMcp(server.endpoint, "compare");
+      const bookId = seeded.bookId;
+      const anchor = seeded.anchorId;
+      const url = (left, right) =>
+        `${server.origin}/books/${bookId}/compare?anchor=${anchor}&left=${left}&right=${right}`;
+      const left = page.locator('[data-side="left"]');
+      const right = page.locator('[data-side="right"]');
+      try {
+        await page.goto(url(seeded.baselineId, seeded.branchId));
+        await expect(left).toBeVisible();
+        await expect(right).toContainText(seeded.hypothesis);
+        const fork = async (name) => (await callSuccess(client, "fork_branch", {
+          bookId, parentBranchId: seeded.branchId, eventId: anchor, name, hypothesis: name,
+        })).branch;
+        const x = await fork("保留旧版构建");
+        const y = await fork("替换旧版构建");
+        await page.goto(url(x.id, y.id));
+        await expect(left).toContainText("尚未续写");
+        await expect(right).toContainText("尚未续写");
+        const append = async (branchId, body) => callSuccess(client, "append_events", {
+          bookId, branchId, expectedHeadId: anchor, operationId: randomUUID(),
+          events: [{ key: "step", title: "核对构建结果", body, sources: [] }],
+          causality: [{ source: { eventId: anchor }, targetKey: "step", explanation: body }],
+        });
+        const first = await append(x.id, "保留旧工具链并复查。");
+        await page.reload();
+        await expect(left).toContainText(first.events[0].body);
+        await expect(right).toContainText("尚未续写");
+        const second = await append(y.id, "验证新工具链的输出。");
+        await page.reload();
+        await expect(right).toContainText(second.events[0].body);
+        await expect(left).not.toContainText(second.events[0].body);
+        await expect(right).not.toContainText(first.events[0].body);
+        const other = await fork("第三条工具链");
+        const hidden = await append(other.id, "仅第三条分支可见。");
+        const snapshot = await callSuccess(client, "read_context", {
+          bookId, branchId: x.id, snapshotHeadId: anchor,
+        });
+        expect(snapshot.book.latestAppend).toBeUndefined();
+        expect(JSON.stringify(snapshot)).not.toContain(hidden.events[0].id);
+        await page.reload();
+        const shared = page.locator(`[data-compare-event="${anchor}"]`);
+        await expect(shared).toContainText(second.events[0].body);
+        await expect(shared).not.toContainText(hidden.events[0].body);
+        const target = shared.locator(`a[href*="${second.events[0].id}"]`);
+        await target.click();
+        await expect(page.locator(`#event-${second.events[0].id} [aria-current]`)).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("branch")).toBe(y.id);
+        await page.goto(url(x.id, y.id));
+        await expect(right).toContainText(second.events[0].body);
+        const newer = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: second.events[0].id, operationId: randomUUID(),
+          events: [{ key: "next", title: "异地复核", body: "复核输出。", sources: [] }],
+        });
+        await right.getByRole("button", { name: "生成交接" }).click();
+        const preview = right.locator(".agent-handoff__preview");
+        await expect(preview).toContainText("生成时预期末尾：" + newer.events[0].id);
+        await expect(preview).toContainText("用户选中事件：" + second.events[0].id);
+        const latest = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: newer.events[0].id, operationId: randomUUID(),
+          events: [{ key: "latest", title: "再次复核", body: "确认输出。", sources: [] }],
+        });
+        await right.getByRole("button", { name: "更新预览" }).click();
+        await expect(preview).toContainText("生成时预期末尾：" + latest.events[0].id);
+        await page.goto(`${server.origin}/books/${bookId}?branch=${y.id}&event=${latest.headEventId}`);
+        await expect(page.locator(`#event-${latest.headEventId} [aria-current]`)).toBeVisible();
+        const external = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: latest.headEventId, operationId: randomUUID(),
+          events: [{ key: "remote", title: "外部追加", body: "同步最新记录。", sources: [] }],
+        });
+        await button(page, "生成交接").click();
+        const handoff = page.locator(".agent-handoff");
+        await handoff.getByRole("link", { name: "《外部追加》" }).click();
+        await expect(page.locator(`#event-${external.headEventId} [aria-current]`)).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("event")).toBe(external.headEventId);
+        await expect(page.getByText(/链接中的事件不在当前分支中/)).toHaveCount(0);
+        await page.goto(url(x.id, x.id));
+        await expect(page.getByRole("alert")).toBeVisible();
+      } finally {
+        await client.close();
+      }
+    });
+
+    expect(
+      unexpectedBrowserErrors,
+      "unexpected browser console or page errors",
+    ).toEqual([]);
+    await writeFile(testInfo.outputPath("summary.json"), JSON.stringify({
+      seeded,
+      resumed,
+      graph: {
+        branches: graphData.branches.length,
+        events: graphData.events.length,
+        predecessors: graphData.predecessors.length,
+        causal: graphData.causality.length,
+        spanning: spanningEdges.length,
+        geometry: geometryEvidence,
+      },
+    }, null, 2));
+  } finally {
+    await stopServer();
+  }
+});
