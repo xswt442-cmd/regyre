@@ -74,8 +74,8 @@ func loadServerConfig() (serverConfig, error) {
 	}
 	config.GatewaySecret = gatewaySecret
 
-	ownerEmail := os.Getenv("REGYRE_OWNER_EMAIL")
-	if strings.TrimSpace(ownerEmail) == "" {
+	ownerEmail := strings.TrimSpace(os.Getenv("REGYRE_OWNER_EMAIL"))
+	if ownerEmail == "" {
 		return serverConfig{}, errors.New("REGYRE_OWNER_EMAIL is required in hosted mode")
 	}
 	config.OwnerEmail = ownerEmail

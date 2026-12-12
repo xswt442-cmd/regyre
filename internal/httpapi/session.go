@@ -34,7 +34,7 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	emailMatches := constantTimeStringEqual(input.Email, g.OwnerEmail)
+	emailMatches := constantTimeStringEqual(strings.TrimSpace(input.Email), g.OwnerEmail)
 	passwordMatches := constantTimeStringEqual(input.Password, g.OwnerPassword)
 	if !emailMatches || !passwordMatches {
 		writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "invalid owner credentials"})
