@@ -726,6 +726,7 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
         const append = async (branchId, body) => callSuccess(client, "append_events", {
           bookId, branchId, expectedHeadId: anchor, operationId: randomUUID(),
           events: [{ key: "step", title: "核对构建结果", body, sources: [] }],
+          causality: [{ source: { eventId: anchor }, targetKey: "step", explanation: body }],
         });
         const first = await append(x.id, "保留旧工具链并复查。");
         await page.reload();
@@ -736,6 +737,37 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
         await expect(right).toContainText(second.events[0].body);
         await expect(left).not.toContainText(second.events[0].body);
         await expect(right).not.toContainText(first.events[0].body);
+        const other = await fork("第三条工具链");
+        const hidden = await append(other.id, "仅第三条分支可见。");
+        const snapshot = await callSuccess(client, "read_context", {
+          bookId, branchId: x.id, snapshotHeadId: anchor,
+        });
+        expect(snapshot.book.latestAppend).toBeUndefined();
+        expect(JSON.stringify(snapshot)).not.toContain(hidden.events[0].id);
+        await page.reload();
+        const shared = page.locator(`[data-compare-event="${anchor}"]`);
+        await expect(shared).toContainText(second.events[0].body);
+        await expect(shared).not.toContainText(hidden.events[0].body);
+        const target = shared.locator(`a[href*="${second.events[0].id}"]`);
+        await target.click();
+        await expect(page.locator(`#event-${second.events[0].id} [aria-current]`)).toBeVisible();
+        expect(new URL(page.url()).searchParams.get("branch")).toBe(y.id);
+        await page.goto(url(x.id, y.id));
+        await expect(right).toContainText(second.events[0].body);
+        const newer = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: second.events[0].id, operationId: randomUUID(),
+          events: [{ key: "next", title: "异地复核", body: "复核输出。", sources: [] }],
+        });
+        await right.getByRole("button", { name: "生成交接" }).click();
+        const preview = right.locator(".agent-handoff__preview");
+        await expect(preview).toContainText("生成时预期末尾：" + newer.events[0].id);
+        await expect(preview).toContainText("用户选中事件：" + second.events[0].id);
+        const latest = await callSuccess(client, "append_events", {
+          bookId, branchId: y.id, expectedHeadId: newer.events[0].id, operationId: randomUUID(),
+          events: [{ key: "latest", title: "再次复核", body: "确认输出。", sources: [] }],
+        });
+        await right.getByRole("button", { name: "更新预览" }).click();
+        await expect(preview).toContainText("生成时预期末尾：" + latest.events[0].id);
         await page.goto(url(x.id, x.id));
         await expect(page.getByRole("alert")).toBeVisible();
       } finally {
