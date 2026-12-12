@@ -279,9 +279,20 @@ test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
       expect(resumed.baselineOnlyId).toBe(seeded.baselineOnlyId);
       expect(resumed.hypothesis).toBe(seeded.hypothesis);
 
-      await page.goto(resumed.readerUrl, {
-        waitUntil: "domcontentloaded",
-      });
+      await page.goto(restarted.origin);
+      const row = page.locator(".book-item").filter({ hasText: resumed.bookTitle });
+      const latest = row.locator(".book-latest a");
+      await expect(latest).toHaveAttribute("href", new URL(resumed.readerUrl).pathname + new URL(resumed.readerUrl).search);
+      await expect(row.locator(".book-link")).toHaveAttribute("href", new RegExp(seeded.baselineId));
+      await latest.click();
+      await button(page, "生成交接").click();
+      await button(page, "复制交接指令").click();
+      await expect(page.getByText("交接指令已复制。", { exact: true })).toBeVisible();
+      const handoff = await page.evaluate(() => navigator.clipboard.readText());
+      for (const value of [restarted.endpoint, resumed.bookId, resumed.branchId, resumed.headId, "read_context", "append_events"]) {
+        expect(handoff).toContain(value);
+      }
+      await button(page, "收起").click();
       await expect(
         page.getByRole("heading", {
           name: resumed.bookTitle,
