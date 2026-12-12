@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
 } from "react";
+import AgentHandoff from "./AgentHandoff";
 import EventComposer from "./EventComposer";
 import ForkForm from "./ForkForm";
 import {
@@ -174,6 +175,13 @@ export default function ReaderPage({
   const eventById = new Map(
     readyBranch?.events.map((event) => [event.id, event]) ?? [],
   );
+  const selectedEvent = selectedEventId
+    ? eventById.get(selectedEventId) ?? null
+    : null;
+  const headEvent =
+    readyBranch?.branch.headEventId
+      ? eventById.get(readyBranch.branch.headEventId) ?? null
+      : null;
 
   const bookTitle =
     readyBook?.title.trim() || (readyBook ? "未命名史书" : "正在打开史书");
@@ -966,14 +974,23 @@ export default function ReaderPage({
 
         <aside className="reader-aside">
           {readyBranch ? (
-            <EventComposer
-              key={readyBranch.branch.id}
-              branch={readyBranch.branch}
-              visibleEvents={readyBranch.events}
-              expectedHeadId={readyBranch.branch.headEventId}
-              onAppend={appendToCurrentBranch}
-              onReloadHead={reloadCurrentBranch}
-            />
+            <>
+              <AgentHandoff
+                bookId={bookId}
+                bookTitle={bookTitle}
+                branch={readyBranch.branch}
+                selectedEvent={selectedEvent}
+                headEvent={headEvent}
+              />
+              <EventComposer
+                key={readyBranch.branch.id}
+                branch={readyBranch.branch}
+                visibleEvents={readyBranch.events}
+                expectedHeadId={readyBranch.branch.headEventId}
+                onAppend={appendToCurrentBranch}
+                onReloadHead={reloadCurrentBranch}
+              />
+            </>
           ) : (
             <div className="composer-placeholder">
               <p>分支正文读取后即可继续写。</p>

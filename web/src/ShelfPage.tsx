@@ -118,6 +118,7 @@ function BooksList({ books }: BooksListProps) {
       {books.map((book) => {
         const title = book.title.trim() || "未命名史书";
         const description = book.description.trim() || "暂无介绍。";
+        const latest = book.latestAppend;
 
         return (
           <li className="book-item" key={book.id}>
@@ -142,6 +143,20 @@ function BooksList({ books }: BooksListProps) {
                 </span>
               </span>
             </AppLink>
+            <div className="book-latest">
+              {latest ? (
+                <>
+                  <span>最近续写</span>
+                  <AppLink href={bookPath(book.id, latest.branchId, latest.eventId)}>
+                    {latest.branchName} · {latest.eventTitle}
+                  </AppLink>
+                </>
+              ) : (
+                <AppLink href={bookPath(book.id, book.baselineBranchId)}>
+                  打开基线，查看或录入事件
+                </AppLink>
+              )}
+            </div>
           </li>
         );
       })}

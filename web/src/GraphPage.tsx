@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
 } from "react";
+import AgentHandoff from "./AgentHandoff";
 import ForkForm from "./ForkForm";
 import GraphCanvas, {
   type GraphCanvasHandle,
@@ -289,6 +290,10 @@ export default function GraphPage({
     activeBranch?.forkEventId === selectedEventId
       ? activeBranch.hypothesis.trim()
       : "";
+  const headEvent =
+    activeBranch?.headEventId
+      ? eventById.get(activeBranch.headEventId) ?? null
+      : null;
   const graphTitle =
     data?.book.title.trim() || (data ? "未命名史书" : "正在读取全书图");
 
@@ -761,6 +766,16 @@ export default function GraphPage({
           </div>
         </div>
       </section>
+
+      {activeBranch && (
+        <AgentHandoff
+          bookId={bookId}
+          bookTitle={graphTitle}
+          branch={activeBranch}
+          selectedEvent={selectedEvent}
+          headEvent={headEvent}
+        />
+      )}
 
       {notice && (
         <div className="graph-notice" role="status">

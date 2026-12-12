@@ -4,6 +4,12 @@ export interface Book {
   description: string;
   updatedAt: string;
   baselineBranchId?: string;
+  latestAppend?: {
+    branchId: string;
+    branchName: string;
+    eventId: string;
+    eventTitle: string;
+  } | null;
 }
 
 export interface BookDetail extends Book {
@@ -159,6 +165,12 @@ function isBook(value: unknown): value is Book {
     typeof value.title === "string" &&
     typeof value.description === "string" &&
     typeof value.updatedAt === "string" &&
+    (value.latestAppend == null ||
+      (isRecord(value.latestAppend) &&
+        typeof value.latestAppend.branchId === "string" &&
+        typeof value.latestAppend.branchName === "string" &&
+        typeof value.latestAppend.eventId === "string" &&
+        typeof value.latestAppend.eventTitle === "string")) &&
     (value.baselineBranchId === undefined ||
       typeof value.baselineBranchId === "string")
   );
