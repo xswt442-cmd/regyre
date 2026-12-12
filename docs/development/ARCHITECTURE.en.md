@@ -2,7 +2,7 @@
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
-regyre is a single-user chronicle workspace that runs on one local machine. The browser reads and writes chronicle text, external agents continue work through MCP, the Go service applies domain rules, and PostgreSQL stores durable state. See the [README](../../README.en.md) for startup and usage.
+regyre is a single-user chronicle workspace that can run locally or in private hosting. The browser reads and writes chronicle text, external agents continue work through MCP, the Go service applies domain rules, and PostgreSQL stores durable state. See the [README](../../README.en.md) for startup and usage.
 
 ## Scope
 
@@ -14,10 +14,16 @@ The application can start, open a book, and read history without a model provide
 
 ```mermaid
 flowchart LR
-    Browser["React reader and graph"] --> HTTP["HTTP API"]
-    Agent["External MCP client"] --> MCP["MCP /mcp"]
-    HTTP --> App["Go application service"]
-    MCP --> App
+    Browser["React reader and graph"]
+    Agent["External MCP client"]
+    Worker["Hosted Worker (auth and assets)"]
+    App["Go service (HTTP and MCP)"]
+
+    Browser -->|Local mode| App
+    Agent -->|Local mode| App
+    Browser -->|Hosted pages and API| Worker
+    Agent -->|Hosted MCP| Worker
+    Worker -->|Authenticated requests| App
     App --> DB[("PostgreSQL")]
 ```
 
@@ -29,10 +35,11 @@ flowchart LR
 | `internal/mcpapi` | Registers MCP tools, converts application errors, and creates absolute reader links. |
 | `internal/postgres` | Stores migrations and applies them through Goose when the service starts. |
 | `web` | Provides the bookshelf, reader, and graph with React and TypeScript. |
+| `deploy/worker` | Serves assets, gates the maintainer session, verifies MCP machine identity, and proxies origin requests in hosted mode. |
 
 ## Request paths
 
-The browser requests JSON under `/api/` and the frontend at `/`, `/books/{book}`, or `/books/{book}/graph`. MCP clients connect to `/mcp`. HTTP and MCP call the same `app.Service`.
+In local mode, Go serves the frontend plus `/api/` and `/mcp` directly. In hosted mode, the Worker serves frontend assets, checks the browser session or MCP machine identity, and forwards `/api/` and `/mcp` to Go on the private network. HTTP and MCP call the same `app.Service`.
 
 The HTTP API and MCP do not duplicate domain rules. The application layer enforces fork visibility, expected heads, batch atomicity, causal sources, and idempotent replay.
 

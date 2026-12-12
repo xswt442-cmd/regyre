@@ -2,7 +2,7 @@
 
 [English](ARCHITECTURE.en.md)
 
-regyre 是在本机运行的单用户史书工作区。浏览器读取和写入正文，外部 Agent 通过 MCP 接力，Go 服务统一执行领域规则，PostgreSQL 保存持久状态。启动和使用步骤见 [README](../../README.md)。
+regyre 是单用户史书工作区，可本机运行，也可部署在私有托管环境。浏览器读取和写入正文，外部 Agent 通过 MCP 接力，Go 服务统一执行领域规则，PostgreSQL 保存持久状态。启动和使用步骤见 [README](../../README.md)。
 
 ## 范围
 
@@ -14,10 +14,16 @@ regyre 是在本机运行的单用户史书工作区。浏览器读取和写入�
 
 ```mermaid
 flowchart LR
-    Browser["React 阅读器与关系图"] --> HTTP["HTTP API"]
-    Agent["外部 MCP 客户端"] --> MCP["MCP /mcp"]
-    HTTP --> App["Go 应用服务"]
-    MCP --> App
+    Browser["React 阅读器与关系图"]
+    Agent["外部 MCP 客户端"]
+    Worker["托管 Worker（认证与静态资源）"]
+    App["Go 应用服务（HTTP 与 MCP）"]
+
+    Browser -->|本机模式| App
+    Agent -->|本机模式| App
+    Browser -->|托管页面与 API| Worker
+    Agent -->|托管 MCP| Worker
+    Worker -->|已认证请求| App
     App --> DB[("PostgreSQL")]
 ```
 
@@ -29,10 +35,11 @@ flowchart LR
 | `internal/mcpapi` | 注册 MCP 工具、转换应用错误并生成绝对阅读链接。 |
 | `internal/postgres` | 保存迁移文件，并在服务启动时通过 Goose 应用迁移。 |
 | `web` | 使用 React 和 TypeScript 提供书架、正文与关系图。 |
+| `deploy/worker` | 托管模式提供静态资源、维护者会话门禁、MCP 机器身份校验和回源代理。 |
 
 ## 请求路径
 
-浏览器请求 `/api/` 获取 JSON，请求 `/`、`/books/{book}` 或 `/books/{book}/graph` 获取前端页面。MCP 客户端连接 `/mcp`。HTTP 和 MCP 都调用同一个 `app.Service`。
+本机模式由 Go 直接提供前端和 `/api/`、`/mcp`。托管模式由 Worker 提供前端资源，校验浏览器会话或 MCP 机器身份，再把 `/api/` 和 `/mcp` 转发到私有网络中的 Go。HTTP 和 MCP 都调用同一个 `app.Service`。
 
 HTTP API 与 MCP 不复制领域规则。分叉可见性、预期末尾、批量原子性、因果来源和幂等重放都由应用层判定。
 

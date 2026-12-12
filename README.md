@@ -1,10 +1,43 @@
 [English](README.en.md)
 
+![regyre](logo/light-bg/regyre-logo-256.png)
+
 # regyre
 
-regyre 是一个在本机运行的史书工作区，可建书并记录有来源的基线事件。
+regyre 是一个单用户史书工作区，可在本机运行，也可部署在私有托管环境。它支持建书并记录有来源的基线事件。
 
 ## 启动
+
+regyre 使用 PostgreSQL 17 保存数据。准备一个可访问的数据库，并通过 `DATABASE_URL` 提供给服务。数据库为空时，服务会在开始监听前自动执行迁移。
+
+### 下载包
+
+从 [Releases](https://github.com/xswt442-cmd/regyre/releases/latest) 下载对应平台的发布包：
+
+- Linux amd64：`regyre-v0.0.1-linux-amd64.tar.gz`
+- Windows amd64：`regyre-v0.0.1-windows-amd64.zip`
+
+解压后从包根目录启动，该目录包含 `regyre` 或 `regyre.exe`，并提供服务所需的 `web/dist`。发布包已经包含前端构建产物，不需要安装 Go 或 Node.js。
+
+Linux：
+
+```sh
+tar -xzf regyre-v0.0.1-linux-amd64.tar.gz
+cd regyre-v0.0.1-linux-amd64
+export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+./regyre
+```
+
+Windows：
+
+```powershell
+Expand-Archive .\regyre-v0.0.1-windows-amd64.zip
+Set-Location .\regyre-v0.0.1-windows-amd64
+$env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+.\regyre.exe
+```
+
+### 从源码运行
 
 准备 Go 1.26 或更新版本、Node.js 24 和 Docker Compose。在仓库根目录启动专用数据库并构建界面。
 
@@ -21,9 +54,9 @@ $env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=dis
 go run ./cmd/regyre
 ```
 
-服务启动时自动迁移数据库。单独执行迁移可运行 `go run ./cmd/regyre migrate`。
+单独执行迁移可运行 `go run ./cmd/regyre migrate`。发布包中的可执行文件也支持 `regyre migrate`。
 
-打开 [本地书架](http://127.0.0.1:8080/)。开发界面时，在另一终端运行 `npm --prefix web run dev`，再打开 [开发页面](http://127.0.0.1:5173/)。
+服务就绪后可访问 [就绪检查](http://127.0.0.1:8080/readyz)，再打开 [本地书架](http://127.0.0.1:8080/)。默认监听 `127.0.0.1:8080`，可通过 `REGYRE_ADDR` 修改。开发界面时，在另一终端运行 `npm --prefix web run dev`，再打开 [开发页面](http://127.0.0.1:5173/)。
 
 ## 阅读与记录
 
@@ -39,7 +72,7 @@ go run ./cmd/regyre
 
 ## 连接外部 Agent
 
-在正文或关系图中选择「交给 Agent 续写」，将指令复制给已配置凭据的 Agent。指令以分支末尾为续写起点。如果想改写旧事件之后的历史，先在该事件处分叉。若末尾已变，请先核对新增内容。
+在正文或关系图中选择「交给 Agent 续写」，将指令复制给 Agent。指令以分支末尾为续写起点。本机模式不需要额外凭据；托管模式中，Agent 还需配置网关访问凭据。如果想改写旧事件之后的历史，先在该事件处分叉。若末尾已变，请先核对新增内容。
 
 本机模式通过 Streamable HTTP 连接 `http://127.0.0.1:8080/mcp`。以下命令将 regyre 添加到 Claude Code。使用其他 MCP 客户端时，填入相同的地址和传输类型。
 
@@ -55,4 +88,4 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 ## 停止
 
-在 Go 服务和前端开发终端分别按 Ctrl+C。运行 `docker compose stop` 可停止数据库并保留数据卷。
+在 regyre 服务和前端开发终端分别按 Ctrl+C。运行 `docker compose stop` 可停止源码启动方式使用的数据库并保留数据卷。

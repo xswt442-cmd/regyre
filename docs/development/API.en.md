@@ -58,7 +58,7 @@ API responses set `Cache-Control: no-store`. Unknown JSON fields, missing requir
 | `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `Branch` |
 | `GET` | `/api/books/{book}/branches/{branch}/context` | Query parameters | `BranchContext` |
 | `GET` | `/readyz` | None | `{ "ready": true }` |
-| `GET` | `/`, `/books/{book}`, `/books/{book}/graph` | None | Frontend page |
+| `GET` | `/`, `/books/{book}`, `/books/{book}/graph`, `/books/{book}/compare` | None | Frontend page |
 
 `GET /readyz` checks the database connection within 2 seconds. A failed check returns `503` and `{ "ready": false }`.
 
@@ -169,6 +169,8 @@ A single append sends `event`, omits `events`, and supplies no causal links. A b
 `operationId` is unique within a branch. Retrying the same operation ID with the same payload returns the first result. Reusing the operation ID with a different payload returns a conflict.
 
 A batch accepts 1 to 100 events, and event `key` values are unique within the batch. Operation IDs, event titles, bodies, source labels, and causal explanations cannot be blank after trimming surrounding whitespace.
+
+Source URLs are optional. A supplied URL must use `http` or `https` and include a hostname.
 
 A causal source uses a visible event `eventId` or an earlier batch `key`. `targetKey` must name an event in the same batch. The application rejects cross-book sources, sibling-only sources, self-links, reverse dependencies, and duplicate causal links.
 

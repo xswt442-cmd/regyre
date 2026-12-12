@@ -58,7 +58,7 @@ API 响应设置 `Cache-Control: no-store`。未知 JSON 字段、缺失必填�
 | `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `Branch` |
 | `GET` | `/api/books/{book}/branches/{branch}/context` | 查询参数 | `BranchContext` |
 | `GET` | `/readyz` | 无 | `{ "ready": true }` |
-| `GET` | `/`, `/books/{book}`, `/books/{book}/graph` | 无 | 前端页面 |
+| `GET` | `/`, `/books/{book}`, `/books/{book}/graph`, `/books/{book}/compare` | 无 | 前端页面 |
 
 `GET /readyz` 在 2 秒内检查数据库连接。检查失败时返回 `503` 和 `{ "ready": false }`。
 
@@ -169,6 +169,8 @@ BatchResult {
 `operationId` 在分支内唯一。相同操作 ID 与相同载荷的重试返回首次结果。相同操作 ID 搭配不同载荷返回冲突。
 
 批量续写接受 1 至 100 个事件，事件 `key` 在批次内唯一。标题、正文、来源标签、操作 ID 和因果解释去除首尾空白后不得为空。
+
+来源 URL 可以省略。提供时必须使用带主机名的 `http` 或 `https` URL。
 
 因果来源使用可见事件 `eventId` 或更早的批次 `key`。`targetKey` 必须指向本批事件。应用拒绝跨书、兄弟分支独有来源、自环、反向依赖和重复因果。
 
