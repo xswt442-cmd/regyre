@@ -70,9 +70,11 @@ func run(ctx context.Context, args []string) error {
 	if config.Hosted {
 		origin = config.PublicOrigin
 		gateway = &httpapi.Gateway{
-			PublicOrigin: origin,
-			OriginHost:   config.OriginHost,
-			Secret:       config.GatewaySecret,
+			PublicOrigin:  origin,
+			OriginHost:    config.OriginHost,
+			Secret:        config.GatewaySecret,
+			OwnerEmail:    config.OwnerEmail,
+			OwnerPassword: config.OwnerPassword,
 		}
 	}
 	toolServer := mcpapi.NewServer(service, origin)

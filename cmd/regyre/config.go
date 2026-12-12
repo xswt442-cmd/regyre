@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const defaultServerAddr = "127.0.0.1:8080"
@@ -17,6 +18,8 @@ type serverConfig struct {
 	PublicOrigin  string
 	OriginHost    string
 	GatewaySecret string
+	OwnerEmail    string
+	OwnerPassword string
 }
 
 func loadServerConfig() (serverConfig, error) {
@@ -70,6 +73,18 @@ func loadServerConfig() (serverConfig, error) {
 		return serverConfig{}, errors.New("REGYRE_GATEWAY_SECRET must be exactly 64 lowercase hexadecimal characters")
 	}
 	config.GatewaySecret = gatewaySecret
+
+	ownerEmail := os.Getenv("REGYRE_OWNER_EMAIL")
+	if strings.TrimSpace(ownerEmail) == "" {
+		return serverConfig{}, errors.New("REGYRE_OWNER_EMAIL is required in hosted mode")
+	}
+	config.OwnerEmail = ownerEmail
+
+	ownerPassword := os.Getenv("REGYRE_OWNER_PASSWORD")
+	if utf8.RuneCountInString(ownerPassword) < 20 {
+		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD must be at least 20 characters in hosted mode")
+	}
+	config.OwnerPassword = ownerPassword
 
 	return config, nil
 }

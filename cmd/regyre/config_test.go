@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,8 @@ func TestLoadServerConfigLocalAcceptsLoopbackAndIgnoresHostedValues(t *testing.T
 			t.Setenv("REGYRE_PUBLIC_ORIGIN", "not a URL")
 			t.Setenv("REGYRE_ORIGIN_HOST", "invalid host")
 			t.Setenv("REGYRE_GATEWAY_SECRET", "not a secret")
+			t.Setenv("REGYRE_OWNER_EMAIL", "")
+			t.Setenv("REGYRE_OWNER_PASSWORD", "short")
 
 			config, err := loadServerConfig()
 			if err != nil {
@@ -51,6 +54,8 @@ func TestLoadServerConfigHosted(t *testing.T) {
 	t.Setenv("REGYRE_PUBLIC_ORIGIN", "https://Books.Example.com:8443/")
 	t.Setenv("REGYRE_ORIGIN_HOST", "ORIGIN.Example.com")
 	t.Setenv("REGYRE_GATEWAY_SECRET", strings.Repeat("ab", 32))
+	t.Setenv("REGYRE_OWNER_EMAIL", "owner@example.test")
+	t.Setenv("REGYRE_OWNER_PASSWORD", "synthetic-owner-password")
 
 	config, err := loadServerConfig()
 	if err != nil {
@@ -62,6 +67,8 @@ func TestLoadServerConfigHosted(t *testing.T) {
 		PublicOrigin:  "https://books.example.com:8443",
 		OriginHost:    "origin.example.com",
 		GatewaySecret: strings.Repeat("ab", 32),
+		OwnerEmail:    "owner@example.test",
+		OwnerPassword: "synthetic-owner-password",
 	}
 	if !reflect.DeepEqual(config, want) {
 		t.Fatalf("loadServerConfig() = %#v, want %#v", config, want)
@@ -101,6 +108,8 @@ func TestLoadServerConfigRejectsIncompleteHostedConfig(t *testing.T) {
 		{name: "public origin", unset: "REGYRE_PUBLIC_ORIGIN"},
 		{name: "origin host", unset: "REGYRE_ORIGIN_HOST"},
 		{name: "gateway secret", unset: "REGYRE_GATEWAY_SECRET"},
+		{name: "owner email", unset: "REGYRE_OWNER_EMAIL"},
+		{name: "owner password", unset: "REGYRE_OWNER_PASSWORD"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -183,6 +192,35 @@ func TestLoadServerConfigRejectsInvalidGatewaySecretWithoutLeakingIt(t *testing.
 	}
 }
 
+func TestLoadServerConfigRejectsShortOwnerPasswordWithoutLeakingIt(t *testing.T) {
+	for _, ownerPassword := range []string{
+		strings.Repeat("x", 19),
+		"short",
+	} {
+		t.Run(strconv.Itoa(len(ownerPassword)), func(t *testing.T) {
+			setValidHostedEnvironment(t)
+			t.Setenv("REGYRE_OWNER_PASSWORD", ownerPassword)
+
+			_, err := loadServerConfig()
+			if err == nil {
+				t.Fatal("loadServerConfig() error = nil, want error")
+			}
+			if strings.Contains(err.Error(), ownerPassword) {
+				t.Fatalf("loadServerConfig() error contains the rejected password: %v", err)
+			}
+		})
+	}
+}
+
+func TestLoadServerConfigAcceptsTwentyCharacterOwnerPassword(t *testing.T) {
+	setValidHostedEnvironment(t)
+	t.Setenv("REGYRE_OWNER_PASSWORD", strings.Repeat("x", 20))
+
+	if _, err := loadServerConfig(); err != nil {
+		t.Fatalf("loadServerConfig() error = %v", err)
+	}
+}
+
 func setValidHostedEnvironment(t *testing.T) {
 	t.Helper()
 	clearServerConfigEnvironment(t)
@@ -190,6 +228,8 @@ func setValidHostedEnvironment(t *testing.T) {
 	t.Setenv("REGYRE_PUBLIC_ORIGIN", "https://books.example.com")
 	t.Setenv("REGYRE_ORIGIN_HOST", "origin.example.com")
 	t.Setenv("REGYRE_GATEWAY_SECRET", strings.Repeat("01", 32))
+	t.Setenv("REGYRE_OWNER_EMAIL", "owner@example.test")
+	t.Setenv("REGYRE_OWNER_PASSWORD", "synthetic-owner-password")
 }
 
 func clearServerConfigEnvironment(t *testing.T) {
@@ -200,6 +240,8 @@ func clearServerConfigEnvironment(t *testing.T) {
 		"REGYRE_PUBLIC_ORIGIN",
 		"REGYRE_ORIGIN_HOST",
 		"REGYRE_GATEWAY_SECRET",
+		"REGYRE_OWNER_EMAIL",
+		"REGYRE_OWNER_PASSWORD",
 	} {
 		t.Setenv(name, "")
 	}

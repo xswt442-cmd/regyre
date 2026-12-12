@@ -12,9 +12,11 @@ const (
 )
 
 type Gateway struct {
-	PublicOrigin string
-	OriginHost   string
-	Secret       string
+	PublicOrigin  string
+	OriginHost    string
+	Secret        string
+	OwnerEmail    string
+	OwnerPassword string
 }
 
 func (g *Gateway) protect(client string, next http.Handler) http.Handler {

@@ -27,7 +27,8 @@ func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Ha
 		writeJSON(w, http.StatusOK, map[string]bool{"ready": true})
 	})
 	if gateway != nil {
-		mux.Handle("/api/", gateway.protect("owner", api))
+		mux.Handle("/api/session", gateway.protect("owner", gateway.sessionHandler()))
+		mux.Handle("/api/", gateway.protect("owner", gateway.requireOwnerSession(api)))
 		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
 		mux.Handle("GET /readyz", gateway.protect("owner", ready))
 		return mux
