@@ -1,25 +1,44 @@
-[简体中文](README.md)
+<div align="center">
+  <img src="logo/transparent-bg/regyre-logo-256.png" alt="regyre" width="88" height="88">
+  <h1>regyre</h1>
+  <p><strong>One history, many possible futures.</strong></p>
+  <p>Record events and their sources, change one assumption, and explore what follows on your own or with an AI agent.</p>
+  <p>
+    <a href="README.md">简体中文</a> ·
+    <a href="https://github.com/xswt442-cmd/regyre/releases/latest">Download</a> ·
+    <a href="#quick-start">Quick start</a> ·
+    <a href="CHANGELOG.md">Changelog</a>
+  </p>
+  <p>
+    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
+    <a href="https://github.com/xswt442-cmd/regyre/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/xswt442-cmd/regyre?color=88602e"></a>
+    <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-88602e"></a>
+  </p>
+</div>
 
-![regyre](logo/light-bg/regyre-logo-256.png)
+## What if the railway went to North Bay?
 
-# regyre
+In the fictional *Railways of Fog Harbor*, the railway ends at the old port. The docks expand, and a row of warehouses grows along the river.
 
-regyre is a single-user chronicle workspace that runs locally or behind a private gateway. It supports creating books and recording sourced baseline events.
+Go back to the day the surveyors finished their work in 1908. Start a new branch and build the station at North Bay instead. A few years later, the ferry adds a night crossing to meet the last train. A market springs up by the landing.
 
-## Start
+![The railway graph shows one survey followed by two routes, one to the old port and one to North Bay.](docs/images/railway.png)
 
-regyre uses PostgreSQL 17 for durable state. Provide a reachable database through `DATABASE_URL`. When the database is empty, the service applies migrations before it starts listening.
+## Features
 
-### Release packages
+- **Chronicles** — Build a baseline of events with dates, source notes and links.
+- **Branches and comparisons** — Fork at any event and record what changed. Both branches share the history up to that point. Read their continuations side by side.
+- **Event graph** — Solid lines show sequence and dashed lines show causality. Select an event to inspect its sources and explanations or open it in the reader.
+- **Agent handoffs** — External agents can use MCP to read the assumptions and history of a branch and resume it in a new session. You can also read and write without a model.
 
-Download the package for your platform from [Releases](https://github.com/xswt442-cmd/regyre/releases/latest):
+## Quick start
 
-- Linux amd64: `regyre-v0.0.1-linux-amd64.tar.gz`
-- Windows amd64: `regyre-v0.0.1-windows-amd64.zip`
+[Download a release](https://github.com/xswt442-cmd/regyre/releases/latest) for Linux amd64 (tar.gz) or Windows amd64 (ZIP). Both packages include the web interface. PostgreSQL is the only runtime dependency.
 
-Start from the extracted package root, which contains `regyre` or `regyre.exe` and the `web/dist` directory required by the service. The release package already contains the built frontend, so Go and Node.js are not required.
+Start with a dedicated empty database. regyre creates the tables on first launch. The examples use the local database address from [Docker Compose](compose.yaml). Replace `DATABASE_URL` if you have your own database.
 
-Linux:
+<details>
+<summary>Linux · Run the downloaded package</summary>
 
 ```sh
 tar -xzf regyre-v0.0.1-linux-amd64.tar.gz
@@ -28,18 +47,24 @@ export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=dis
 ./regyre
 ```
 
-Windows:
+</details>
+
+<details>
+<summary>Windows · Run the downloaded package (PowerShell)</summary>
 
 ```powershell
-Expand-Archive .\regyre-v0.0.1-windows-amd64.zip
+Expand-Archive .\regyre-v0.0.1-windows-amd64.zip -DestinationPath .
 Set-Location .\regyre-v0.0.1-windows-amd64
 $env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 .\regyre.exe
 ```
 
-### Run from source
+</details>
 
-Install Go 1.26 or later, Node.js 24, and Docker Compose. Start the dedicated database and build the web interface from the repository root.
+<details>
+<summary>Build from source · Go 1.26+, Node.js 24, Docker Compose</summary>
+
+Start PostgreSQL 17 and build the web interface from the repository root.
 
 ```sh
 docker compose up -d --wait
@@ -47,45 +72,33 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
-Set `DATABASE_URL` in your terminal using [.env.example](.env.example) as a reference. The Go service reads its process environment. This example uses PowerShell.
+Set the environment variable in your terminal. The service reads its process environment. See [.env.example](.env.example) for the available settings.
 
-```powershell
-$env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+```sh
+export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 go run ./cmd/regyre
 ```
 
-To run migrations separately, use `go run ./cmd/regyre migrate`. The executable in the release package also supports `regyre migrate`.
+In PowerShell, replace `export DATABASE_URL=` with `$env:DATABASE_URL=`. Press Ctrl+C to stop regyre. Run `docker compose stop` to stop PostgreSQL and keep the data.
 
-After the service is ready, check [readiness](http://127.0.0.1:8080/readyz), then open the [local bookshelf](http://127.0.0.1:8080/). The default address is `127.0.0.1:8080`; set `REGYRE_ADDR` to change it. For frontend development, run `npm --prefix web run dev` in another terminal and open the [development page](http://127.0.0.1:5173/).
+</details>
 
-## Read and record
+Open the [local bookshelf](http://127.0.0.1:8080/), create a book and add a few events. Select one, choose **从此事件分叉** (Fork here), and enter your assumption. Add events to the new branch, then return to the fork point and choose **比较后续** (Compare continuations).
 
-Create a book from the bookshelf, then add events at the end of its history. An event can include a date or version, a source note, and a link. Copy an event link to reopen its book, branch, and event directly. See the [regyre glossary](docs/development/GLOSSARY.en.md) for terminology.
+## Connect an MCP agent
 
-Fork from any visible event by giving the branch a name and a hypothesis. The child inherits the history through the fork point, and the parent and child can advance independently. An append can include multiple events and explanations of their causal links.
-
-Open the graph from the reader to explore all branches in the book. Solid lines connect predecessors, and dashed lines show causal links. Select an event to see its text, sources, and causal explanations, fork from it, or return to the reader.
-
-The bookshelf remembers your reading position in this browser. The latest append link opens the last event successfully added on the server. Older books with just one writing branch use its head. When the order of older writes is uncertain, the bookshelf offers a baseline link.
-
-Choose “比较后续” at a fork point in the reader or graph to compare the original branch with a child, or two children with each other. The shared history appears once. Continue on either side or copy its agent handoff instructions.
-
-## Connect an external agent
-
-From the reader or graph, choose “交给 Agent 续写” and copy the instructions to an agent. Continuations start at the branch head. Local mode requires no additional credentials. A hosted agent also needs gateway credentials. To explore a different history after an earlier event, fork there first. If the head has advanced, review the additions before proceeding.
-
-In local mode, connect from the same machine to `http://127.0.0.1:8080/mcp` over Streamable HTTP. The following command adds regyre to Claude Code. Use the same address and transport in another MCP client.
+Add `http://127.0.0.1:8080/mcp` to a client that supports Streamable HTTP. For example, in Claude Code run:
 
 ```sh
 claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 ```
 
-> Use regyre to find “branch name” in “book title,” then read its hypothesis and history. Use the sources to write a continuation and distinguish the evidence from the speculation. Submit the events and causal links from the head you read. On conflict, read the context again before submitting.
+Choose **生成交接** (Generate handoff) in the reader, graph or comparison view. Send the copied instructions to your agent with a question.
 
-Open the returned reader links in a browser. MCP and the bookshelf use the same database. Go binds to loopback. Local mode trusts users on the same machine, and private hosting uses a [trusted gateway](docs/development/DEPLOYMENT.en.md).
+> Continue the North Bay branch. Once the night ferry starts running, will merchants move from the old port to North Bay? Write two events, explain the causal link between them and send me the reading link.
 
-See the [HTTP and MCP API](docs/development/API.en.md) for inputs and errors, the [architecture](docs/development/ARCHITECTURE.en.md) for components and persistence, and the [engineering guide](AGENTS.md#verify) for verification commands.
+A handoff continues from the branch head. To change an earlier event, fork there first. Local mode trusts users on the same machine. For remote use, configure the gateway and agent credentials as described in the [private hosting guide](docs/development/DEPLOYMENT.en.md).
 
-## Stop
+## Documentation
 
-Press Ctrl+C in the regyre service and frontend development terminals. Run `docker compose stop` to stop PostgreSQL for the source workflow and preserve the data volume.
+[Glossary](docs/development/GLOSSARY.en.md) · [HTTP and MCP API](docs/development/API.en.md) · [Architecture](docs/development/ARCHITECTURE.en.md) · [Contributing](.github/CONTRIBUTING.md) · [MIT license](LICENSE)

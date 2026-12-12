@@ -1,25 +1,44 @@
-[English](README.en.md)
+<div align="center">
+  <img src="logo/transparent-bg/regyre-logo-256.png" alt="regyre" width="88" height="88">
+  <h1>regyre</h1>
+  <p><strong>从同一段历史，写出不同的后来。</strong></p>
+  <p>记录有据可查的事件，从任意一处提出假设，自己续写或交给 AI Agent 推演。</p>
+  <p>
+    <a href="README.en.md">English</a> ·
+    <a href="https://github.com/xswt442-cmd/regyre/releases/latest">下载</a> ·
+    <a href="#快速开始">快速开始</a> ·
+    <a href="CHANGELOG.md">更新记录</a>
+  </p>
+  <p>
+    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
+    <a href="https://github.com/xswt442-cmd/regyre/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/xswt442-cmd/regyre?color=88602e"></a>
+    <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-88602e"></a>
+  </p>
+</div>
 
-![regyre](logo/light-bg/regyre-logo-256.png)
+## 如果铁路改走北湾？
 
-# regyre
+在虚构的《雾港铁路志》里，铁路通到了旧港。码头扩建，沿河的仓库连成了一条街。
 
-regyre 是一个单用户史书工作区，可在本机运行，也可部署在私有托管环境。它支持建书并记录有来源的基线事件。
+回到 1908 年勘测完成的那一天，另开一条分支，把车站建在北湾。几年后，渡船为了接上末班火车开通了夜班，湾口渐渐有了新街市。
 
-## 启动
+![雾港铁路志的关系图。两条分支共用勘测记录，分别从旧港设站和北湾设站开始。](docs/images/railway.png)
 
-regyre 使用 PostgreSQL 17 保存数据。准备一个可访问的数据库，并通过 `DATABASE_URL` 提供给服务。数据库为空时，服务会在开始监听前自动执行迁移。
+## 功能
 
-### 下载包
+- **记录史书**　按顺序写下事件，附上日期、资料说明和来源链接，作为推演的基线。
+- **分叉与比较**　从任一事件分叉，写下改变的条件。两条分支共享此前的记录，之后各自发展，可以并排阅读。
+- **关系图**　实线表示事件先后，虚线表示因果。点选事件可查看依据和解释，也可以回到正文的同一位置。
+- **接力续写**　通过 MCP 让外部 Agent 读取当前分支的假设和前史。换一个会话也能接着写，日常读写无需接入模型。
 
-从 [Releases](https://github.com/xswt442-cmd/regyre/releases/latest) 下载对应平台的发布包：
+## 快速开始
 
-- Linux amd64：`regyre-v0.0.1-linux-amd64.tar.gz`
-- Windows amd64：`regyre-v0.0.1-windows-amd64.zip`
+[下载发布包](https://github.com/xswt442-cmd/regyre/releases/latest) · Linux amd64（tar.gz）与 Windows amd64（ZIP）。两个包都包含网页界面，只需另备 PostgreSQL。
 
-解压后从包根目录启动，该目录包含 `regyre` 或 `regyre.exe`，并提供服务所需的 `web/dist`。发布包已经包含前端构建产物，不需要安装 Go 或 Node.js。
+准备一个专用空库，首次启动时 regyre 会自动建表。下面的命令使用仓库 [Docker Compose](compose.yaml) 的本机连接地址，已有数据库时请替换 `DATABASE_URL`。
 
-Linux：
+<details>
+<summary>Linux · 运行下载包</summary>
 
 ```sh
 tar -xzf regyre-v0.0.1-linux-amd64.tar.gz
@@ -28,18 +47,24 @@ export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=dis
 ./regyre
 ```
 
-Windows：
+</details>
+
+<details>
+<summary>Windows · 运行下载包（PowerShell）</summary>
 
 ```powershell
-Expand-Archive .\regyre-v0.0.1-windows-amd64.zip
+Expand-Archive .\regyre-v0.0.1-windows-amd64.zip -DestinationPath .
 Set-Location .\regyre-v0.0.1-windows-amd64
 $env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 .\regyre.exe
 ```
 
-### 从源码运行
+</details>
 
-准备 Go 1.26 或更新版本、Node.js 24 和 Docker Compose。在仓库根目录启动专用数据库并构建界面。
+<details>
+<summary>从源码运行 · Go 1.26+、Node.js 24、Docker Compose</summary>
+
+在仓库根目录启动 PostgreSQL 17 并构建网页界面。
 
 ```sh
 docker compose up -d --wait
@@ -47,45 +72,33 @@ npm --prefix web ci
 npm --prefix web run build
 ```
 
-按 [.env.example](.env.example) 在当前终端设置 `DATABASE_URL`。Go 服务从进程环境读取配置。以下为 PowerShell 示例。
+在当前终端设置环境变量。服务从进程环境读取配置，示例见 [.env.example](.env.example)。
 
-```powershell
-$env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+```sh
+export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 go run ./cmd/regyre
 ```
 
-单独执行迁移可运行 `go run ./cmd/regyre migrate`。发布包中的可执行文件也支持 `regyre migrate`。
+使用 PowerShell 时，将 `export DATABASE_URL=` 换成 `$env:DATABASE_URL=`。按 Ctrl+C 停止服务，运行 `docker compose stop` 停止数据库并保留数据。
 
-服务就绪后可访问 [就绪检查](http://127.0.0.1:8080/readyz)，再打开 [本地书架](http://127.0.0.1:8080/)。默认监听 `127.0.0.1:8080`，可通过 `REGYRE_ADDR` 修改。开发界面时，在另一终端运行 `npm --prefix web run dev`，再打开 [开发页面](http://127.0.0.1:5173/)。
+</details>
 
-## 阅读与记录
+打开[本地书架](http://127.0.0.1:8080/)，新建一本史书，录入几个事件。选中其中一个，点击「从此事件分叉」，填入假设并续写。回到分叉点，点击「比较后续」即可对照两条分支。
 
-在书架新建史书，然后在正文末尾录入事件。事件可附上日期或版本、资料说明及链接。复制事件链接后，可以直接重开对应的书、分支与事件。术语见 [regyre 术语表](docs/development/GLOSSARY.zh-CN.md)。
+## 连接 MCP Agent
 
-从任一可见事件分叉时，填写分支名和假设。子分支继承截至分叉点的前史，父分支与子分支各自续写。可在同一次续写中提交多条事件和因果说明。
-
-在正文选择「关系图」可浏览全书分支。实线连接前驱，虚线标出因果关系。选中事件即可查看正文、来源和因果说明，也可直接分叉或返回正文。
-
-书架按浏览器保存上次阅读位置。「最近续写」链接指向服务端最后一次成功追加的事件。旧书只有一条分支写过事件时，系统取该分支的末尾。无法确定旧记录的提交顺序时，书架提供基线入口。
-
-在正文或关系图的分叉点选择「比较后续」，可以对照原线与子分支，或比较两条子分支。起点之前的事件只显示一次。选择一侧继续阅读，或复制该侧的 Agent 交接指令。
-
-## 连接外部 Agent
-
-在正文或关系图中选择「交给 Agent 续写」，将指令复制给 Agent。指令以分支末尾为续写起点。本机模式不需要额外凭据；托管模式中，Agent 还需配置网关访问凭据。如果想改写旧事件之后的历史，先在该事件处分叉。若末尾已变，请先核对新增内容。
-
-本机模式通过 Streamable HTTP 连接 `http://127.0.0.1:8080/mcp`。以下命令将 regyre 添加到 Claude Code。使用其他 MCP 客户端时，填入相同的地址和传输类型。
+在支持 Streamable HTTP 的客户端中添加 `http://127.0.0.1:8080/mcp`。以 Claude Code 为例：
 
 ```sh
 claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 ```
 
-> 用 regyre 查找《史书名》的「分支名」并读取假设和前史。根据其中的来源写一段推演，将依据与推测分别说明，再从读到的末尾提交事件与因果关系。提交冲突时先重新读取上下文。
+在正文、关系图或比较页点击「生成交接」，把复制的指令和想推演的问题一起发给 Agent。
 
-客户端返回的阅读链接可直接在浏览器打开。MCP 和书架使用同一个数据库。Go 监听回环地址，本机模式信任同机用户，私人托管模式使用 [可信网关](docs/development/DEPLOYMENT.zh-CN.md)。
+> 接着写「铁路改走北湾」这条分支。夜班渡船开通后，旧港的商户会搬去北湾吗？写两个事件，说明它们之间的因果关系，并把阅读链接发给我。
 
-接口参数和错误见 [HTTP 与 MCP API](docs/development/API.zh-CN.md)。组件职责和持久化规则见 [架构](docs/development/ARCHITECTURE.zh-CN.md)，验证命令见 [工程准则](AGENTS.md#verify)。
+交接从分支末尾继续。要改变更早的事件，请先在那里分叉。本机模式信任同机用户，远程使用请按[私人托管指南](docs/development/DEPLOYMENT.zh-CN.md)配置网关和 Agent 凭据。
 
-## 停止
+## 文档
 
-在 regyre 服务和前端开发终端分别按 Ctrl+C。运行 `docker compose stop` 可停止源码启动方式使用的数据库并保留数据卷。
+[术语表](docs/development/GLOSSARY.zh-CN.md) · [HTTP 与 MCP API](docs/development/API.zh-CN.md) · [架构](docs/development/ARCHITECTURE.zh-CN.md) · [贡献指南](.github/CONTRIBUTING.md) · [MIT 许可证](LICENSE)
