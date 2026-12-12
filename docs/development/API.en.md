@@ -203,13 +203,17 @@ Error responses use this structure.
 | Status | `code` | Condition |
 | --- | --- | --- |
 | `400` | `invalid` | Invalid JSON, field, UUID, count, or pagination parameter. |
-| `401` | `unauthorized` | Hosted mode requires valid gateway authentication. |
+| `401` | `unauthorized` | Invalid gateway authentication, owner credentials, or browser session. |
 | `403` | `forbidden` | Host, Origin, or hosted client type is invalid. An invalid Host returns plain text in local mode. |
 | `404` | `not_found` | The book, branch, or event does not exist. |
 | `409` | `conflict` | The expected head or operation payload conflicts. `currentHeadId` gives the current head. |
 | `415` | `invalid` | A POST does not use `application/json`. |
 | `422` | `outside_history` | A reference is outside the requested visible history or snapshot. |
 | `503` | `unavailable` | The service or database is temporarily unavailable. |
+
+## Hosted browser sessions
+
+POST JSON containing `email` and `password` to `/api/session`. Success returns 204 and sets the `__Host-regyre` cookie for 30 days. GET checks the current session and returns 204 on success. DELETE clears the browser cookie. Writes require a matching Origin.
 
 ## MCP transport and sessions
 

@@ -86,7 +86,7 @@ MCP returns absolute links using the listening address in local mode and the con
 
 The service binds to loopback. Local mode accepts `localhost` or a loopback IP in the Host header. Hosted mode checks gateway authentication, internal client type, origin Host, and browser Origin. See [private hosting](DEPLOYMENT.en.md) for configuration and forwarding rules.
 
-Local mode trusts users on the same machine. A trusted gateway authenticates the maintainer's browser and the agent's machine credential in hosted mode.
+Local mode trusts users on the same machine. In hosted mode, Go authenticates the maintainer and validates browser sessions. The trusted gateway checks agent identity.
 
 API and MCP request bodies are limited to 1 MiB. HTTP API requests and MCP tool calls use a 5-second application timeout. Source URLs accept only http or https.
 

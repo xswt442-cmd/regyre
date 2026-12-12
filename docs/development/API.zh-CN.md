@@ -203,13 +203,17 @@ BatchResult {
 | 状态 | `code` | 条件 |
 | --- | --- | --- |
 | `400` | `invalid` | JSON、字段、UUID、数量或分页参数无效。 |
-| `401` | `unauthorized` | 托管模式缺少有效的回源认证。 |
+| `401` | `unauthorized` | 回源认证、维护者账密或浏览器会话无效。 |
 | `403` | `forbidden` | Host、Origin 或托管客户端类型不符合要求。本机模式的无效 Host 返回纯文本。 |
 | `404` | `not_found` | 书、分支或事件不存在。 |
 | `409` | `conflict` | 预期末尾或操作载荷冲突。`currentHeadId` 给出当前末尾。 |
 | `415` | `invalid` | POST 未使用 `application/json`。 |
 | `422` | `outside_history` | 引用不在请求可见的历史或快照中。 |
 | `503` | `unavailable` | 服务或数据库暂时不可用。 |
+
+## 托管浏览器会话
+
+向 `/api/session` 发送含 `email` 和 `password` 的 JSON POST 请求。验证成功返回 204 并设置有效期为 30 天的 `__Host-regyre` Cookie。GET 检查当前会话，成功返回 204。DELETE 清除当前浏览器的 Cookie。写入请求需要同源 Origin。
 
 ## MCP 传输与会话
 
