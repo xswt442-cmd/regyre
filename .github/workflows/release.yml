@@ -1,0 +1,78 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag, version and main CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 scripts/release.py "$GITHUB_REF_NAME"
+          result=$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --limit 1 --json conclusion --jq '.[0].conclusion')
+          test "$result" = success
+
+  packages:
+    needs: verify
+    uses: ./.github/workflows/packages.yml
+
+  publish:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: regyre-*
+          merge-multiple: true
+          path: dist
+      - name: Verify release files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          python3 scripts/release.py "$tag" --assets dist > notes.md
+          cd dist
+          sha256sum --check SHA256SUMS
+          files=("regyre-$tag-linux-amd64.tar.gz" "regyre-$tag-windows-amd64.zip" SHA256SUMS)
+          if gh release view "$tag" --json isDraft > ../existing.json; then
+            jq -e '.isDraft' ../existing.json
+            gh release edit "$tag" --title "regyre $tag" --notes-file ../notes.md
+          else
+            gh release create "$tag" --verify-tag --draft --title "regyre $tag" --notes-file ../notes.md
+          fi
+          gh release view "$tag" --json assets --jq '.assets[].name' > ../existing.txt
+          for file in "${files[@]}"; do
+            if ! grep -Fxq "$file" ../existing.txt; then
+              gh release upload "$tag" "$file"
+            fi
+          done
+          gh release download "$tag" -D ../download
+          diff -r . ../download
+          gh release view "$tag" --json body --jq .body > ../published.md
+          diff -ZB --strip-trailing-cr ../notes.md ../published.md
+          gh release edit "$tag" --draft=false --prerelease=false --latest

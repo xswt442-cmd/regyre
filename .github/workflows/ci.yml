@@ -1,0 +1,97 @@
+name: CI
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict
+      - run: node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict
+      - run: python3 scripts/release.py "v$(node -p "require('./web/package.json').version")"
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 3s
+          --health-timeout 5s --health-retries 15
+    env:
+      PGHOST: 127.0.0.1
+      PGUSER: postgres
+      PGPASSWORD: ci
+      REGYRE_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1/integration?sslmode=disable
+      REGYRE_E2E_DATABASE_URL: postgres://postgres:ci@127.0.0.1/local_browser?sslmode=disable
+      REGYRE_E2E_HOSTED_DATABASE_URL: postgres://postgres:ci@127.0.0.1/hosted_browser?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Prepare isolated databases
+        run: |
+          for db in integration upgrade local_browser hosted_browser; do createdb "$db"; done
+      - name: Go checks and PostgreSQL integration
+        run: |
+          test -z "$(gofmt -l cmd internal)"
+          go vet ./...
+          go test -count=1 -v ./...
+          go build -o bin/regyre ./cmd/regyre
+      - name: Upgrade the previous schema and repeat migration
+        env:
+          DATABASE_URL: postgres://postgres:ci@127.0.0.1/upgrade?sslmode=disable
+        run: |
+          mkdir -p "$RUNNER_TEMP/previous"
+          cp -r cmd internal go.mod go.sum "$RUNNER_TEMP/previous/"
+          (cd "$RUNNER_TEMP/previous" && rm internal/postgres/migrations/00004_latest_append.sql && go run ./cmd/regyre migrate)
+          bin/regyre migrate
+          bin/regyre migrate
+          psql -d upgrade -c 'SELECT latest_append_event_id FROM books LIMIT 0'
+      - name: Build browser application
+        run: |
+          npm --prefix web ci
+          npm --prefix web run typecheck
+          npm --prefix web run build
+      - name: Worker tests and static assets
+        env:
+          ACCESS_TEAM_DOMAIN: https://test.cloudflareaccess.com
+          MACHINE_AUD: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          CANONICAL_ORIGIN: https://regyre.example.com
+          ORIGIN_BASE_URL: https://regyre-origin.example.com
+          VERSION: test
+        run: |
+          npm --prefix deploy/worker ci
+          npm --prefix deploy/worker run typecheck
+          npm --prefix deploy/worker test
+          npm --prefix deploy/worker run build:worker
+          diff -r web/dist deploy/worker/.cloudflare/output/v1/workers/default/assets
+      - name: Local and hosted browser suites
+        run: |
+          cd web
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+
+  packages:
+    uses: ./.github/workflows/packages.yml
