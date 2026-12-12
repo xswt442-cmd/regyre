@@ -16,8 +16,8 @@ Text bindings, supplied as build environment variables:
 | --- | --- |
 | `ACCESS_TEAM_DOMAIN` | `https://<team-name>.cloudflareaccess.com` |
 | `MACHINE_AUD` | MCP machine Access application AUD |
-| `CANONICAL_ORIGIN` | `https://regyre.xswt.fyi` |
-| `ORIGIN_BASE_URL` | `https://regyre-origin.xswt.fyi` |
+| `CANONICAL_ORIGIN` | `https://regyre.example.com` |
+| `ORIGIN_BASE_URL` | `https://regyre-origin.example.com` |
 | `VERSION` | Immutable release identifier |
 
 Secret bindings, provisioned outside this repository:
