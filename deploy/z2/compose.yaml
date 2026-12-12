@@ -1,0 +1,62 @@
+name: regyre
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    pull_policy: never
+    container_name: regyre-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: regyre
+      POSTGRES_USER: regyre
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username=regyre --dbname=regyre"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    pull_policy: never
+    container_name: regyre-cloudflared
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - tunnel
+      - --no-autoupdate
+      - run
+      - --token-file
+      - /run/secrets/cloudflared_token
+    secrets:
+      - cloudflared_token
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres-data:
+    name: regyre-postgres-data
+
+secrets:
+  postgres_password:
+    file: ${REGYRE_SECRETS_DIR:-/etc/regyre/secrets}/postgres_password
+  cloudflared_token:
+    file: ${REGYRE_SECRETS_DIR:-/etc/regyre/secrets}/cloudflared_token
