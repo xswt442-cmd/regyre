@@ -43,7 +43,7 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 > Use regyre to find “branch name” in “book title,” then read its hypothesis and history. Use the sources to write a continuation and distinguish the evidence from the speculation. Submit the events and causal links from the head you read. On conflict, read the context again before submitting.
 
-Open the returned reader links in a browser. MCP and the bookshelf use the same local database. The application assumes a trusted single user on the local machine and binds to a loopback interface.
+Open the returned reader links in a browser. MCP and the bookshelf use the same database. Go binds to loopback. Local mode trusts users on the same machine, and private hosting uses a [trusted gateway](docs/development/DEPLOYMENT.en.md).
 
 See the [HTTP and MCP API](docs/development/API.en.md) for inputs and errors, the [architecture](docs/development/ARCHITECTURE.en.md) for components and persistence, and the [engineering guide](AGENTS.md#verify) for verification commands.
 

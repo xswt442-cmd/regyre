@@ -14,7 +14,7 @@ Book, branch, and event IDs are UUID strings. Caller-generated operation IDs and
 
 The service listens on a loopback IP. Every request uses `localhost` or a loopback IP in the Host header. Origin is optional for `/api/` and `/mcp`. When present, it must be a single header with the value `http://` followed by the request Host.
 
-The current version has no sign-in or authorization and assumes a trusted single user on the local machine. The service should not be exposed to an untrusted network.
+The Host and Origin rules above apply to local mode. Hosted mode requires an authenticated gateway and the client type for the route. Browser writes require the configured public HTTPS Origin. MCP clients may omit Origin. See [private hosting configuration](DEPLOYMENT.en.md).
 
 POST requests must use `Content-Type: application/json`. JSON decoding rejects unknown fields and trailing values. HTTP API and MCP request bodies are limited to 1 MiB, and application handling has a 5-second timeout.
 
@@ -34,7 +34,7 @@ Graph links have this form.
 
 `event` can identify a shared ancestor in the selected branch. The reader reports an invalid branch and opens the baseline. It reports an event outside the selected branch and moves to the current head. The graph adjusts its selection to the branch that owns the event.
 
-MCP `readerUrl` and `eventUrls` values are absolute links based on the actual listening address. They open the reader and do not use `/api/` routes.
+MCP `readerUrl` and `eventUrls` point to the reader. Local links use the actual listening address, and hosted links use the configured public HTTPS origin.
 
 ## HTTP conventions
 
@@ -203,7 +203,8 @@ Error responses use this structure.
 | Status | `code` | Condition |
 | --- | --- | --- |
 | `400` | `invalid` | Invalid JSON, field, UUID, count, or pagination parameter. |
-| `403` | `forbidden` | Origin is not accepted. An invalid Host returns plain-text `403`. |
+| `401` | `unauthorized` | Hosted mode requires valid gateway authentication. |
+| `403` | `forbidden` | Host, Origin, or hosted client type is invalid. An invalid Host returns plain text in local mode. |
 | `404` | `not_found` | The book, branch, or event does not exist. |
 | `409` | `conflict` | The expected head or operation payload conflicts. `currentHeadId` gives the current head. |
 | `415` | `invalid` | A POST does not use `application/json`. |

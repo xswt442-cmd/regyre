@@ -80,13 +80,13 @@ Books, branches, and events use PostgreSQL UUIDs. IDs returned by the API remain
 
 Reader links use `/books/{book}?branch={branch}&event={event}`. Graph links use `/books/{book}/graph?branch={branch}&event={event}`. `branch` and `event` are query parameters, so a shared ancestor can be addressed directly.
 
-MCP returns absolute links based on the actual listening address. Book and fork results include `readerUrl`, and batch append results also include `eventUrls` indexed by event ID.
+MCP returns absolute links using the listening address in local mode and the configured public HTTPS origin in hosted mode. Book and fork results include `readerUrl`, and batch append results also include `eventUrls` indexed by event ID.
 
-## Local security boundary
+## Access boundary
 
-The service can bind only to a loopback IP. The HTTP handler accepts only `localhost` or a loopback IP in the Host header. `/api/` and `/mcp` also reject multiple Origin headers and an Origin whose host does not match.
+The service binds to loopback. Local mode accepts `localhost` or a loopback IP in the Host header. Hosted mode checks gateway authentication, internal client type, origin Host, and browser Origin. See [private hosting](DEPLOYMENT.en.md) for configuration and forwarding rules.
 
-The current version has no sign-in or multi-user authorization. It assumes a trusted single user on the local machine and should not be exposed to an untrusted network through a reverse proxy.
+Local mode trusts users on the same machine. A trusted gateway authenticates the maintainer's browser and the agent's machine credential in hosted mode.
 
 API and MCP request bodies are limited to 1 MiB. HTTP API requests and MCP tool calls use a 5-second application timeout. Source URLs accept only http or https.
 
@@ -98,7 +98,7 @@ Books, branches, events, and append results remain in PostgreSQL. Losing a tempo
 
 ## Current limits
 
-The current version targets one local user and one service instance. It provides no accounts, permissions, collaboration, hosted deployment, or built-in model. Database migrations run automatically when the service starts.
+The current version serves one maintainer and their agents using a single Go instance. Database migrations run automatically when the service starts.
 
 ## Related documentation
 

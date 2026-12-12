@@ -43,7 +43,7 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 > 用 regyre 查找《史书名》的「分支名」并读取假设和前史。根据其中的来源写一段推演，将依据与推测分别说明，再从读到的末尾提交事件与因果关系。提交冲突时先重新读取上下文。
 
-客户端返回的阅读链接可直接在浏览器打开。MCP 和书架使用同一个本机数据库。应用采用本机单用户信任模型，监听地址限于回环接口。
+客户端返回的阅读链接可直接在浏览器打开。MCP 和书架使用同一个数据库。Go 监听回环地址，本机模式信任同机用户，私人托管模式使用 [可信网关](docs/development/DEPLOYMENT.zh-CN.md)。
 
 接口参数和错误见 [HTTP 与 MCP API](docs/development/API.zh-CN.md)。组件职责和持久化规则见 [架构](docs/development/ARCHITECTURE.zh-CN.md)，验证命令见 [工程准则](AGENTS.md#verify)。
 

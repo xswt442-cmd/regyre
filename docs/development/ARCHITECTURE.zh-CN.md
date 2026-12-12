@@ -80,13 +80,13 @@ HTTP API 与 MCP 不复制领域规则。分叉可见性、预期末尾、批量
 
 正文链接使用 `/books/{book}?branch={branch}&event={event}`。关系图链接使用 `/books/{book}/graph?branch={branch}&event={event}`。`branch` 和 `event` 是查询参数，允许直接定位共享祖先。
 
-MCP 返回基于实际监听地址的绝对链接。书和分叉结果包含 `readerUrl`，批量续写还包含按事件 ID 索引的 `eventUrls`。
+MCP 返回绝对链接。本机模式使用实际监听地址，托管模式使用配置的公开 HTTPS 地址。书和分叉结果包含 `readerUrl`，批量续写还包含按事件 ID 索引的 `eventUrls`。
 
-## 本地安全边界
+## 访问边界
 
-服务只能绑定回环 IP。HTTP 处理程序只接受 `localhost` 或回环 IP 的 Host。`/api/` 与 `/mcp` 还会拒绝多个 Origin，以及主机不一致的 Origin。
+服务绑定回环 IP。本机模式仅接受 `localhost` 或回环 IP 的 Host。托管模式校验网关身份、内部客户端类型、回源 Host 和浏览器 Origin。配置和转发规则见 [私人托管](DEPLOYMENT.zh-CN.md)。
 
-当前版本没有登录或多用户授权。它适用于本机单用户信任模型，不应通过反向代理暴露到不可信网络。
+本机模式信任同机用户。托管模式由可信网关校验维护者的浏览器身份和 Agent 的机器凭据。
 
 API 与 MCP 请求体上限均为 1 MiB。HTTP API 和 MCP 工具调用使用 5 秒应用超时。来源 URL 只接受 http 或 https。
 
@@ -98,7 +98,7 @@ MCP 使用 Streamable HTTP 和 JSON 响应。服务端会话是临时的，会�
 
 ## 当前限制
 
-当前版本面向本机单用户和单实例服务。它不提供账户、权限、多人协作、托管部署或内置模型。数据库迁移在服务启动时自动执行。
+当前版本面向单个维护者及其 Agent，使用单个 Go 服务实例。数据库迁移在服务启动时自动执行。
 
 ## 相关文档
 

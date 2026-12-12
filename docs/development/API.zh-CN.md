@@ -14,7 +14,7 @@ HTTP API 提供书架、正文、关系图、分叉、续写和上下文读取�
 
 服务只监听回环 IP。请求的 Host 使用 `localhost` 或回环 IP。`/api/` 与 `/mcp` 的 Origin 可省略。提供时只允许单个请求头，值为 `http://` 加当前 Host。
 
-当前版本没有登录或权限控制，假定本机单用户可信。服务不应暴露到不可信网络。
+上述 Host 和 Origin 规则适用于本机模式。托管模式要求已认证的网关和对应路由的客户端类型。浏览器写入须带配置中的公开 HTTPS Origin，MCP 可省略 Origin。见 [私人托管配置](DEPLOYMENT.zh-CN.md)。
 
 POST 请求必须使用 `Content-Type: application/json`。JSON 解码拒绝未知字段和多余值。HTTP API 与 MCP 请求体上限均为 1 MiB，应用处理超时为 5 秒。
 
@@ -34,7 +34,7 @@ POST 请求必须使用 `Content-Type: application/json`。JSON 解码拒绝未�
 
 `event` 可以指向当前分支的共享祖先。正文页遇到无效分支时会提示并打开基线，遇到不属于当前分支的事件时会提示并定位当前末尾。关系图会根据事件所属分支调整选择。
 
-MCP 的 `readerUrl` 和 `eventUrls` 是基于实际监听地址的绝对链接。这些链接指向阅读器，不属于 `/api/` 路由。
+MCP 的 `readerUrl` 和 `eventUrls` 指向阅读器。本机链接使用实际监听地址，托管链接使用配置的公开 HTTPS 地址。
 
 ## HTTP 约定
 
@@ -203,7 +203,8 @@ BatchResult {
 | 状态 | `code` | 条件 |
 | --- | --- | --- |
 | `400` | `invalid` | JSON、字段、UUID、数量或分页参数无效。 |
-| `403` | `forbidden` | Origin 未被接受。无效 Host 返回纯文本 `403`。 |
+| `401` | `unauthorized` | 托管模式缺少有效的回源认证。 |
+| `403` | `forbidden` | Host、Origin 或托管客户端类型不符合要求。本机模式的无效 Host 返回纯文本。 |
 | `404` | `not_found` | 书、分支或事件不存在。 |
 | `409` | `conflict` | 预期末尾或操作载荷冲突。`currentHeadId` 给出当前末尾。 |
 | `415` | `invalid` | POST 未使用 `application/json`。 |
