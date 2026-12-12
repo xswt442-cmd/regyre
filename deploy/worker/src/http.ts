@@ -1,0 +1,152 @@
+import type { AccessIdentity } from "./types.js";
+
+const sensitiveResponseHeaders = [
+  "cf-access-client-id",
+  "cf-access-client-secret",
+  "cf-access-jwt-assertion",
+  "set-cookie",
+];
+
+const cacheHeaders = [
+  "age",
+  "cdn-cache-control",
+  "cloudflare-cdn-cache-control",
+  "etag",
+  "expires",
+  "last-modified",
+  "surrogate-control",
+];
+
+const hopByHopHeaders = [
+  "connection",
+  "content-length",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+];
+
+export interface LogEvent {
+  event: string;
+  route: string;
+  status: number;
+  identity?: AccessIdentity;
+  version?: string;
+  reason?: string;
+}
+
+export function logEvent(entry: LogEvent): void {
+  const serialized = JSON.stringify(entry);
+  if (entry.status >= 500) {
+    console.error(serialized);
+  } else {
+    console.log(serialized);
+  }
+}
+
+export function jsonError(
+  status: number,
+  error: string,
+  version?: string,
+): Response {
+  const headers = noStoreHeaders();
+  headers.set("Content-Type", "application/json; charset=utf-8");
+  if (version !== undefined && version.length > 0) {
+    headers.set("X-Regyre-Worker-Version", version);
+  }
+  return new Response(JSON.stringify({ error }), { status, headers });
+}
+
+export function emptyResponse(status: number, version?: string): Response {
+  const headers = noStoreHeaders();
+  if (version !== undefined && version.length > 0) {
+    headers.set("X-Regyre-Worker-Version", version);
+  }
+  return new Response(null, { status, headers });
+}
+
+export function sanitizeResponse(
+  upstream: Response,
+  currentUrl: URL,
+  canonicalOrigin: string,
+  originBaseUrl: string,
+  version: string,
+): Response {
+  const headers = new Headers(upstream.headers);
+  for (const name of [
+    ...hopByHopHeaders,
+    ...cacheHeaders,
+    ...sensitiveResponseHeaders,
+  ]) {
+    headers.delete(name);
+  }
+  for (const name of [...headers.keys()]) {
+    const lower = name.toLowerCase();
+    if (lower.startsWith("cf-access-") || lower.startsWith("x-regyre-")) {
+      headers.delete(name);
+    }
+  }
+
+  const location = headers.get("Location");
+  if (location !== null) {
+    headers.set(
+      "Location",
+      publicLocation(location, currentUrl, canonicalOrigin, originBaseUrl),
+    );
+  }
+
+  for (const [name, value] of noStoreHeaders()) {
+    headers.set(name, value);
+  }
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Regyre-Worker-Version", version);
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers,
+  });
+}
+
+export function sanitizeAssetRequest(request: Request): Request {
+  const headers = new Headers();
+  const accept = request.headers.get("Accept");
+  if (accept !== null) {
+    headers.set("Accept", accept);
+  }
+  return new Request(request.url, {
+    method: request.method,
+    headers,
+  });
+}
+
+function publicLocation(
+  location: string,
+  currentUrl: URL,
+  canonicalOrigin: string,
+  originBaseUrl: string,
+): string {
+  let target: URL;
+  try {
+    target = new URL(location, currentUrl);
+  } catch {
+    throw new Error("origin returned an invalid Location");
+  }
+  if (target.username !== "" || target.password !== "") {
+    throw new Error("origin returned a Location containing credentials");
+  }
+  if (target.origin === originBaseUrl) {
+    return canonicalOrigin + target.pathname + target.search + target.hash;
+  }
+  return target.toString();
+}
+
+function noStoreHeaders(): Headers {
+  const headers = new Headers();
+  headers.set("Cache-Control", "no-store");
+  headers.set("Pragma", "no-cache");
+  return headers;
+}
