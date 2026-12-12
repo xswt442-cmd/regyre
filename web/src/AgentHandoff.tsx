@@ -1,11 +1,14 @@
 import {
+  useEffect,
   useId,
   useRef,
   useState,
 } from "react";
-import type {
-  Branch,
-  ChronicleEvent,
+import {
+  fetchBranch,
+  getRequestErrorMessage,
+  type Branch,
+  type ChronicleEvent,
 } from "./books";
 import {
   AppLink,
@@ -135,7 +138,12 @@ export default function AgentHandoff({
   const baseId = useId();
   const manualCopyRef = useRef<HTMLTextAreaElement>(null);
   const [open, setOpen] = useState(false);
-  const [preview, setPreview] = useState<HandoffPreview | null>(null);
+  const [preview, setPreview] = useState<(HandoffPreview & {
+    source: HandoffState;
+    head: ChronicleEvent | null;
+  }) | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const [status, setStatus] = useState(
     "打开后按当前选中事件和分支末尾生成预览。",
   );
@@ -143,47 +151,57 @@ export default function AgentHandoff({
   const current = handoffState(bookId, branch, selectedEvent);
   const currentRef = useRef(current);
   currentRef.current = current;
-  const stale = preview ? staleReason(preview, current) : null;
+  const stale = preview ? staleReason(preview.source, current) : null;
   const panelId = `${baseId}-panel`;
   const titleId = `${baseId}-title`;
   const statusId = `${baseId}-status`;
   const manualCopyId = `${baseId}-manual-copy`;
   const selectedTitle = eventTitle(selectedEvent);
-  const headTitle = eventTitle(headEvent);
+  const head = preview && !stale ? preview.head : headEvent;
+  const headId = preview && !stale ? preview.headEventId : branch.headEventId;
+  const headTitle = eventTitle(head);
   const selectedReaderPath = bookPath(
     bookId,
     branch.id,
-    selectedEvent?.id ?? branch.headEventId,
+    selectedEvent?.id ?? headId,
   );
-  const headReaderPath = branch.headEventId
-    ? bookPath(bookId, branch.id, branch.headEventId)
+  const headReaderPath = headId
+    ? bookPath(bookId, branch.id, headId)
     : null;
   const selectedIsHead =
     selectedEvent?.id !== undefined &&
-    selectedEvent.id === branch.headEventId;
+    selectedEvent.id === headId;
   const liveMessage = stale
     ? `交接预览已失效：${stale}。请更新预览后再复制。`
     : status;
 
-  function updatePreview(): void {
-    const nextPreview = buildInstruction(
-      bookId,
-      bookTitle,
-      branch,
-      selectedEvent,
-    );
-
-    setPreview(nextPreview);
+  async function updatePreview(): Promise<void> {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setPreview(null);
     setManualCopy(false);
-    setStatus(
-      nextPreview.headEventId
-        ? `已生成交接预览，预期末尾为 ${nextPreview.headEventId}。`
-        : "已生成交接预览，预期末尾为空基线（null）。",
-    );
+    setStatus("正在读取当前分支末尾…");
+    try {
+      const detail = await fetchBranch(bookId, branch.id, controller.signal);
+      if (controller.signal.aborted) return;
+      const next = buildInstruction(bookId, bookTitle, detail.branch, selectedEvent);
+      setPreview({
+        ...next,
+        source: current,
+        head: detail.events.find(event => event.id === next.headEventId) ?? null,
+      });
+      setStatus(next.headEventId
+        ? `已生成交接预览，预期末尾为 ${next.headEventId}。`
+        : "已生成交接预览，预期末尾为空基线（null）。");
+    } catch (error) {
+      if (!controller.signal.aborted) setStatus(getRequestErrorMessage(error));
+    }
   }
 
   function togglePanel(): void {
     if (open) {
+      request.current?.abort();
       setOpen(false);
       return;
     }
@@ -197,7 +215,7 @@ export default function AgentHandoff({
       return;
     }
 
-    const beforeCopyStale = staleReason(preview, currentRef.current);
+    const beforeCopyStale = staleReason(preview.source, currentRef.current);
     if (beforeCopyStale) {
       setStatus(`交接预览已失效：${beforeCopyStale}。请更新预览。`);
       return;
@@ -205,7 +223,7 @@ export default function AgentHandoff({
 
     try {
       await navigator.clipboard.writeText(preview.instruction);
-      const afterCopyStale = staleReason(preview, currentRef.current);
+      const afterCopyStale = staleReason(preview.source, currentRef.current);
       setManualCopy(false);
       setStatus(
         afterCopyStale
@@ -268,12 +286,12 @@ export default function AgentHandoff({
             <div>
               <dt>当前分支末尾</dt>
               <dd>
-                {branch.headEventId ? (
+                {headId ? (
                   <>
                     <AppLink href={headReaderPath ?? selectedReaderPath}>
                       《{headTitle}》
                     </AppLink>
-                    <code>{branch.headEventId}</code>
+                    <code>{headId}</code>
                   </>
                 ) : (
                   <>
@@ -293,6 +311,11 @@ export default function AgentHandoff({
                 : "尚未选择事件。交接会从当前分支末尾继续，回链也指向该末尾。"}
           </p>
 
+          {!preview && (
+            <button className="button button--secondary" type="button" onClick={updatePreview}>
+              更新预览
+            </button>
+          )}
           {preview && (
             <>
               <div className="agent-handoff__preview-heading">
@@ -316,15 +339,13 @@ export default function AgentHandoff({
                 >
                   复制交接指令
                 </button>
-                {stale && (
-                  <button
-                    className="button button--secondary"
-                    type="button"
-                    onClick={updatePreview}
-                  >
-                    更新预览
-                  </button>
-                )}
+                <button
+                  className="button button--secondary"
+                  type="button"
+                  onClick={updatePreview}
+                >
+                  更新预览
+                </button>
               </div>
             </>
           )}
