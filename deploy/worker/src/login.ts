@@ -270,7 +270,7 @@ const loginHtml = `<!doctype html>
       <div class="story-copy">
         <span class="brand">Regyre</span>
         <div>
-          <h1 id="story-title">回到你的历史。</h1>
+          <h1 id="story-title">回到你的<br>历史。</h1>
           <p>登录后继续阅读、分叉与书写。每一条分支，都从你上次停下的地方生长。</p>
         </div>
         <p class="story-footer">私人书库 · 仅限维护者</p>

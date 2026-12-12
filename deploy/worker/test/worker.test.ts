@@ -362,6 +362,32 @@ describe("owner API proxy", () => {
     );
   });
 
+  it("preserves the owner session clearing cookie on logout", async () => {
+    const headers = new Headers();
+    headers.append(
+      "Set-Cookie",
+      "__Host-regyre=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+    );
+    headers.append("Set-Cookie", "tracking=secret; Path=/");
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 204, headers }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/session`, {
+      method: "DELETE",
+      headers: {
+        Cookie: `theme=dark; ${ownerCookie}`,
+        Origin: canonicalOrigin,
+      },
+    });
+
+    expect(response.status).toBe(204);
+    expect(response.headers.getSetCookie()).toEqual([
+      "__Host-regyre=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+    ]);
+    expect(harness.originRequests[0]?.method).toBe("DELETE");
+    expect(harness.originRequests[0]?.headers.get("Cookie")).toBe(ownerCookie);
+  });
+
   it("sends owner API requests to Go without browser JWT validation", async () => {
     const harness = createHarness({
       originResponse: new Response(JSON.stringify({ books: [] }), {
