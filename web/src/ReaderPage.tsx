@@ -6,6 +6,7 @@ import {
 import AgentHandoff from "./AgentHandoff";
 import EventComposer from "./EventComposer";
 import ForkForm from "./ForkForm";
+import { comparisonPair } from "./comparison";
 import {
   appendEvent,
   appendEvents,
@@ -27,6 +28,7 @@ import {
 import {
   AppLink,
   bookPath,
+  comparePath,
   getLocationSnapshot,
   graphPath,
   navigate,
@@ -761,6 +763,11 @@ export default function ReaderPage({
                   readyBranch.branch.forkEventId === event.id
                     ? readyBranch.branch.hypothesis.trim()
                     : "";
+                const compareBranches = comparisonPair(
+                  branches,
+                  event.id,
+                  readyBranch.branch.id,
+                );
                 const relatedCausality = readyBranch.causality.filter(
                   (edge) =>
                     edge.sourceEventId === event.id ||
@@ -951,6 +958,20 @@ export default function ReaderPage({
                           >
                             从此事件分叉
                           </button>
+                          {compareBranches && (
+                            <AppLink
+                              className="text-button"
+                              href={comparePath(
+                                bookId,
+                                event.id,
+                                compareBranches[0],
+                                compareBranches[1],
+                              )}
+                              aria-label={`比较《${title}》之后的两个分支`}
+                            >
+                              比较后续
+                            </AppLink>
+                          )}
                         </div>
                       </footer>
 

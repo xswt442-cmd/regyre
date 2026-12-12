@@ -44,6 +44,7 @@ func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Ha
 	mux.HandleFunc("GET /{$}", index)
 	mux.HandleFunc("GET /books/{book}", index)
 	mux.HandleFunc("GET /books/{book}/graph", index)
+	mux.HandleFunc("GET /books/{book}/compare", index)
 	return localHostOnly(mux)
 }
 

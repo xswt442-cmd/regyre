@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import logoUrl from "../../logo/transparent-bg/regyre-logo-128.png";
 import GraphPage from "./GraphPage";
+import ComparePage from "./ComparePage";
 import ReaderPage from "./ReaderPage";
 import ShelfPage from "./ShelfPage";
 import {
@@ -53,7 +54,7 @@ export default function App() {
   const query =
     queryIndex === -1 ? "" : location.slice(queryIndex + 1);
   const searchParams = new URLSearchParams(query);
-  const bookMatch = /^\/books\/([^/]+)(\/graph)?\/?$/.exec(pathname);
+  const bookMatch = /^\/books\/([^/]+)(\/graph|\/compare)?\/?$/.exec(pathname);
   const bookId = bookMatch?.[1]
     ? decodePathSegment(bookMatch[1])
     : null;
@@ -63,6 +64,16 @@ export default function App() {
 
   if (isShelf) {
     content = <ShelfPage />;
+  } else if (bookId && bookMatch?.[2] === "/compare") {
+    content = (
+      <ComparePage
+        key={bookId}
+        bookId={bookId}
+        anchorId={searchParams.get("anchor") ?? ""}
+        leftId={searchParams.get("left") ?? ""}
+        rightId={searchParams.get("right") ?? ""}
+      />
+    );
   } else if (bookId) {
     const BookPage = bookMatch?.[2] ? GraphPage : ReaderPage;
     content = (

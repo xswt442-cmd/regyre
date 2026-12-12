@@ -99,6 +99,11 @@ export function bookPath(
   return bookViewPath(`/books/${encodeURIComponent(bookId)}`, branchId, eventId);
 }
 
+export function comparePath(bookId: string, anchor: string, left: string, right: string) {
+  const params = new URLSearchParams({ anchor, left, right });
+  return `/books/${encodeURIComponent(bookId)}/compare?${params}`;
+}
+
 export function graphPath(
   bookId: string,
   branchId?: string | null,

@@ -8,6 +8,7 @@ import ForkForm from "./ForkForm";
 import GraphCanvas, {
   type GraphCanvasHandle,
 } from "./GraphCanvas";
+import { comparisonPair } from "./comparison";
 import {
   fetchGraph,
   forkBranch,
@@ -22,6 +23,7 @@ import {
 import {
   AppLink,
   bookPath,
+  comparePath,
   getLocationSnapshot,
   graphPath,
   navigate,
@@ -290,6 +292,10 @@ export default function GraphPage({
     activeBranch?.forkEventId === selectedEventId
       ? activeBranch.hypothesis.trim()
       : "";
+  const compareBranches =
+    data && activeBranch && selectedEventId
+      ? comparisonPair(data.branches, selectedEventId, activeBranch.id)
+      : null;
   const headEvent =
     activeBranch?.headEventId
       ? eventById.get(activeBranch.headEventId) ?? null
@@ -988,7 +994,14 @@ export default function GraphPage({
                   </section>
                 )}
 
-                <div className="graph-detail__actions">
+                <div
+                  className="graph-detail__actions"
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "nowrap",
+                    overflowX: "auto",
+                  }}
+                >
                   <button
                     ref={forkButtonRef}
                     className="button button--secondary"
@@ -996,9 +1009,25 @@ export default function GraphPage({
                     onClick={() => setForkOpen((current) => !current)}
                     aria-expanded={forkOpen}
                     aria-controls={`graph-fork-${selectedEvent.id}`}
+                    style={{ flex: "0 0 auto" }}
                   >
                     从此事件分叉
                   </button>
+                  {compareBranches && (
+                    <AppLink
+                      className="button button--secondary"
+                      href={comparePath(
+                        bookId,
+                        selectedEvent.id,
+                        compareBranches[0],
+                        compareBranches[1],
+                      )}
+                      aria-label={`比较《${eventTitle(selectedEvent)}》之后的两个分支`}
+                      style={{ flex: "0 0 auto" }}
+                    >
+                      比较后续
+                    </AppLink>
+                  )}
                   <AppLink
                     className="button button--primary"
                     href={bookPath(
@@ -1006,6 +1035,7 @@ export default function GraphPage({
                       activeBranch?.id,
                       selectedEvent.id,
                     )}
+                    style={{ flex: "0 0 auto" }}
                   >
                     在正文中阅读
                   </AppLink>
