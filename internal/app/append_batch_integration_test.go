@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -207,12 +208,16 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(contextResult.Book.LatestAppend, forkLatestAppend) {
-		t.Fatalf(
-			"context latest append = %+v, want %+v",
-			contextResult.Book.LatestAppend,
-			forkLatestAppend,
-		)
+	encoded, err := json.Marshal(contextResult.Book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, present := fields["latestAppend"]; present || fields["id"] != book.ID {
+		t.Fatalf("unexpected context book: %s", encoded)
 	}
 
 	_, err = service.AppendBatch(ctx, book.ID, fork.ID, app.BatchInput{

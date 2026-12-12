@@ -166,7 +166,14 @@ func (s *Service) ReadContext(
 		Events:    make([]Event, 0),
 		Causality: make([]CausalEdge, 0),
 	}
-	result.Book, err = loadBookRecord(ctx, tx, bookID)
+	book := &result.Book
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, title, description, updated_at, baseline_branch_id
+		FROM books WHERE id = $1
+	`, bookID).Scan(&book.ID, &book.Title, &book.Description, &book.UpdatedAt, &book.BaselineBranchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BranchContext{}, ErrNotFound
+	}
 	if err != nil {
 		return BranchContext{}, err
 	}

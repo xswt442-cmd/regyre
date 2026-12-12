@@ -100,7 +100,7 @@ History {
 }
 
 BranchContext {
-  book: Book
+  book: Omit<Book, "latestAppend">
   branch: Branch
   lineage: Branch[]
   activeHypotheses: BranchHypothesis[]

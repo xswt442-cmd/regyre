@@ -1,5 +1,7 @@
 package app
 
+import "time"
+
 type Branch struct {
 	ID             string  `json:"id"`
 	BookID         string  `json:"bookId"`
@@ -72,8 +74,16 @@ type ContextInput struct {
 	Limit          int     `json:"limit,omitempty"`
 }
 
+type ContextBook struct {
+	ID               string    `json:"id"`
+	Title            string    `json:"title"`
+	Description      string    `json:"description"`
+	UpdatedAt        time.Time `json:"updatedAt"`
+	BaselineBranchID string    `json:"baselineBranchId"`
+}
+
 type BranchContext struct {
-	Book             Book               `json:"book"`
+	Book             ContextBook        `json:"book"`
 	Branch           Branch             `json:"branch"`
 	Lineage          []Branch           `json:"lineage"`
 	ActiveHypotheses []BranchHypothesis `json:"activeHypotheses"`
