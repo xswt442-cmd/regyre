@@ -8,8 +8,7 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/regyre/current
-Environment=REGYRE_SECRETS_DIR=/etc/regyre/secrets DOCKER_CONFIG=/run/regyre-compose
-RuntimeDirectory=regyre-compose
+Environment=REGYRE_SECRETS_DIR=/etc/regyre/secrets DOCKER_CONFIG=/etc/regyre/docker
 ExecStart=/usr/bin/docker compose --file /opt/regyre/current/compose.yaml up --detach --wait --wait-timeout 120 --remove-orphans
 ExecReload=/usr/bin/docker compose --file /opt/regyre/current/compose.yaml up --detach --wait --wait-timeout 120 --remove-orphans
 ExecStop=/usr/bin/docker compose --file /opt/regyre/current/compose.yaml down

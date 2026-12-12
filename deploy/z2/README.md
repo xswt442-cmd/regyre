@@ -92,7 +92,7 @@ sudo stat -c '%a %U:%G %n' \
   /etc/regyre/secrets/cloudflared_token \
   /var/backups/regyre
 sudo env REGYRE_SECRETS_DIR=/etc/regyre/secrets \
-  docker compose --file /opt/regyre/current/compose.yaml config --quiet
+  docker --config /etc/regyre/docker compose --file /opt/regyre/current/compose.yaml config --quiet
 ```
 
 Enable the project units after the Cloudflare Tunnel and Access configuration has been reviewed:
@@ -103,14 +103,22 @@ sudo systemctl enable --now regyre.service
 sudo systemctl enable --now regyre-backup.timer
 ```
 
-`regyre-compose.service` runs `docker compose up --wait --wait-timeout 120`. It reaches active state only after PostgreSQL reports healthy. `regyre.service` starts afterward and limits repeated failed starts.
+`regyre-compose.service` uses `/etc/regyre/docker` as its Docker configuration. If Compose is installed only in an operator's home directory, verify its binary against the publisher's checksum and install a root-owned copy under the project configuration.
+
+```sh
+sudo install -d -m 0700 /etc/regyre/docker/cli-plugins
+sudo install -m 0755 /path/to/verified/docker-compose /etc/regyre/docker/cli-plugins/docker-compose
+sudo docker --config /etc/regyre/docker compose version
+```
+
+The unit runs `docker compose up --wait --wait-timeout 120`. It reaches active state only after PostgreSQL reports healthy. The application starts afterward and limits repeated failed starts.
 
 Check only this project:
 
 ```sh
 sudo systemctl status regyre-compose.service regyre.service regyre-backup.timer
 sudo journalctl --unit regyre-compose.service --unit regyre.service
-sudo docker compose --file /opt/regyre/current/compose.yaml ps
+sudo docker --config /etc/regyre/docker compose --file /opt/regyre/current/compose.yaml ps
 sudo ss -lntp | grep -E '127\.0\.0\.1:(8082|55434)'
 ```
 
