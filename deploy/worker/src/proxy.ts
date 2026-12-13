@@ -21,6 +21,39 @@ const maximumRedirects = 3;
 
 export type OriginFetcher = (request: Request) => Promise<Response>;
 
+export async function fetchBookAccess(
+  bookSegment: string,
+  config: RuntimeConfig,
+  incomingHeaders: Headers,
+  fetchOrigin: OriginFetcher,
+): Promise<"visible" | "not_found" | "unavailable"> {
+  let response: Response;
+  try {
+    response = await fetchOrigin(
+      originRequest(
+        new URL(`/api/books/${bookSegment}`, config.originBaseUrl),
+        "GET",
+        null,
+        incomingHeaders,
+        config,
+        "owner",
+      ),
+    );
+  } catch {
+    return "unavailable";
+  }
+
+  const status = response.status;
+  await response.body?.cancel();
+  if (status === 200) {
+    return "visible";
+  }
+  if (status === 400 || status === 404) {
+    return "not_found";
+  }
+  return "unavailable";
+}
+
 export async function fetchOwnerSession(
   config: RuntimeConfig,
   incomingHeaders: Headers,

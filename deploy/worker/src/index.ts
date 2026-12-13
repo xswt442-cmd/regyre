@@ -15,6 +15,7 @@ import {
   sanitizeResponse,
 } from "./http.js";
 import {
+  fetchBookAccess,
   fetchOwnerSession,
   proxyRequest,
   requestLog,
@@ -29,7 +30,10 @@ export interface WorkerDependencies {
 }
 
 type Route =
-  | { kind: "assets" }
+  | {
+      kind: "assets";
+      bookSegment?: string;
+    }
   | {
       kind: "proxy";
       identity: AccessIdentity;
@@ -66,7 +70,7 @@ export function createWorker(
         return emptyResponse(404, config.version);
       }
 
-      const route = classifyRoute(url.pathname);
+      const route = classifyRoute(url.pathname, request.method);
 
       const identity = route.kind === "assets" ? "owner" : route.identity;
       if (identity === "agent") {
@@ -116,15 +120,48 @@ export function createWorker(
           return jsonError(405, "method_not_allowed", config.version);
         }
 
+        let assetStatus: 404 | undefined;
+        if (route.bookSegment !== undefined) {
+          const access = await fetchBookAccess(
+            route.bookSegment,
+            config,
+            request.headers,
+            fetchOrigin,
+          );
+          if (access === "unavailable") {
+            logEvent(
+              requestLog(
+                route.kind,
+                502,
+                identity,
+                config.version,
+                "book_access_check_failed",
+              ),
+            );
+            return jsonError(502, "upstream_unavailable", config.version);
+          }
+          if (access === "not_found") {
+            assetStatus = 404;
+          }
+        }
+
         try {
           const asset = await config.assets.fetch(sanitizeAssetRequest(request));
-          const response = sanitizeResponse(
+          const sanitized = sanitizeResponse(
             asset,
             url,
             config.canonicalOrigin,
             config.originBaseUrl,
             config.version,
           );
+          const response =
+            assetStatus === undefined || sanitized.status === assetStatus
+              ? sanitized
+              : new Response(sanitized.body, {
+                  status: assetStatus,
+                  statusText: "Not Found",
+                  headers: sanitized.headers,
+                });
           logEvent(
             requestLog(route.kind, response.status, identity, config.version),
           );
@@ -167,7 +204,7 @@ export function createWorker(
   };
 }
 
-function classifyRoute(pathname: string): Route {
+function classifyRoute(pathname: string, method: string): Route {
   if (pathname === "/mcp") {
     return { kind: "proxy", identity: "agent" };
   }
@@ -175,12 +212,33 @@ function classifyRoute(pathname: string): Route {
     return { kind: "reject", identity: "agent" };
   }
   if (pathname === "/api" || pathname.startsWith("/api/")) {
-    return { kind: "proxy", identity: "owner" };
+    return {
+      kind: "proxy",
+      identity: "owner",
+      sessionGate: requiresOwnerSession(pathname, method),
+    };
   }
   if (pathname === "/readyz") {
     return { kind: "proxy", identity: "owner", sessionGate: true };
   }
-  return { kind: "assets" };
+  return {
+    kind: "assets",
+    bookSegment: bookSegment(pathname),
+  };
+}
+
+function requiresOwnerSession(pathname: string, method: string): boolean {
+  if (pathname === "/api/session") {
+    return false;
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    return true;
+  }
+  return pathname.endsWith("/export");
+}
+
+function bookSegment(pathname: string): string | undefined {
+  return /^\/books\/([^/]+)(?:\/(?:graph|compare))?\/?$/.exec(pathname)?.[1];
 }
 
 async function checkOwnerSession(

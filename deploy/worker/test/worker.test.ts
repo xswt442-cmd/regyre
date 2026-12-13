@@ -110,6 +110,22 @@ describe("configuration and request boundaries", () => {
 });
 
 describe("owner session gate", () => {
+  it("serves the home page without probing the owner session", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>home</html>", {
+        headers: {
+          "Content-Type": "text/html",
+        },
+      }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/`);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("<html>home</html>");
+    expect(harness.originRequests).toHaveLength(0);
+    expect(harness.assetRequests).toHaveLength(1);
+  });
+
   it("serves public and deep-link assets directly without forcing a login wall", async () => {
     const harness = createHarness({
       assetResponse: new Response("<html>reader</html>", {
@@ -137,12 +153,170 @@ describe("owner session gate", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("ETag")).toBeNull();
     expect(response.headers.get("Set-Cookie")).toBeNull();
-    expect(harness.originRequests).toHaveLength(0);
+    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/books/book-1`,
+    );
 
     const assetRequest = harness.assetRequests[0];
     expect(assetRequest?.headers.get("Accept")).toBe("text/html");
     expect(assetRequest?.headers.get("Authorization")).toBeNull();
     expect(assetRequest?.headers.get("Cookie")).toBeNull();
+  });
+
+  it("returns a private or missing book deep link with a 404 status and frontend asset", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>not found shell</html>", {
+        headers: {
+          "Content-Type": "text/html",
+          "Set-Cookie": "asset-cookie=secret",
+        },
+      }),
+      originResponse: new Response(null, { status: 404 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/private-book/graph?branch=branch-1`,
+    );
+
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("<html>not found shell</html>");
+    expect(response.headers.get("Content-Type")).toBe("text/html");
+    expect(response.headers.get("Set-Cookie")).toBeNull();
+    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/books/private-book`,
+    );
+  });
+
+  it("returns malformed book deep links with a 404 instead of a gateway failure", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>not found shell</html>", {
+        headers: {
+          "Content-Type": "text/html",
+        },
+      }),
+      originResponse: new Response(null, { status: 400 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/not-a-uuid/compare`,
+    );
+
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("<html>not found shell</html>");
+    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/books/not-a-uuid`,
+    );
+  });
+
+  it("checks book access for frontend routes with trailing slashes", async () => {
+    for (const pathname of [
+      "/books/private-book/",
+      "/books/private-book/graph/",
+      "/books/private-book/compare/",
+    ]) {
+      const harness = createHarness({
+        assetResponse: new Response("<html>not found shell</html>", {
+          headers: {
+            "Content-Type": "text/html",
+          },
+        }),
+        originResponse: new Response(null, { status: 404 }),
+      });
+      const response = await harness.fetch(`${canonicalOrigin}${pathname}`);
+
+      expect(response.status).toBe(404);
+      expect(harness.originRequests).toHaveLength(1);
+      expect(harness.originRequests[0]?.url).toBe(
+        `${originBaseUrl}/api/books/private-book`,
+      );
+    }
+  });
+
+  it("fails closed when a book deep link cannot be checked", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 503 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/book-1`,
+    );
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "upstream_unavailable" });
+    expect(harness.assetRequests).toHaveLength(0);
+  });
+
+  it("requires an owner session for browser mutations before proxying them", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 401 }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: canonicalOrigin,
+      },
+      body: "{}",
+    });
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "session_required" });
+    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/session`,
+    );
+    expect(harness.originRequests[0]?.method).toBe("GET");
+  });
+
+  it("requires an owner session for exports", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 401 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/api/books/book-1/export?format=json`,
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "session_required" });
+    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/session`,
+    );
+  });
+
+  it("proxies owner mutations only after validating the session", async () => {
+    const harness = createHarness({
+      originResponses: [
+        new Response(null, { status: 204 }),
+        new Response(JSON.stringify({ id: "book-1" }), {
+          status: 201,
+          headers: {
+            "Content-Type": "application/json",
+          },
+        }),
+      ],
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/books`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: `theme=dark; ${ownerCookie}`,
+        Origin: canonicalOrigin,
+      },
+      body: "{\"title\":\"Owner book\",\"description\":\"\"}",
+    });
+
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ id: "book-1" });
+    expect(harness.originRequests.map((request) => request.url)).toEqual([
+      `${originBaseUrl}/api/session`,
+      `${originBaseUrl}/api/books`,
+    ]);
+    expect(harness.originRequests[0]?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(harness.originRequests[1]?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(harness.originRequests[1]?.bodyText).toBe(
+      "{\"title\":\"Owner book\",\"description\":\"\"}",
+    );
   });
 
   it("fails closed for unexpected readyz session probe statuses", async () => {
@@ -332,6 +506,36 @@ describe("owner API proxy", () => {
     expect(harness.originRequests[0]?.headers.get("X-Regyre-Client")).toBe(
       "owner",
     );
+    expect(harness.originRequests).toHaveLength(1);
+  });
+
+  it("preserves an upstream private-book 404 without exposing cookies or cache", async () => {
+    const headers = new Headers({
+      "Cache-Control": "public, max-age=3600",
+      "Content-Type": "application/json",
+    });
+    headers.append("Set-Cookie", "upstream=secret; Path=/");
+    const harness = createHarness({
+      originResponse: new Response(
+        JSON.stringify({ code: "not_found", error: "record not found" }),
+        {
+          status: 404,
+          headers,
+        },
+      ),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/api/books/private-book`,
+    );
+
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({
+      code: "not_found",
+      error: "record not found",
+    });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Set-Cookie")).toBeNull();
+    expect(harness.originRequests).toHaveLength(1);
   });
 
   it("strips every Set-Cookie header outside /api/session", async () => {
@@ -566,17 +770,21 @@ describe("origin proxy safety", () => {
 
   it("rewrites internal redirects instead of exposing the origin host", async () => {
     const harness = createHarness({
-      originResponse: new Response(null, {
-        status: 307,
-        headers: {
-          Location: `${originBaseUrl}/api/next`,
-        },
-      }),
+      originResponses: [
+        new Response(null, { status: 204 }),
+        new Response(null, {
+          status: 307,
+          headers: {
+            Location: `${originBaseUrl}/api/next`,
+          },
+        }),
+      ],
     });
     const response = await harness.fetch(`${canonicalOrigin}/api/write`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        Cookie: ownerCookie,
         Origin: canonicalOrigin,
       },
       body: "{\"write\":true}",
@@ -586,7 +794,13 @@ describe("origin proxy safety", () => {
     expect(response.headers.get("Location")).toBe(
       `${canonicalOrigin}/api/next`,
     );
-    expect(harness.originRequests).toHaveLength(1);
+    expect(harness.originRequests).toHaveLength(2);
+    expect(harness.originRequests[0]?.url).toBe(
+      `${originBaseUrl}/api/session`,
+    );
+    expect(harness.originRequests[1]?.url).toBe(
+      `${originBaseUrl}/api/write`,
+    );
   });
 
   it("rejects redirect locations containing credentials", async () => {
