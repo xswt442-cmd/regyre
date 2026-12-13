@@ -73,6 +73,7 @@ MutationResult {
 
 Book {
   revision: number
+  changeVersion: number
   id, title, description, updatedAt, baselineBranchId: string
   visibility: "private" | "public"
   latestAppend: {
@@ -208,7 +209,7 @@ A single append supplies `event`, omits `events`, and supplies no causal links. 
 
 ## Revisions and conflicts
 
-The book-wide revision starts at 1. Editing a book, branch, or event and deleting a branch advance it. Appending and forking do not.
+The book-wide `revision` starts at 1. Editing a book, branch, or event and deleting a branch advance `revision`. Appending and forking do not advance `revision` so readers keep stable pagination cursors. A separate `changeVersion` also starts at 1 and advances on every write to a book, including appends, forks, edits, and branch deletions. Deleting an entire book (`DELETE /api/books/{book}` and `delete_book`) requires both `expectedRevision` and `expectedChangeVersion` from `Book` or `BranchContext.book`.
 
 When an edit affects a shared event, the first request returns `confirmationRequired: true`, the current `revision`, and the complete `affectedBranches` without writing. After review, repeat the request with the exact branch IDs in `confirmedBranchIds`. If the set changes, the server returns another confirmation result.
 

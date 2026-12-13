@@ -149,6 +149,14 @@ export default function ReaderPage({
     loadedBranch && loadedBranch.branch.id === effectiveBranchId
       ? loadedBranch
       : null;
+  const reloadControllerRef = useRef<AbortController | null>(null);
+  const activeViewRef = useRef({
+    bookId,
+    branchId: effectiveBranchId,
+    mounted: true,
+  });
+  activeViewRef.current.bookId = bookId;
+  activeViewRef.current.branchId = effectiveBranchId;
   const selectedEventId = readyBranch
     ? (eventParam &&
         readyBranch.events.some((event) => event.id === eventParam)
@@ -179,6 +187,20 @@ export default function ReaderPage({
     readyBook?.title.trim() || (readyBook ? "未命名史书" : "正在打开史书");
 
   useDocumentTitle(`${bookTitle} · regyre`);
+
+  useEffect(() => {
+    activeViewRef.current.mounted = true;
+    return () => {
+      activeViewRef.current.mounted = false;
+      reloadControllerRef.current?.abort();
+      reloadControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    reloadControllerRef.current?.abort();
+    reloadControllerRef.current = null;
+  }, [bookId, effectiveBranchId]);
 
   useEffect(() => {
     if (bookState.status !== "loading") {
@@ -257,7 +279,11 @@ export default function ReaderPage({
 
     fetchBranch(bookId, effectiveBranchId, controller.signal)
       .then((detail) => {
-        if (controller.signal.aborted || detail.branch.id !== effectiveBranchId) {
+        if (
+          controller.signal.aborted ||
+          detail.branch.id !== effectiveBranchId ||
+          !isActiveTarget(bookId, detail.branch.id, controller.signal)
+        ) {
           return;
         }
 
@@ -279,7 +305,7 @@ export default function ReaderPage({
           fetchBranches(bookId, controller.signal),
         ])
           .then(([book, branches]) => {
-            if (controller.signal.aborted) {
+            if (!isActiveTarget(bookId, detail.branch.id, controller.signal)) {
               return;
             }
             setBookState({ status: "ready", book, branches });
@@ -368,11 +394,26 @@ export default function ReaderPage({
   }, [copyMessage]);
 
   function handleBranchChange(nextBranchId: string): void {
+    reloadControllerRef.current?.abort();
+    reloadControllerRef.current = null;
     setNotice(null);
     setForkEventId(null);
     setEditEventId(null);
     setMaintenanceOpen(false);
     navigate(bookPath(bookId, nextBranchId));
+  }
+
+  function isActiveTarget(
+    targetBookId: string,
+    targetBranchId: string,
+    signal?: AbortSignal,
+  ): boolean {
+    return (
+      activeViewRef.current.mounted &&
+      !signal?.aborted &&
+      activeViewRef.current.bookId === targetBookId &&
+      activeViewRef.current.branchId === targetBranchId
+    );
   }
 
   async function copyEventLink(eventId: string | null): Promise<void> {
@@ -413,19 +454,40 @@ export default function ReaderPage({
     setBranchState({ status: "ready", detail });
   }
 
-  async function reloadCurrentReaderData(): Promise<BranchDetail> {
+  async function reloadCurrentReaderData(): Promise<BranchDetail | null> {
     if (!readyBranch) {
       throw new Error("当前分支尚未读取完成。");
     }
 
-    const [book, branches, detail] = await Promise.all([
-      fetchBook(bookId),
-      fetchBranches(bookId),
-      fetchBranch(bookId, readyBranch.branch.id),
-    ]);
+    const targetBookId = bookId;
+    const targetBranchId = readyBranch.branch.id;
+    reloadControllerRef.current?.abort();
+    const controller = new AbortController();
+    reloadControllerRef.current = controller;
 
-    applyReaderSnapshot(book, branches, detail);
-    return detail;
+    try {
+      const [book, branches, detail] = await Promise.all([
+        fetchBook(targetBookId, controller.signal),
+        fetchBranches(targetBookId, controller.signal),
+        fetchBranch(targetBookId, targetBranchId, controller.signal),
+      ]);
+
+      if (!isActiveTarget(targetBookId, targetBranchId, controller.signal)) {
+        return null;
+      }
+
+      applyReaderSnapshot(book, branches, detail);
+      return detail;
+    } catch (error) {
+      if (controller.signal.aborted && !isActiveTarget(targetBookId, targetBranchId)) {
+        return null;
+      }
+      throw error;
+    } finally {
+      if (reloadControllerRef.current === controller) {
+        reloadControllerRef.current = null;
+      }
+    }
   }
 
   async function reloadCurrentBranch(): Promise<void> {
@@ -435,7 +497,11 @@ export default function ReaderPage({
 
     const requestLocation = getLocationSnapshot();
     const detail = await reloadCurrentReaderData();
-    if (getLocationSnapshot() !== requestLocation) {
+    if (
+      !detail ||
+      getLocationSnapshot() !== requestLocation ||
+      !isActiveTarget(bookId, detail.branch.id)
+    ) {
       return;
     }
     const targetEventId =
@@ -557,12 +623,24 @@ export default function ReaderPage({
   }
 
   async function handleEventUpdated(): Promise<void> {
+    if (!readyBranch) {
+      setEditEventId(null);
+      return;
+    }
+    const targetBookId = bookId;
+    const targetBranchId = readyBranch.branch.id;
     setEditEventId(null);
 
     try {
-      await reloadCurrentReaderData();
+      const detail = await reloadCurrentReaderData();
+      if (!detail || !isActiveTarget(targetBookId, targetBranchId)) {
+        return;
+      }
       setNotice("事件修订已保存，正文、关系图与比较页会使用最新内容。");
     } catch (error) {
+      if (!isActiveTarget(targetBookId, targetBranchId)) {
+        return;
+      }
       setNotice(
         `事件修订已保存，但刷新当前页失败。${getRequestErrorMessage(error)}`,
       );
@@ -1118,6 +1196,7 @@ export default function ReaderPage({
             {readyBranch ? (
               <>
                 <AgentHandoff
+                  key={`${bookId}:${readyBranch.branch.id}`}
                   bookId={bookId}
                   bookTitle={bookTitle}
                   branch={readyBranch.branch}
@@ -1125,6 +1204,9 @@ export default function ReaderPage({
                   selectedEvent={selectedEvent}
                   headEvent={headEvent}
                   onOpenNewHead={(detail) => {
+                    if (!isActiveTarget(bookId, detail.branch.id)) {
+                      return;
+                    }
                     setBranchState({ status: "ready", detail });
                     setNotice(null);
                     void reloadCurrentReaderData().catch(() => undefined);

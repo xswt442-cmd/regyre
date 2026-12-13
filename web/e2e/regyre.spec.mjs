@@ -2342,3 +2342,103 @@ test("P7 open event edit and composer drafts bind snapshot across concurrent upd
     }
   }
 });
+
+test("P7 stale handoff background reload does not overwrite newly selected branch draft", async ({
+  page,
+}) => {
+  let server;
+  let client;
+
+  try {
+    server = await startRegyre();
+    client = await connectMcp(server.endpoint, "p7-branch-switch-race");
+    const fixture = await seedP2Book(
+      client,
+      `P7 切分支竞态 ${randomUUID().slice(0, 8)}`,
+    );
+
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}?branch=${fixture.baselineId}&event=${fixture.baselineHeadId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator(".composer")).toContainText("Baseline");
+
+    await appendP2Events(client, {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      expectedRevision: fixture.revision,
+      expectedHeadId: fixture.baselineHeadId,
+      events: [{
+        key: "handoff-tail",
+        title: "交接新末尾事件",
+        body: "触发交接后异步刷新。",
+        sources: [],
+      }],
+    });
+
+    let releaseStaleReload;
+    const staleReloadReleased = new Promise((resolve) => {
+      releaseStaleReload = resolve;
+    });
+    let staleReloadStarted;
+    const staleReloadInFlight = new Promise((resolve) => {
+      staleReloadStarted = resolve;
+    });
+    let baselineFetchCount = 0;
+
+    await page.route(
+      `**/api/books/${fixture.book.id}/branches/${fixture.baselineId}`,
+      async (route) => {
+        baselineFetchCount += 1;
+        if (baselineFetchCount === 1) {
+          await route.continue();
+          return;
+        }
+        staleReloadStarted();
+        await staleReloadReleased;
+        try {
+          await route.continue();
+        } catch {
+          // Request may already be aborted by AbortController when branch switched.
+        }
+      },
+    );
+
+    await button(page, "生成交接").click();
+    const headLink = page
+      .locator(".agent-handoff__panel")
+      .getByRole("link", { name: "《交接新末尾事件》", exact: true });
+    await expect(headLink).toBeVisible();
+    await headLink.click();
+    await staleReloadInFlight;
+
+    await page.getByLabel("分支", { exact: true }).selectOption(fixture.childId);
+    const composer = page.locator(".composer");
+    await expect(composer).toContainText(fixture.childName);
+
+    const switchedDraftTitle = "子分支未保存草稿标题";
+    const switchedDraftBody = "切换分支后编写的正文不得被旧分支刷新覆盖。";
+    await composer.getByLabel("事件标题", { exact: true }).fill(switchedDraftTitle);
+    await composer.getByLabel("事件正文", { exact: true }).fill(switchedDraftBody);
+
+    releaseStaleReload();
+    await page.waitForTimeout(300);
+
+    expect(new URL(page.url()).searchParams.get("branch")).toBe(fixture.childId);
+    await expect(composer).toContainText(fixture.childName);
+    await expect(composer.getByLabel("事件标题", { exact: true })).toHaveValue(
+      switchedDraftTitle,
+    );
+    await expect(composer.getByLabel("事件正文", { exact: true })).toHaveValue(
+      switchedDraftBody,
+    );
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});

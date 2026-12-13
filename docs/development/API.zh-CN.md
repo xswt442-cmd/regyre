@@ -73,6 +73,7 @@ MutationResult {
 
 Book {
   revision: number
+  changeVersion: number
   id, title, description, updatedAt, baselineBranchId: string
   visibility: "private" | "public"
   latestAppend: {
@@ -208,7 +209,7 @@ BookArchive {
 
 ## 修订与冲突
 
-全书修订版本从 1 开始。修改史书、分支或事件以及删除分支会推进版本。追加和分叉不推进版本。
+全书内容版本 `revision` 从 1 开始。修改史书、分支或事件以及删除分支会推进 `revision`，追加和分叉不推进该值，以便阅读与分页快照保持稳定。变更版本 `changeVersion` 同样从 1 开始，会在每次史书、分支、事件修改以及追加、分叉和删分支后推进。删除整部史书（`DELETE /api/books/{book}` 与 `delete_book`）必须同时提供 `Book` 或 `BranchContext.book` 中返回的 `expectedRevision` 与 `expectedChangeVersion`。
 
 修改共享事件时，首次请求返回 `confirmationRequired: true`、当前 `revision` 和完整 `affectedBranches`，此时不写入。调用方核对后，将同一集合的分支 ID 作为 `confirmedBranchIds` 重提。集合变化时服务端再次返回确认结果。
 
