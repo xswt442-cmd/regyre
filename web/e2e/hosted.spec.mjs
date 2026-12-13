@@ -684,6 +684,9 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await expect(page.getByText("史书信息已保存。")).toBeVisible();
 
     await page.getByRole("button", { name: "退出登录", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "维护者登录", exact: true }),
+    ).toBeVisible();
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("P4 公开史书")).toBeVisible();
     await expect(page.getByText("P4 私密史书")).toHaveCount(0);
@@ -803,6 +806,9 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await page.getByRole("button", { name: "保存史书", exact: true }).click();
     await expect(page.getByText("史书信息已保存。")).toBeVisible();
     await page.getByRole("button", { name: "退出登录", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "维护者登录", exact: true }),
+    ).toBeVisible();
 
     await page.goto(`${server.origin}/books/${publicCreated.book.id}`, {
       waitUntil: "domcontentloaded",
