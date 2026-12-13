@@ -1,6 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from "react";
-import { getRequestErrorMessage, type ChronicleEvent, type ForkInput } from "./books";
-import { AppLink, bookPath } from "./routing";
+import { getRequestErrorMessage, type ChronicleEvent, type ForkInput } from "../lib/books";
+import { AppLink, bookPath } from "../lib/routing";
 
 interface ForkFieldErrors {
   name?: string;

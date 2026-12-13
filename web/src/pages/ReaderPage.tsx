@@ -3,12 +3,12 @@ import {
   useRef,
   useState,
 } from "react";
-import AgentHandoff from "./AgentHandoff";
-import BookMaintenance from "./BookMaintenance";
-import EventEditForm from "./EventEditForm";
-import EventComposer from "./EventComposer";
-import ForkForm from "./ForkForm";
-import { comparisonPair } from "./comparison";
+import AgentHandoff from "../components/AgentHandoff";
+import BookMaintenance from "../components/BookMaintenance";
+import EventEditForm from "../components/EventEditForm";
+import EventComposer from "../components/EventComposer";
+import ForkForm from "../components/ForkForm";
+import { comparisonPair } from "../lib/comparison";
 import {
   appendEvent,
   appendEvents,
@@ -25,7 +25,7 @@ import {
   type BranchDetail,
   type ChronicleEvent,
   type ForkInput,
-} from "./books";
+} from "../lib/books";
 import {
   AppLink,
   bookPath,
@@ -37,8 +37,8 @@ import {
   saveLastLocation,
   useDocumentTitle,
   useLocation,
-} from "./routing";
-import { useSession } from "./session";
+} from "../lib/routing";
+import { useSession } from "../lib/session";
 
 interface ReaderPageProps {
   bookId: string;

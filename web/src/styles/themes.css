@@ -1,0 +1,140 @@
+html.scheme-parchment {
+  color-scheme: light;
+}
+
+html.scheme-midnight {
+  color-scheme: dark;
+  --bg-page: #151a21;
+  --bg-surface: #1d242e;
+  --bg-surface-muted: #232b37;
+  --bg-elevated: #252e3b;
+  --bg-tint: #283140;
+  --bg-tint-strong: #2c3647;
+  --bg-code: #0f141a;
+  --text-code: #eae6dc;
+  --border-code: #344052;
+
+  --text-primary: #eae6dc;
+  --text-muted: #b3b9c4;
+  --text-subtle: #9ba3b0;
+
+  --accent-primary: #e0a64b;
+  --accent-primary-deep: #c58a2d;
+  --accent-secondary: #3fb99d;
+  --branch-compare-a: #e0a64b;
+  --branch-compare-b: #3fb99d;
+
+  --border-subtle: #2f3947;
+  --border-strong: #465366;
+  --border-accent: #735a32;
+  --selection-bg: #3e4b5c;
+  --focus-ring: #f2be6b;
+  --grid-line: rgba(140, 160, 185, 0.14);
+
+  --notice-bg: #262e3a;
+  --notice-border: #6b5634;
+  --notice-text: #f0d7a8;
+
+  --error: #f08a7e;
+  --error-surface: #342023;
+  --error-border: #7a413d;
+  --success: #6fd39c;
+  --success-surface: #1b2f26;
+
+  --backdrop: rgba(6, 10, 16, 0.72);
+  --shadow-elevated: 0 16px 36px rgba(0, 0, 0, 0.45);
+}
+
+html.scheme-slate {
+  color-scheme: light;
+  --bg-page: #f3f5f8;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #eef2f7;
+  --bg-elevated: #ffffff;
+  --bg-tint: #ebf1f8;
+  --bg-tint-strong: #e2e9f3;
+  --bg-code: #1a2330;
+  --text-code: #f5f7fa;
+  --border-code: #2f3d52;
+
+  --text-primary: #1a2330;
+  --text-muted: #4b586b;
+  --text-subtle: #5c6a7d;
+
+  --accent-primary: #25589b;
+  --accent-primary-deep: #1a4176;
+  --accent-secondary: #226e62;
+  --branch-compare-a: #25589b;
+  --branch-compare-b: #226e62;
+
+  --border-subtle: #d3dbe6;
+  --border-strong: #aebbc9;
+  --border-accent: #9bb4d6;
+  --selection-bg: #d4e3f7;
+  --focus-ring: #1a4176;
+  --grid-line: rgba(120, 140, 168, 0.2);
+
+  --notice-bg: #ebf1f8;
+  --notice-border: #9bb4d6;
+  --notice-text: #1c3d6b;
+
+  --error: #a12d28;
+  --error-surface: #fdf0ef;
+  --error-border: #dfb3b0;
+  --success: #1f6148;
+  --success-surface: #edf6f2;
+}
+
+html.scheme-vermilion {
+  color-scheme: light;
+  --bg-page: #fafaf7;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #f3f1ea;
+  --bg-elevated: #ffffff;
+  --bg-tint: #fbf1ef;
+  --bg-tint-strong: #f0ebe2;
+  --bg-code: #1d1c1a;
+  --text-code: #faf8f2;
+  --border-code: #3a3733;
+
+  --text-primary: #141413;
+  --text-muted: #4f4c46;
+  --text-subtle: #5e5a52;
+
+  --accent-primary: #a63229;
+  --accent-primary-deep: #7f221b;
+  --accent-secondary: #2c5871;
+  --branch-compare-a: #a63229;
+  --branch-compare-b: #2c5871;
+
+  --border-subtle: #dcd6ca;
+  --border-strong: #b6ae9f;
+  --border-accent: #d8a9a3;
+  --selection-bg: #f1d4cf;
+  --focus-ring: #7f221b;
+  --grid-line: rgba(150, 140, 126, 0.2);
+
+  --notice-bg: #fbf1ef;
+  --notice-border: #d8a9a3;
+  --notice-text: #6e221c;
+
+  --error: #9c251d;
+  --error-surface: #fdf0ef;
+  --error-border: #ddb2ae;
+  --success: #255a3c;
+  --success-surface: #eef6f0;
+}
+
+html.surface-clean {
+  --grid-line: transparent;
+  --halo-glow: none;
+}
+
+html.surface-drafting {
+  --halo-glow: none;
+}
+
+html.surface-halo {
+  --halo-glow: 0 0 0 3px color-mix(in srgb, var(--accent-secondary) 26%, transparent),
+    0 8px 24px color-mix(in srgb, var(--accent-secondary) 18%, transparent);
+}

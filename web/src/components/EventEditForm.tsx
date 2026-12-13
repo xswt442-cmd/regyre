@@ -13,7 +13,7 @@ import {
   type EventInput,
   type MutationResult,
   type Source,
-} from "./books";
+} from "../lib/books";
 
 interface SourceDraft {
   key: string;

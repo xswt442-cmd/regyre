@@ -1,15 +1,17 @@
 import { useEffect, useRef } from "react";
 import logoUrl from "../../logo/transparent-bg/regyre-logo-128.png";
-import GraphPage from "./GraphPage";
-import ComparePage from "./ComparePage";
-import ReaderPage from "./ReaderPage";
-import ShelfPage from "./ShelfPage";
+import GraphPage from "./pages/GraphPage";
+import ComparePage from "./pages/ComparePage";
+import ReaderPage from "./pages/ReaderPage";
+import ShelfPage from "./pages/ShelfPage";
 import {
   AppLink,
   useDocumentTitle,
   useLocation,
-} from "./routing";
-import { SessionProvider, useSession } from "./session";
+} from "./lib/routing";
+import { SessionProvider, useSession } from "./lib/session";
+import { AppearanceProvider } from "./theme/appearance";
+import AppearanceMenu from "./theme/AppearanceMenu";
 
 function NotFoundPage() {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -116,6 +118,7 @@ function AppShell() {
                 返回书架
               </AppLink>
             )}
+            <AppearanceMenu />
             {mode === "hosted" && !authenticated && (
               <button
                 className="header-link header-session-button"
@@ -146,8 +149,10 @@ function AppShell() {
 
 export default function App() {
   return (
-    <SessionProvider>
-      <AppShell />
-    </SessionProvider>
+    <AppearanceProvider>
+      <SessionProvider>
+        <AppShell />
+      </SessionProvider>
+    </AppearanceProvider>
   );
 }

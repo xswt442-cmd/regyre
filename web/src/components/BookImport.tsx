@@ -8,9 +8,9 @@ import {
 import {
   getRequestErrorMessage,
   importBook,
-} from "./books";
-import { navigate } from "./routing";
-import "./maintenance.css";
+} from "../lib/books";
+import { navigate } from "../lib/routing";
+import "../styles/maintenance.css";
 
 interface BookImportProps {
   onCancel: () => void;

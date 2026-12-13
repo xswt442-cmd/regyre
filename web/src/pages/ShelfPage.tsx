@@ -5,13 +5,13 @@ import {
   useRef,
   useState,
 } from "react";
-import BookImport from "./BookImport";
+import BookImport from "../components/BookImport";
 import {
   createBook,
   fetchBooks,
   getRequestErrorMessage,
   type Book,
-} from "./books";
+} from "../lib/books";
 import {
   AppLink,
   bookPath,
@@ -19,8 +19,8 @@ import {
   navigate,
   readLastLocation,
   useDocumentTitle,
-} from "./routing";
-import { useSession } from "./session";
+} from "../lib/routing";
+import { useSession } from "../lib/session";
 
 type BooksState =
   | { status: "loading" }

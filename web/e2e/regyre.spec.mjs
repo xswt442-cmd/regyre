@@ -1778,3 +1778,84 @@ test("P2 large browser import and export preserve DAG and comparison", async ({
     }
   }
 });
+
+test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", async ({
+  page,
+}, testInfo) => {
+  let server;
+  let client;
+
+  try {
+    server = await startRegyre();
+    client = await connectMcp(server.endpoint, "p5-appearance");
+    const fixture = await seedP2Book(
+      client,
+      `P5 视觉 ${randomUUID().slice(0, 8)}`,
+    );
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}/graph?branch=${fixture.baselineId}&event=${fixture.rootId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator(".graph-viewport")).toBeVisible();
+
+    // Handoff is now in toolbar drawer, not a persistent banner above the canvas.
+    await expect(page.locator(".graph-handoff-drawer")).toHaveCount(0);
+    await button(page, "交给 Agent 续写").click();
+    await expect(page.locator(".graph-handoff-drawer")).toBeVisible();
+    await button(page, "关闭交接面板").click();
+    await expect(page.locator(".graph-handoff-drawer")).toHaveCount(0);
+
+    // Switch all 3 appearance axes and verify persistence across reload.
+    await button(page, "外观").click();
+    await page.getByRole("radio", { name: "微光" }).click();
+    await page.getByRole("radio", { name: "流光" }).click();
+
+    const schemes = [
+      { label: "羊皮档案", id: "parchment", themeColor: "#f5f2ec" },
+      { label: "午夜星盘", id: "midnight", themeColor: "#151a21" },
+      { label: "冷石展厅", id: "slate", themeColor: "#f3f5f8" },
+      { label: "宣纸朱批", id: "vermilion", themeColor: "#fafaf7" },
+    ];
+
+    for (const scheme of schemes) {
+      await page.getByRole("radio", { name: scheme.label }).click();
+      await expect(page.locator("html")).toHaveClass(
+        new RegExp(`scheme-${scheme.id}`),
+      );
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+        "content",
+        scheme.themeColor,
+      );
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await capture(page, testInfo, `p5-${scheme.id}-desktop.png`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(overflow).toBeLessThanOrEqual(4);
+      await capture(page, testInfo, `p5-${scheme.id}-narrow.png`);
+    }
+
+    // Switch back to midnight and reload to verify anti-FOUC persistence.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole("radio", { name: "午夜星盘" }).click();
+    await page.keyboard.press("Escape");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator("html")).toHaveClass(/scheme-midnight/);
+    await expect(page.locator("html")).toHaveClass(/surface-halo/);
+    await expect(page.locator("html")).toHaveClass(/motion-flow/);
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
+      "content",
+      "#151a21",
+    );
+  } finally {
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});

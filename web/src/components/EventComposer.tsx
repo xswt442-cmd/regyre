@@ -15,7 +15,7 @@ import {
   type ChronicleEvent,
   type EventInput,
   type Source,
-} from "./books";
+} from "../lib/books";
 
 interface SourceDraft {
   key: string;

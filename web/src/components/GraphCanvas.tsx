@@ -10,14 +10,14 @@ import {
   useRef,
   useState,
 } from "react";
-import type { GraphData } from "./books";
+import type { GraphData } from "../lib/books";
 import {
   buildGraphLayout,
   type GraphLayout,
   type GraphLayoutLane,
   type GraphLayoutNode,
-} from "./graphLayout";
-import "./graph-canvas.css";
+} from "../lib/graphLayout";
+import "../styles/graph-canvas.css";
 
 const MIN_ZOOM = 0.005;
 const MAX_ZOOM = 2.5;
@@ -639,6 +639,24 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       );
     }
 
+    const focusedEventIds = new Set<string>();
+    if (selectedEventId) {
+      const nodeLookup = new Map(layout.nodes.map((n) => [n.event.id, n]));
+      let currentId: string | null = selectedEventId;
+      while (currentId && !focusedEventIds.has(currentId)) {
+        focusedEventIds.add(currentId);
+        currentId = nodeLookup.get(currentId)?.event.predecessorId ?? null;
+      }
+      for (const edge of layout.causalEdges) {
+        if (edge.sourceEventId === selectedEventId) {
+          focusedEventIds.add(edge.targetEventId);
+        }
+        if (edge.targetEventId === selectedEventId) {
+          focusedEventIds.add(edge.sourceEventId);
+        }
+      }
+    }
+
     return (
       <section className="graph-shell" aria-label="史书关系图">
         <div className="graph-frame">
@@ -725,39 +743,60 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
                   </g>
 
                   <g className="graph-predecessor-edges">
-                    {layout.predecessorEdges.map((edge) => (
-                      <path
-                        className="graph-edge graph-edge--predecessor"
-                        key={`${edge.sourceEventId}-${edge.targetEventId}`}
-                        data-edge-kind="predecessor"
-                        data-source-event-id={edge.sourceEventId}
-                        data-target-event-id={edge.targetEventId}
-                        d={edge.path}
-                        markerEnd={`url(#${predecessorMarkerId})`}
-                      />
-                    ))}
+                    {layout.predecessorEdges.map((edge) => {
+                      const focused = !selectedEventId || (
+                        focusedEventIds.has(edge.sourceEventId) &&
+                        focusedEventIds.has(edge.targetEventId)
+                      );
+                      return (
+                        <path
+                          className={`graph-edge graph-edge--predecessor${focused ? "" : " graph-edge--dimmed"}`}
+                          key={`${edge.sourceEventId}-${edge.targetEventId}`}
+                          data-edge-kind="predecessor"
+                          data-source-event-id={edge.sourceEventId}
+                          data-target-event-id={edge.targetEventId}
+                          d={edge.path}
+                          markerEnd={`url(#${predecessorMarkerId})`}
+                        />
+                      );
+                    })}
                   </g>
 
                   <g className="graph-causal-edges">
-                    {layout.causalEdges.map((edge) => (
-                      <path
-                        className="graph-edge graph-edge--causal"
-                        key={`${edge.sourceEventId}-${edge.targetEventId}`}
-                        data-edge-kind="causal"
-                        data-source-event-id={edge.sourceEventId}
-                        data-target-event-id={edge.targetEventId}
-                        d={edge.path}
-                        markerEnd={`url(#${causalMarkerId})`}
-                      >
-                        <title>{edge.explanation}</title>
-                      </path>
-                    ))}
+                    {layout.causalEdges.map((edge) => {
+                      const directCausal =
+                        selectedEventId !== null &&
+                        (edge.sourceEventId === selectedEventId ||
+                          edge.targetEventId === selectedEventId);
+                      const focused =
+                        !selectedEventId ||
+                        directCausal ||
+                        (focusedEventIds.has(edge.sourceEventId) &&
+                          focusedEventIds.has(edge.targetEventId));
+                      return (
+                        <path
+                          className={`graph-edge graph-edge--causal${
+                            directCausal ? " graph-edge--causal-focused" : ""
+                          }${focused ? "" : " graph-edge--dimmed"}`}
+                          key={`${edge.sourceEventId}-${edge.targetEventId}`}
+                          data-edge-kind="causal"
+                          data-source-event-id={edge.sourceEventId}
+                          data-target-event-id={edge.targetEventId}
+                          d={edge.path}
+                          markerEnd={`url(#${causalMarkerId})`}
+                        >
+                          <title>{edge.explanation}</title>
+                        </path>
+                      );
+                    })}
                   </g>
                 </svg>
 
                 {layout.nodes.map((node) => {
                   const selected =
                     node.event.id === selectedEventId;
+                  const dimmed =
+                    selectedEventId !== null && !focusedEventIds.has(node.event.id);
                   const active =
                     node.branchId === activeBranchId;
                   const lane =
@@ -777,7 +816,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
 
                   return (
                     <button
-                      className={`graph-node${selected ? " graph-node--selected" : ""}${active ? " graph-node--active-branch" : ""}`}
+                      className={`graph-node${selected ? " graph-node--selected" : ""}${active ? " graph-node--active-branch" : ""}${dimmed ? " graph-node--dimmed" : ""}`}
                       key={node.event.id}
                       type="button"
                       data-event-id={node.event.id}

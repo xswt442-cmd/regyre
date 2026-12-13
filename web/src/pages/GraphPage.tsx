@@ -3,12 +3,12 @@ import {
   useRef,
   useState,
 } from "react";
-import AgentHandoff from "./AgentHandoff";
-import ForkForm from "./ForkForm";
+import AgentHandoff from "../components/AgentHandoff";
+import ForkForm from "../components/ForkForm";
 import GraphCanvas, {
   type GraphCanvasHandle,
-} from "./GraphCanvas";
-import { comparisonPair } from "./comparison";
+} from "../components/GraphCanvas";
+import { comparisonPair } from "../lib/comparison";
 import {
   fetchGraph,
   forkBranch,
@@ -19,7 +19,7 @@ import {
   type ForkInput,
   type GraphData,
   type GraphEdge,
-} from "./books";
+} from "../lib/books";
 import {
   AppLink,
   bookPath,
@@ -30,8 +30,9 @@ import {
   readLastLocation,
   saveLastLocation,
   useDocumentTitle,
-} from "./routing";
-import "./graph-page.css";
+} from "../lib/routing";
+import { useSession } from "../lib/session";
+import "../styles/graph-page.css";
 
 interface GraphPageProps {
   bookId: string;
@@ -252,8 +253,10 @@ export default function GraphPage({
   const [state, setState] = useState<GraphState>({ status: "loading" });
   const [notice, setNotice] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
+  const { canWrite } = useSession();
   const [zoomPercentage, setZoomPercentage] = useState(100);
   const [forkOpen, setForkOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
 
   const data = state.status === "ready" ? state.data : null;
   const location = data
@@ -716,10 +719,10 @@ export default function GraphPage({
             <button
               className="graph-page-icon-button"
               type="button"
-              onClick={() => canvasRef.current?.zoomBy(1.2)}
-              aria-label="放大"
+              onClick={() => canvasRef.current?.zoomBy(0.8)}
+              aria-label="缩小"
             >
-              +
+              −
             </button>
             <output aria-live="polite">
               {Math.round(zoomPercentage)}%
@@ -727,10 +730,10 @@ export default function GraphPage({
             <button
               className="graph-page-icon-button"
               type="button"
-              onClick={() => canvasRef.current?.zoomBy(0.8)}
-              aria-label="缩小"
+              onClick={() => canvasRef.current?.zoomBy(1.2)}
+              aria-label="放大"
             >
-              −
+              +
             </button>
           </div>
           <div
@@ -769,19 +772,46 @@ export default function GraphPage({
             >
               定位选中事件
             </button>
+            {canWrite && activeBranch && (
+              <button
+                className="button button--secondary graph-page-tool-button"
+                type="button"
+                onClick={() => setHandoffOpen(true)}
+              >
+                交给 Agent 续写
+              </button>
+            )}
           </div>
         </div>
       </section>
 
-      {activeBranch && (
-        <AgentHandoff
-          bookId={bookId}
-          bookTitle={graphTitle}
-          branch={activeBranch}
-          revision={data.book.revision}
-          selectedEvent={selectedEvent}
-          headEvent={headEvent}
-        />
+      {canWrite && handoffOpen && activeBranch && (
+        <div
+          className="login-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="交给 Agent 续写"
+        >
+          <div className="graph-handoff-drawer">
+            <div className="graph-handoff-drawer__bar">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={() => setHandoffOpen(false)}
+              >
+                关闭交接面板
+              </button>
+            </div>
+            <AgentHandoff
+              bookId={bookId}
+              bookTitle={graphTitle}
+              branch={activeBranch}
+              revision={data.book.revision}
+              selectedEvent={selectedEvent}
+              headEvent={headEvent}
+            />
+          </div>
+        </div>
       )}
 
       {notice && (

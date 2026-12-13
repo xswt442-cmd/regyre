@@ -1,14 +1,14 @@
 .graph-shell {
-  --graph-paper: var(--paper, #f5f2ec);
-  --graph-surface: var(--surface, #fffdfa);
-  --graph-ink: var(--ink, #232321);
-  --graph-muted: var(--muted, #56554f);
-  --graph-brass: var(--brass, #775220);
-  --graph-brass-deep: var(--brass-deep, #593b13);
-  --graph-gold: var(--gold, #b78a46);
-  --graph-line: var(--line, #d8d2c7);
-  --graph-line-strong: var(--line-strong, #b9af9e);
-  --graph-focus: var(--focus, #5b3a0f);
+  --graph-paper: var(--paper);
+  --graph-surface: var(--surface);
+  --graph-ink: var(--ink);
+  --graph-muted: var(--muted);
+  --graph-brass: var(--brass);
+  --graph-brass-deep: var(--brass-deep);
+  --graph-gold: var(--gold);
+  --graph-line: var(--line);
+  --graph-line-strong: var(--line-strong);
+  --graph-focus: var(--focus);
   display: flex;
   height: 100%;
   min-width: 0;
@@ -36,7 +36,7 @@
   background:
     linear-gradient(
       90deg,
-      rgba(183, 138, 70, 0.035),
+      color-mix(in srgb, var(--accent-secondary) 4%, transparent),
       transparent 32%
     ),
     var(--graph-paper);
@@ -76,18 +76,18 @@
 }
 
 .graph-lane-band {
-  fill: rgba(255, 253, 250, 0.58);
-  stroke: rgba(185, 175, 158, 0.38);
+  fill: color-mix(in srgb, var(--bg-surface) 58%, transparent);
+  stroke: color-mix(in srgb, var(--border-strong) 38%, transparent);
   stroke-width: 1;
 }
 
 .graph-lane-band:nth-child(even) {
-  fill: rgba(234, 216, 184, 0.16);
+  fill: color-mix(in srgb, var(--selection-bg) 22%, transparent);
 }
 
 .graph-lane-band--active {
-  fill: rgba(183, 138, 70, 0.13);
-  stroke: rgba(119, 82, 32, 0.58);
+  fill: color-mix(in srgb, var(--accent-secondary) 14%, transparent);
+  stroke: color-mix(in srgb, var(--accent-primary) 58%, transparent);
   stroke-width: 1.5;
 }
 
@@ -96,6 +96,15 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
+  transition: opacity var(--motion-duration) var(--motion-ease);
+}
+
+.graph-edge--dimmed {
+  opacity: 0.24;
+}
+
+html.motion-flow .graph-edge--causal-focused {
+  animation: causal-edge-flow 1.4s linear infinite;
 }
 
 .graph-edge--predecessor {
@@ -133,12 +142,12 @@
   left: 8px;
   display: flex;
   width: 136px;
-  height: 18px;
+  height: 22px;
   align-items: center;
   justify-content: center;
   padding: 0 6px;
   border-left: 3px solid var(--graph-line-strong);
-  background: rgba(255, 253, 250, 0.88);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
   color: var(--graph-muted);
   pointer-events: none;
 }
@@ -146,16 +155,16 @@
 .graph-lane-label span {
   overflow: hidden;
   font-family: var(--font-reading);
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .graph-lane-label--active {
   border-left-color: var(--graph-gold);
-  background: #fbf4e6;
+  background: var(--bg-tint);
   color: var(--graph-ink);
 }
 
@@ -174,12 +183,21 @@
   color: var(--graph-ink);
   font-family: var(--font-ui);
   text-align: left;
-  box-shadow: 0 3px 0 rgba(89, 59, 19, 0.08);
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--accent-primary-deep) 10%, transparent);
+  transition:
+    transform var(--motion-duration) var(--motion-ease),
+    opacity var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease),
+    background-color var(--motion-duration) var(--motion-ease);
+}
+
+.graph-node--dimmed {
+  opacity: 0.44;
 }
 
 .graph-node:hover {
   border-color: var(--graph-brass);
-  background: #fffaf1;
+  background: var(--bg-elevated);
 }
 
 .graph-node:focus-visible {
@@ -191,17 +209,18 @@
 .graph-node--active-branch {
   border-top-color: var(--graph-gold);
   box-shadow:
-    inset 3px 0 0 rgba(183, 138, 70, 0.62),
-    0 3px 0 rgba(89, 59, 19, 0.08);
+    inset 3px 0 0 color-mix(in srgb, var(--accent-secondary) 62%, transparent),
+    0 3px 0 color-mix(in srgb, var(--accent-primary-deep) 10%, transparent);
 }
 
 .graph-node--selected {
   z-index: 3;
   border-color: var(--graph-brass-deep);
-  background: #fbf3e4;
+  background: var(--bg-tint);
   box-shadow:
-    0 0 0 3px var(--selection, #ead8b8),
-    inset 0 0 0 1px var(--graph-brass-deep);
+    0 0 0 3px var(--selection),
+    inset 0 0 0 1px var(--graph-brass-deep),
+    var(--halo-glow);
 }
 
 .graph-node__kind {
@@ -244,11 +263,11 @@
 }
 
 .graph-error {
-  padding: var(--space-6, 24px);
-  border: 1px solid #d8b6b0;
-  border-left: 4px solid var(--error, #8a3028);
-  background: var(--error-surface, #fbefec);
-  color: var(--error, #8a3028);
+  padding: var(--space-6);
+  border: 1px solid var(--error-border);
+  border-left: 4px solid var(--error);
+  background: var(--error-surface);
+  color: var(--error);
 }
 
 .graph-error strong {

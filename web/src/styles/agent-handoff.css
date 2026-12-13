@@ -3,7 +3,7 @@
   border: 1px solid var(--line);
   border-top: 3px double var(--gold);
   background:
-    linear-gradient(110deg, rgba(183, 138, 70, 0.08), transparent 42%),
+    linear-gradient(110deg, color-mix(in srgb, var(--accent-secondary) 8%, transparent), transparent 42%),
     var(--surface);
 }
 
@@ -118,9 +118,9 @@
   margin: var(--space-2) 0 0;
   padding: var(--space-4);
   overflow: auto;
-  border: 1px solid #3e3b35;
-  background: #2b2925;
-  color: #fffaf0;
+  border: 1px solid var(--border-code);
+  background: var(--bg-code);
+  color: var(--text-code);
   font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   font-size: 0.78rem;
   line-height: 1.65;
@@ -147,7 +147,7 @@
 
 .agent-handoff__status--stale {
   padding: var(--space-2) var(--space-3);
-  border: 1px solid #d8b6b0;
+  border: 1px solid var(--error-border);
   background: var(--error-surface);
   color: var(--error);
 }

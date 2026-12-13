@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
 } from "react";
-import AgentHandoff from "./AgentHandoff";
+import AgentHandoff from "../components/AgentHandoff";
 import {
   fetchGraph,
   getRequestErrorMessage,
@@ -11,12 +11,12 @@ import {
   type Branch,
   type ChronicleEvent,
   type GraphData,
-} from "./books";
+} from "../lib/books";
 import {
   compareBranches,
   comparisonCandidates,
   type ComparisonSide,
-} from "./comparison";
+} from "../lib/comparison";
 import {
   AppLink,
   bookPath,
@@ -24,8 +24,8 @@ import {
   graphPath,
   navigate,
   useDocumentTitle,
-} from "./routing";
-import "./compare.css";
+} from "../lib/routing";
+import "../styles/compare.css";
 
 interface ComparePageProps {
   bookId: string;

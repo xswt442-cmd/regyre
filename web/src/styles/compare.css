@@ -1,8 +1,8 @@
 .compare-page {
-  --compare-left: #775220;
-  --compare-left-wash: rgba(119, 82, 32, 0.075);
-  --compare-right: #405b4b;
-  --compare-right-wash: rgba(64, 91, 75, 0.075);
+  --compare-left: var(--branch-compare-a);
+  --compare-left-wash: color-mix(in srgb, var(--branch-compare-a) 8%, transparent);
+  --compare-right: var(--branch-compare-b);
+  --compare-right-wash: color-mix(in srgb, var(--branch-compare-b) 8%, transparent);
   width: min(100% - 48px, 1440px);
   min-width: 0;
   margin-inline: auto;

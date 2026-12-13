@@ -15,8 +15,8 @@ import {
   type BookDetail,
   type Branch,
   type MutationResult,
-} from "./books";
-import "./maintenance.css";
+} from "../lib/books";
+import "../styles/maintenance.css";
 
 interface BookMaintenanceProps {
   book: BookDetail;

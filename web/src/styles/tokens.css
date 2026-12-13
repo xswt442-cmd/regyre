@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+
+  --bg-page: #f5f2ec;
+  --bg-surface: #fffdfa;
+  --bg-surface-muted: #faf6ee;
+  --bg-elevated: #fffefa;
+  --bg-tint: #fbf4e6;
+  --bg-tint-strong: #f1ede5;
+  --bg-code: #2b2925;
+  --text-code: #fffaf0;
+  --border-code: #3e3b35;
+
+  --text-primary: #232321;
+  --text-muted: #56554f;
+  --text-subtle: #66625a;
+
+  --accent-primary: #775220;
+  --accent-primary-deep: #593b13;
+  --accent-secondary: #b78a46;
+  --branch-compare-a: #775220;
+  --branch-compare-b: #2f6b55;
+
+  --border-subtle: #d8d2c7;
+  --border-strong: #b9af9e;
+  --border-accent: #d6c19d;
+  --selection-bg: #ead8b8;
+  --focus-ring: #5b3a0f;
+  --grid-line: rgba(185, 175, 158, 0.28);
+
+  --notice-bg: #fbf4e6;
+  --notice-border: #d6c19d;
+  --notice-text: #57401f;
+
+  --error: #8a3028;
+  --error-surface: #fbefec;
+  --error-border: #d8b6b0;
+  --success: #315c3f;
+  --success-surface: #edf5ef;
+
+  --backdrop: rgba(15, 23, 42, 0.56);
+  --shadow-elevated: 0 12px 28px rgba(35, 35, 33, 0.12);
+  --halo-glow: none;
+
+  /* Compatibility aliases consumed across layout & component stylesheets */
+  --paper: var(--bg-page);
+  --surface: var(--bg-surface);
+  --surface-muted: var(--bg-surface-muted);
+  --ink: var(--text-primary);
+  --muted: var(--text-muted);
+  --brass: var(--accent-primary);
+  --brass-deep: var(--accent-primary-deep);
+  --gold: var(--accent-secondary);
+  --line: var(--border-subtle);
+  --line-strong: var(--border-strong);
+  --selection: var(--selection-bg);
+  --focus: var(--focus-ring);
+
+  --font-ui: "Aptos", "Segoe UI Variable", "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --font-reading: "Iowan Old Style", "Palatino Linotype", "Book Antiqua",
+    "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --motion-duration: 180ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}

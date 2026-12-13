@@ -10,12 +10,12 @@ import {
   type Branch,
   type BranchDetail,
   type ChronicleEvent,
-} from "./books";
+} from "../lib/books";
 import {
   AppLink,
   bookPath,
-} from "./routing";
-import "./agent-handoff.css";
+} from "../lib/routing";
+import "../styles/agent-handoff.css";
 
 interface AgentHandoffProps {
   bookId: string;
