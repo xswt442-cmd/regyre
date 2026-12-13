@@ -21,33 +21,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Build archive
+      - name: Build standalone executable
+        run: node scripts/package.mjs ${{ matrix.target }}
+      - name: Verify checksum and run with a fresh SQLite database
         shell: bash
         run: |
-          npm --prefix web ci
-          npm --prefix web run build
-          tag="v$(node -p "require('./web/package.json').version")"
-          python scripts/package.py "$tag" ${{ matrix.target }}
-      - name: Start PostgreSQL on Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo systemctl start postgresql
-          sudo -u postgres createuser "$USER"
-          sudo -u postgres createdb -O "$USER" smoke
-          echo 'DATABASE_URL=postgres:///smoke?host=/var/run/postgresql' >> "$GITHUB_ENV"
-      - name: Start PostgreSQL on Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $pg = (Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
-          $data = Join-Path $env:RUNNER_TEMP pgdata
-          & "$pg\bin\initdb.exe" -D $data -U postgres -A trust
-          if ($LASTEXITCODE) { exit 1 }
-          & "$pg\bin\pg_ctl.exe" -D $data -l "$env:RUNNER_TEMP\postgres.log" -o "-h 127.0.0.1 -p 55432" -w start
-          "DATABASE_URL=postgres://postgres@127.0.0.1:55432/postgres?sslmode=disable" >> $env:GITHUB_ENV
-      - name: Smoke test extracted archive
-        shell: bash
-        run: python scripts/smoke.py dist/regyre-*
+          (cd dist && sha256sum --check SHA256SUMS)
+          node scripts/smoke.mjs dist/regyre-v*-${{ matrix.target }}-amd64*
       - uses: actions/upload-artifact@v7
         with:
           name: regyre-${{ matrix.target }}

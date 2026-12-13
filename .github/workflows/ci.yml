@@ -21,7 +21,7 @@ jobs:
       - run: node scripts/scan-secrets.mjs
       - run: node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict
       - run: node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict
-      - run: python3 scripts/release.py "v$(node -p "require('./web/package.json').version")"
+      - run: node scripts/release.mjs "v$(node -p "require('./web/package.json').version")" --preview
 
   integration:
     runs-on: ubuntu-latest
