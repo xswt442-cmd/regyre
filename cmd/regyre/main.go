@@ -96,7 +96,11 @@ func run(ctx context.Context, args []string) error {
 			sqlitePath = strings.TrimSpace(os.Getenv("REGYRE_SQLITE_PATH"))
 		}
 		if sqlitePath == "" {
-			sqlitePath = defaultSQLitePath()
+			dir, err := os.UserConfigDir()
+			if err != nil {
+				return fmt.Errorf("locate user data directory; specify --db: %w", err)
+			}
+			sqlitePath = filepath.Join(dir, "regyre", "regyre.db")
 		}
 		db, err = sqlite.Open(sqlitePath)
 		if err != nil {
@@ -187,14 +191,6 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
-func defaultSQLitePath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil || dir == "" {
-		return "regyre.db"
-	}
-	return filepath.Join(dir, "regyre", "regyre.db")
-}
-
 func openBrowser(targetURL string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
@@ -205,7 +201,7 @@ func openBrowser(targetURL string) {
 	default:
 		cmd = exec.Command("xdg-open", targetURL)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := cmd.Run(); err != nil {
 		log.Printf("open browser: %v", err)
 	}
 }
