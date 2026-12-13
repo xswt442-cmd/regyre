@@ -1,5 +1,5 @@
 # Local scratch / agent handoffs
-/testplace/
+testplace/
 
 # Go build & test output
 /bin/
