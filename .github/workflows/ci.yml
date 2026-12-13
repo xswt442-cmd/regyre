@@ -18,6 +18,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - run: node scripts/scan-secrets.mjs
       - run: node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict
       - run: node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict
       - run: python3 scripts/release.py "v$(node -p "require('./web/package.json').version")"
@@ -53,11 +54,13 @@ jobs:
       - name: Prepare isolated databases
         run: |
           for db in integration upgrade local_browser hosted_browser; do createdb "$db"; done
+      - name: Install native race detector prerequisites
+        run: sudo apt-get install -y build-essential
       - name: Go checks and PostgreSQL integration
         run: |
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
-          go test -count=1 -v ./...
+          CGO_ENABLED=1 go test -race -count=1 -v ./...
           go build -o bin/regyre ./cmd/regyre
       - name: Upgrade the previous schema and repeat migration
         env:
@@ -65,13 +68,21 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/previous"
           cp -r cmd internal go.mod go.sum "$RUNNER_TEMP/previous/"
-          (cd "$RUNNER_TEMP/previous" && rm internal/postgres/migrations/00004_latest_append.sql && go run ./cmd/regyre migrate)
+          (
+            set -e
+            cd "$RUNNER_TEMP/previous"
+            migrations=(internal/postgres/migrations/*.sql)
+            test "${#migrations[@]}" -gt 1
+            rm -- "${migrations[-1]}"
+            go run ./cmd/regyre migrate
+          )
           bin/regyre migrate
           bin/regyre migrate
-          psql -d upgrade -c 'SELECT latest_append_event_id FROM books LIMIT 0'
+          test "$(psql -d upgrade -Atc 'SELECT count(*) FROM goose_db_version WHERE version_id > 0 AND is_applied')" -eq "$(find internal/postgres/migrations -name '*.sql' | wc -l)"
       - name: Build browser application
         run: |
           npm --prefix web ci
+          npm --prefix web run lint
           npm --prefix web run typecheck
           npm --prefix web run build
       - name: Worker tests and static assets

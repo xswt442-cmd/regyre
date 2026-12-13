@@ -16,6 +16,8 @@ Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) when changing dom
 
 Start the application and its dedicated PostgreSQL instance using the [README](README.en.md).
 
+With GNU Make, use `make run`, `make migrate`, `make test`, `make race`, `make build` and `make docs`. Run `node scripts/scan-secrets.mjs` on tracked files. Use `go test -race -count=1 ./...` on a native host with CGO and a C compiler. Run `npm --prefix web run lint` after installing the web dependencies.
+
 - Run `git diff --check` for tracked changes and `gofmt -l cmd internal` for Go formatting. The formatter should list no files.
 - Run `go vet ./...`, `go test -count=1 ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend. Set `REGYRE_TEST_DATABASE_URL` to a dedicated test database to include PostgreSQL integration tests, which migrate it and write test records.
 - Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend.
