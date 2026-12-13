@@ -54,14 +54,16 @@ export const SECRET_RULES = [
   {
     name: "credential assignment",
     pattern:
-      /\b(?:api[_-]?key|apikey|secret(?:[_-]?key)?|aws[_-]?secret[_-]?access[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|bearer[_-]?token|password|passwd|private[_-]?key|signing[_-]?key)\b\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z0-9+/_=-]{16,})/i,
-    validate: (match) => looksLikeSecret(match.groups.value),
+      /(?:\b|_)(?:api[_-]?key|apikey|secret(?:[_-]?key)?|aws[_-]?secret[_-]?access[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|bearer[_-]?token|password|passwd|private[_-]?key|signing[_-]?key)\b\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z0-9+/_=-]{16,})/i,
+    validate: (match) =>
+      looksLikeSecret(match.groups.value, { minimumLength: 20, minimumEntropy: 4 }),
   },
   {
     name: "database URL password",
     pattern:
       /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis):\/\/[^:\s/@]+:(?<value>[^@\s/]{8,})@/i,
-    validate: (match) => looksLikeSecret(match.groups.value),
+    validate: (match) =>
+      looksLikeSecret(match.groups.value, { minimumLength: 12, minimumEntropy: 3.5 }),
   },
 ];
 
@@ -77,16 +79,16 @@ function shannonEntropy(value) {
   }, 0);
 }
 
-function looksLikeSecret(rawValue) {
+function looksLikeSecret(rawValue, { minimumLength, minimumEntropy }) {
   const value = rawValue.replace(/^["'`]|["'`]$/g, "").trim();
-  if (value.length < 20 || PLACEHOLDER_VALUE.test(value)) {
+  if (value.length < minimumLength || PLACEHOLDER_VALUE.test(value)) {
     return false;
   }
 
   const characterClasses = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((pattern) =>
     pattern.test(value),
   );
-  return characterClasses.length >= 3 && shannonEntropy(value) >= 4;
+  return characterClasses.length >= 3 && shannonEntropy(value) >= minimumEntropy;
 }
 
 function ruleMatches(line, rule) {
