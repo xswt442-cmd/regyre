@@ -84,7 +84,7 @@ func (s *Service) ReadContext(
 		Causality: make([]CausalEdge, 0),
 	}
 
-	err = s.store.ReadTx(ctx, func(repo ReadRepo) error {
+	err = s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
 		book, err := repo.GetBook(ctx, bookID)
 		if err != nil {
 			return err

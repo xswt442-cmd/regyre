@@ -21,7 +21,7 @@ func (s *Service) ReadGraph(ctx context.Context, bookID string) (BookGraph, erro
 	}
 
 	var graph BookGraph
-	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
 		var err error
 		graph.Book, err = repo.GetBook(ctx, bookID)
 		if err != nil {

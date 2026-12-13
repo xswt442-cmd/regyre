@@ -512,6 +512,215 @@ func TestP2HostedGatewayReadWriteProtection(t *testing.T) {
 	requireStatus(t, response, http.StatusNotFound)
 }
 
+func TestP4HostedAnonymousVisibilityBoundary(t *testing.T) {
+	service, db := p2TestService(t)
+	ctx := context.Background()
+	book, err := service.CreateBook(ctx, "P4 visibility boundary", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branches, err := service.ListBranches(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := branches[0]
+	appended, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
+		ExpectedRevision: book.Revision,
+		OperationID:      "p4-visibility-boundary",
+		Event: app.EventInput{
+			Title: "Private event",
+			Body:  "Visible only after explicit publication.",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gateway := testGateway()
+	mcpHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := Handler(service, db.PingContext, nil, mcpHandler, gateway)
+	login := hostedRequest(
+		handler,
+		http.MethodPost,
+		"/api/session",
+		`{"email":"owner@example.test","password":"synthetic-owner-password"}`,
+	)
+	requireStatus(t, login, http.StatusNoContent)
+	cookies := login.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("login cookies = %d, want 1", len(cookies))
+	}
+	ownerCookie := cookies[0].Name + "=" + cookies[0].Value
+
+	readPaths := []string{
+		"/api/books/" + book.ID,
+		"/api/books/" + book.ID + "/graph",
+		"/api/books/" + book.ID + "/branches",
+		"/api/books/" + book.ID + "/branches/" + baseline.ID,
+		"/api/books/" + book.ID + "/branches/" + baseline.ID + "/context",
+	}
+	requireAnonymousReadStatus := func(want int) {
+		t.Helper()
+		for _, path := range readPaths {
+			t.Run(http.StatusText(want)+" "+path, func(t *testing.T) {
+				response := hostedRequestWithCookie(handler, http.MethodGet, path, "", "")
+				requireStatus(t, response, want)
+			})
+		}
+	}
+	requireAnonymousReadStatus(http.StatusNotFound)
+
+	privateBook := hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID, "", "")
+	missingBook := hostedRequestWithCookie(
+		handler,
+		http.MethodGet,
+		"/api/books/00000000-0000-0000-0000-000000000001",
+		"",
+		"",
+	)
+	if privateBook.Code != missingBook.Code || privateBook.Body.String() != missingBook.Body.String() {
+		t.Fatalf(
+			"private response differs from missing response: private=%d %q missing=%d %q",
+			privateBook.Code,
+			privateBook.Body.String(),
+			missingBook.Code,
+			missingBook.Body.String(),
+		)
+	}
+
+	response := hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", "")
+	requireStatus(t, response, http.StatusOK)
+	var anonymousList struct {
+		Books []app.Book `json:"books"`
+	}
+	decodeResponse(t, response, &anonymousList)
+	if anonymousList.Books == nil {
+		t.Fatal("anonymous private-only list is null, want an array")
+	}
+	for _, listed := range anonymousList.Books {
+		if listed.ID == book.ID || listed.Visibility != "public" {
+			t.Fatalf("anonymous list leaked private book: %+v", anonymousList.Books)
+		}
+	}
+
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", ownerCookie)
+	requireStatus(t, response, http.StatusOK)
+	var ownerList struct {
+		Books []app.Book `json:"books"`
+	}
+	decodeResponse(t, response, &ownerList)
+	if !containsBook(ownerList.Books, book.ID) {
+		t.Fatalf("owner private list = %+v", ownerList.Books)
+	}
+	for _, path := range readPaths {
+		response := hostedRequestWithCookie(handler, http.MethodGet, path, "", ownerCookie)
+		requireStatus(t, response, http.StatusOK)
+	}
+
+	response = hostedRequestWithOrigin(
+		handler,
+		http.MethodPatch,
+		"/api/books/"+book.ID,
+		`{"title":"P4 visibility boundary","description":"","visibility":"public","expectedRevision":1}`,
+		ownerCookie,
+		gateway.PublicOrigin,
+	)
+	requireStatus(t, response, http.StatusOK)
+
+	requireAnonymousReadStatus(http.StatusOK)
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", "")
+	requireStatus(t, response, http.StatusOK)
+	decodeResponse(t, response, &anonymousList)
+	if !containsBook(anonymousList.Books, book.ID) {
+		t.Fatalf("anonymous public list = %+v", anonymousList.Books)
+	}
+	for _, listed := range anonymousList.Books {
+		if listed.Visibility != "public" {
+			t.Fatalf("anonymous list contains a non-public book: %+v", anonymousList.Books)
+		}
+	}
+
+	writes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/books"},
+		{http.MethodPatch, "/api/books/" + book.ID},
+		{http.MethodDelete, "/api/books/" + book.ID},
+		{http.MethodPatch, "/api/books/" + book.ID + "/branches/" + baseline.ID},
+		{http.MethodDelete, "/api/books/" + book.ID + "/branches/" + baseline.ID},
+		{
+			http.MethodPatch,
+			"/api/books/" + book.ID + "/branches/" + baseline.ID + "/events/" + appended.Event.ID,
+		},
+		{http.MethodPost, "/api/books/" + book.ID + "/branches/" + baseline.ID + "/events"},
+		{http.MethodPost, "/api/books/" + book.ID + "/branches/" + baseline.ID + "/forks"},
+		{http.MethodPost, "/api/books/import"},
+	}
+	for _, write := range writes {
+		t.Run("anonymous write "+write.method+" "+write.path, func(t *testing.T) {
+			response := hostedRequestWithOrigin(
+				handler,
+				write.method,
+				write.path,
+				`{}`,
+				"",
+				gateway.PublicOrigin,
+			)
+			requireStatus(t, response, http.StatusUnauthorized)
+		})
+	}
+	response = hostedRequestWithCookie(
+		handler,
+		http.MethodGet,
+		"/api/books/"+book.ID+"/export?format=json",
+		"",
+		"",
+	)
+	requireStatus(t, response, http.StatusUnauthorized)
+
+	response = hostedRequestWithOrigin(
+		handler,
+		http.MethodPatch,
+		"/api/books/"+book.ID,
+		`{"title":"P4 visibility boundary","description":"","visibility":"private","expectedRevision":2}`,
+		ownerCookie,
+		gateway.PublicOrigin,
+	)
+	requireStatus(t, response, http.StatusOK)
+
+	requireAnonymousReadStatus(http.StatusNotFound)
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", "")
+	requireStatus(t, response, http.StatusOK)
+	decodeResponse(t, response, &anonymousList)
+	if anonymousList.Books == nil {
+		t.Fatal("anonymous list after revocation is null, want an array")
+	}
+	if containsBook(anonymousList.Books, book.ID) {
+		t.Fatalf("anonymous list retained revoked book: %+v", anonymousList.Books)
+	}
+	for _, listed := range anonymousList.Books {
+		if listed.Visibility != "public" {
+			t.Fatalf("anonymous list contains a non-public book: %+v", anonymousList.Books)
+		}
+	}
+	for _, path := range readPaths {
+		response := hostedRequestWithCookie(handler, http.MethodGet, path, "", ownerCookie)
+		requireStatus(t, response, http.StatusOK)
+	}
+}
+
+func containsBook(books []app.Book, id string) bool {
+	for _, book := range books {
+		if book.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func p2TestService(t *testing.T) (*app.Service, *sql.DB) {
 	t.Helper()
 	dsn := os.Getenv("REGYRE_TEST_DATABASE_URL")

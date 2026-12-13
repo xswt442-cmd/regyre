@@ -37,7 +37,7 @@ func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, e
 		Events:        make([]Event, 0),
 		CausalEdges:   make([]CausalEdge, 0),
 	}
-	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
 		book, err := repo.GetBook(ctx, bookID)
 		if err != nil {
 			return err

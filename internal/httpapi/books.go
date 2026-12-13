@@ -19,34 +19,9 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 	owner := func(r *http.Request) bool {
 		return !hosted || (isOwner != nil && isOwner(r))
 	}
-	requirePublicBook := func(w http.ResponseWriter, r *http.Request) bool {
-		if owner(r) {
-			return true
-		}
-		book, err := service.GetBook(r.Context(), r.PathValue("book"))
-		if err != nil {
-			writeResult(w, http.StatusOK, nil, err)
-			return false
-		}
-		if book.Visibility != "public" {
-			writeJSON(w, http.StatusNotFound, errorBody{Code: "not_found", Error: "record not found"})
-			return false
-		}
-		return true
-	}
-
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := service.ListBooks(r.Context())
-		if err == nil && !owner(r) {
-			publicBooks := make([]app.Book, 0)
-			for _, book := range books {
-				if book.Visibility == "public" {
-					publicBooks = append(publicBooks, book)
-				}
-			}
-			books = publicBooks
-		}
 		writeResult(w, http.StatusOK, struct {
 			Books []app.Book `json:"books"`
 		}{Books: books}, err)
@@ -63,32 +38,20 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 		writeResult(w, http.StatusCreated, book, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublicBook(w, r) {
-			return
-		}
 		book, err := service.GetBook(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, book, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/graph", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublicBook(w, r) {
-			return
-		}
 		graph, err := service.ReadGraph(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, graph, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/branches", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublicBook(w, r) {
-			return
-		}
 		branches, err := service.ListBranches(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, struct {
 			Branches []app.Branch `json:"branches"`
 		}{Branches: branches}, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/branches/{branch}", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublicBook(w, r) {
-			return
-		}
 		history, err := service.ReadBranch(r.Context(), r.PathValue("book"), r.PathValue("branch"))
 		writeResult(w, http.StatusOK, history, err)
 	})
@@ -100,10 +63,12 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/events", appendEvents(service))
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/forks", forkBranch(service))
 	mux.HandleFunc("GET /api/books/{book}/branches/{branch}/context", func(w http.ResponseWriter, r *http.Request) {
-		if !requirePublicBook(w, r) {
+		input, ok := parseContextInput(w, r)
+		if !ok {
 			return
 		}
-		readContext(service)(w, r)
+		result, err := service.ReadContext(r.Context(), r.PathValue("book"), r.PathValue("branch"), input)
+		writeResult(w, http.StatusOK, result, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/export", exportBook(service))
 	mux.HandleFunc("POST /api/books/import", importBook(service))
@@ -112,6 +77,7 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 		defer cancel()
 		r = r.WithContext(ctx)
 		if !owner(r) {
+			r = r.WithContext(app.PublicRead(ctx))
 			if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasSuffix(r.URL.Path, "/export") {
 				writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
 				return
@@ -132,36 +98,33 @@ func forkBranch(service *app.Service) http.HandlerFunc {
 	}
 }
 
-func readContext(service *app.Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		input := app.ContextInput{
-			AfterEventID: query.Get("afterEventId"),
-			EventID:      query.Get("eventId"),
-		}
-		if query.Has("expectedRevision") {
-			expectedRevision, err := strconv.ParseInt(query.Get("expectedRevision"), 10, 64)
-			if err != nil || expectedRevision < 1 {
-				writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedRevision must be a positive integer"})
-				return
-			}
-			input.ExpectedRevision = expectedRevision
-		}
-		if query.Has("snapshotHeadId") {
-			head := query.Get("snapshotHeadId")
-			input.SnapshotHeadID = &head
-		}
-		if query.Has("limit") {
-			limit, err := strconv.Atoi(query.Get("limit"))
-			if err != nil || limit <= 0 {
-				writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "limit must be a positive integer"})
-				return
-			}
-			input.Limit = limit
-		}
-		result, err := service.ReadContext(r.Context(), r.PathValue("book"), r.PathValue("branch"), input)
-		writeResult(w, http.StatusOK, result, err)
+func parseContextInput(w http.ResponseWriter, r *http.Request) (app.ContextInput, bool) {
+	query := r.URL.Query()
+	input := app.ContextInput{
+		AfterEventID: query.Get("afterEventId"),
+		EventID:      query.Get("eventId"),
 	}
+	if query.Has("expectedRevision") {
+		expectedRevision, err := strconv.ParseInt(query.Get("expectedRevision"), 10, 64)
+		if err != nil || expectedRevision < 1 {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedRevision must be a positive integer"})
+			return app.ContextInput{}, false
+		}
+		input.ExpectedRevision = expectedRevision
+	}
+	if query.Has("snapshotHeadId") {
+		head := query.Get("snapshotHeadId")
+		input.SnapshotHeadID = &head
+	}
+	if query.Has("limit") {
+		limit, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || limit <= 0 {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "limit must be a positive integer"})
+			return app.ContextInput{}, false
+		}
+		input.Limit = limit
+	}
+	return input, true
 }
 
 func appendEvents(service *app.Service) http.HandlerFunc {

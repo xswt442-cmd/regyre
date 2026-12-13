@@ -38,6 +38,15 @@ func (s *Service) ListBooks(ctx context.Context) ([]Book, error) {
 	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
 		var err error
 		books, err = repo.ListBooks(ctx)
+		if err == nil && ctx.Value(publicReadKey{}) == true {
+			public := make([]Book, 0, len(books))
+			for _, book := range books {
+				if book.Visibility == "public" {
+					public = append(public, book)
+				}
+			}
+			books = public
+		}
 		return err
 	})
 	return books, err
@@ -88,7 +97,7 @@ func (s *Service) GetBook(ctx context.Context, bookID string) (Book, error) {
 		return Book{}, err
 	}
 	var book Book
-	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
 		var err error
 		book, err = repo.GetBook(ctx, bookID)
 		return err
