@@ -2211,3 +2211,134 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
     }
   }
 });
+
+test("P7 open event edit and composer drafts bind snapshot across concurrent updates", async ({
+  page,
+}) => {
+  let server;
+  let second;
+
+  try {
+    server = await startRegyre();
+    second = await connectMcp(server.endpoint, "p7-draft-snapshot");
+    const fixture = await seedP2Book(
+      second,
+      `P7 草稿快照 ${randomUUID().slice(0, 8)}`,
+    );
+
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}?branch=${fixture.baselineId}&event=${fixture.rootId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+
+    // Open event edit form and modify only the title while keeping an open composer draft.
+    await button(page, `修订《${fixture.rootTitle}》`).click();
+    const editForm = page.locator(".event-edit");
+    await editForm.getByLabel("事件标题", { exact: true }).fill("A 仅改标题草稿");
+
+    const composer = page.locator(".composer");
+    await composer.getByLabel("事件标题", { exact: true }).fill("A 的并发续写草稿");
+    await composer.getByLabel("事件正文", { exact: true }).fill("基于旧末尾编写的正文。");
+
+    const bRevisedBody = "B 客户端并发修订后的共享事件正文。";
+    const preview = await callSuccess(second, "update_event", {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      eventId: fixture.rootId,
+      event: {
+        title: fixture.rootTitle,
+        body: bRevisedBody,
+        displayTime: "2026-12-13",
+        sources: [],
+      },
+      expectedRevision: fixture.revision,
+      expectedHeadId: fixture.baselineHeadId,
+    });
+    const updated = await callSuccess(second, "update_event", {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      eventId: fixture.rootId,
+      event: {
+        title: fixture.rootTitle,
+        body: bRevisedBody,
+        displayTime: "2026-12-13",
+        sources: [],
+      },
+      expectedRevision: fixture.revision,
+      expectedHeadId: fixture.baselineHeadId,
+      confirmedBranchIds: preview.affectedBranches.map(({ id }) => id),
+    });
+
+    const concurrentHead = await appendP2Events(second, {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      expectedRevision: updated.revision,
+      expectedHeadId: fixture.baselineHeadId,
+      events: [{
+        key: "b-head",
+        title: "并发末尾事件",
+        body: "B 在基线末尾追加的事件。",
+        sources: [],
+      }],
+    });
+
+    // Trigger Agent Handoff refresh and open the new head inside the same reader view.
+    await button(page, "生成交接").click();
+    const handoffHeadLink = page
+      .locator(".agent-handoff__panel")
+      .getByRole("link", { name: "《并发末尾事件》", exact: true });
+    await expect(handoffHeadLink).toBeVisible();
+    await handoffHeadLink.click();
+
+    // Both open forms must detect external changes and refuse silent overwrite.
+    const editAlert = editForm.getByRole("alert");
+    await expect(editAlert).toContainText(/外部变更/);
+    await expect(editAlert).toContainText(bRevisedBody);
+    await expect(editForm.getByRole("button", { name: "保存修订", exact: true })).toBeDisabled();
+
+    // Loading latest server content brings B's revised body into the form cleanly.
+    await editForm.getByRole("button", { name: "加载最新内容（放弃草稿）", exact: true }).click();
+    await expect(editForm.getByLabel("事件正文", { exact: true })).toHaveValue(bRevisedBody);
+    await editForm.getByLabel("事件标题", { exact: true }).fill("确认合并后的新标题");
+    await editForm.getByRole("button", { name: "保存修订", exact: true }).click();
+    await editForm.getByRole("button", { name: /确认修订（影响/ }).click();
+    await expect(editForm).toHaveCount(0);
+
+    const afterEditContext = await callSuccess(second, "read_context", {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      eventId: fixture.rootId,
+    });
+    expect(afterEditContext.selectedEvent.title).toBe("确认合并后的新标题");
+    expect(afterEditContext.selectedEvent.body).toBe(bRevisedBody);
+
+    // Composer still blocks blind submit until user explicitly confirms the new branch head.
+    const composerAlert = composer.getByRole("alert");
+    await expect(composerAlert).toContainText(/外部变更/);
+    await expect(composerAlert).toContainText(concurrentHead.headEventId);
+    await expect(composer.getByRole("button", { name: "保存事件", exact: true })).toBeDisabled();
+
+    await composer.getByRole("button", { name: "确认基于最新分支末尾续写", exact: true }).click();
+    await expect(composerAlert).toHaveCount(0);
+    const savedOnNewHead = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      response
+        .url()
+        .endsWith(
+          `/api/books/${fixture.book.id}/branches/${fixture.baselineId}/events`,
+        ),
+    );
+    await composer.getByRole("button", { name: "保存事件", exact: true }).click();
+    expect((await savedOnNewHead).status()).toBe(201);
+    await expect(
+      page.getByRole("heading", { name: "A 的并发续写草稿", exact: true }),
+    ).toBeVisible();
+  } finally {
+    if (second) {
+      await second.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});

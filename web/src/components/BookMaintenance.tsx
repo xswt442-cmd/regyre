@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -123,10 +124,18 @@ function BookEditForm({
 }: BookEditFormProps) {
   const baseId = useId();
   const submitRef = useRef(false);
+  const currentVisibility: "private" | "public" =
+    book.visibility === "public" ? "public" : "private";
+  const [snapshot, setSnapshot] = useState(() => ({
+    revision: expectedRevision,
+    title: book.title,
+    description: book.description,
+    visibility: currentVisibility,
+  }));
   const [title, setTitle] = useState(book.title);
   const [description, setDescription] = useState(book.description);
   const [visibility, setVisibility] = useState<"private" | "public">(
-    book.visibility === "public" ? "public" : "private",
+    currentVisibility,
   );
   const [titleError, setTitleError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -135,17 +144,80 @@ function BookEditForm({
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
 
+  const isDirty =
+    title !== snapshot.title ||
+    description !== snapshot.description ||
+    visibility !== snapshot.visibility;
+  const externallyChanged =
+    expectedRevision !== snapshot.revision ||
+    book.title !== snapshot.title ||
+    book.description !== snapshot.description ||
+    currentVisibility !== snapshot.visibility;
+  const staleDraft = isDirty && externallyChanged;
+
+  useEffect(() => {
+    if (!isDirty && externallyChanged) {
+      setTitle(book.title);
+      setDescription(book.description);
+      setVisibility(currentVisibility);
+      setSnapshot({
+        revision: expectedRevision,
+        title: book.title,
+        description: book.description,
+        visibility: currentVisibility,
+      });
+      setTitleError(null);
+      setRequestError(null);
+      setCanReload(false);
+    }
+  }, [
+    isDirty,
+    externallyChanged,
+    expectedRevision,
+    book.title,
+    book.description,
+    currentVisibility,
+  ]);
+
   const titleId = `${baseId}-book-title`;
   const descriptionId = `${baseId}-book-description`;
   const visibilityId = `${baseId}-book-visibility`;
   const titleErrorId = `${baseId}-book-title-error`;
+
+  function applyLatestBook(): void {
+    setTitle(book.title);
+    setDescription(book.description);
+    setVisibility(currentVisibility);
+    setSnapshot({
+      revision: expectedRevision,
+      title: book.title,
+      description: book.description,
+      visibility: currentVisibility,
+    });
+    setTitleError(null);
+    setRequestError(null);
+    setCanReload(false);
+    setStatus("已同步最新史书信息，可在此基础上继续修改。");
+  }
+
+  function confirmDraftOnLatestBook(): void {
+    setSnapshot({
+      revision: expectedRevision,
+      title: book.title,
+      description: book.description,
+      visibility: currentVisibility,
+    });
+    setRequestError(null);
+    setCanReload(false);
+    setStatus("已确认基于最新史书版本保留当前草稿，可以保存。");
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
 
-    if (submitRef.current) {
+    if (submitRef.current || staleDraft) {
       return;
     }
 
@@ -164,11 +236,19 @@ function BookEditForm({
     setCanReload(false);
 
     try {
+      const nextTitle = title.trim();
+      const nextDescription = description.trim();
       const result = await updateBook(book.id, {
-        title: title.trim(),
-        description: description.trim(),
+        title: nextTitle,
+        description: nextDescription,
         visibility,
-        expectedRevision,
+        expectedRevision: snapshot.revision,
+      });
+      setSnapshot({
+        revision: result.revision,
+        title: nextTitle,
+        description: nextDescription,
+        visibility,
       });
       await onSaved(result);
       setStatus("史书信息已保存。");
@@ -192,7 +272,6 @@ function BookEditForm({
     try {
       await onReload();
       setCanReload(false);
-      setStatus("已读取最新版本。草稿仍在，可以再次保存。");
     } catch (error) {
       setRequestError(getRequestErrorMessage(error));
     } finally {
@@ -269,6 +348,34 @@ function BookEditForm({
             <option value="public">公开（允许匿名只读浏览）</option>
           </select>
         </div>
+        {staleDraft && (
+          <div className="status-message status-message--error" role="alert">
+            <p>
+              史书信息在编辑后已从外部更新（草稿基于版本 {snapshot.revision}，最新为版本{" "}
+              {expectedRevision}；最新可见性为{" "}
+              {currentVisibility === "public" ? "公开" : "私密"}，标题《
+              {book.title.trim() || "未命名史书"}》）。请先同步最新信息或确认保留当前草稿后再保存。
+            </p>
+            <div className="maintenance-actions">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={applyLatestBook}
+                disabled={submitting}
+              >
+                载入最新史书信息
+              </button>
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={confirmDraftOnLatestBook}
+                disabled={submitting}
+              >
+                确认基于最新版本保存草稿
+              </button>
+            </div>
+          </div>
+        )}
         {requestError && (
           <div className="status-message status-message--error" role="alert">
             <p>{requestError}</p>
@@ -292,7 +399,7 @@ function BookEditForm({
         <button
           className="button button--primary"
           type="submit"
-          disabled={submitting}
+          disabled={submitting || staleDraft}
         >
           {submitting ? "正在保存…" : "保存史书"}
         </button>
@@ -315,10 +422,15 @@ function BranchEditForm({
 }: BranchEditFormProps) {
   const baseId = useId();
   const submitRef = useRef(false);
+  const currentHypothesis = branch.baseline ? "" : branch.hypothesis;
+  const [snapshot, setSnapshot] = useState(() => ({
+    revision: expectedRevision,
+    headEventId: branch.headEventId,
+    name: branch.name,
+    hypothesis: currentHypothesis,
+  }));
   const [name, setName] = useState(branch.name);
-  const [hypothesis, setHypothesis] = useState(
-    branch.baseline ? "" : branch.hypothesis,
-  );
+  const [hypothesis, setHypothesis] = useState(currentHypothesis);
   const [nameError, setNameError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -326,16 +438,75 @@ function BranchEditForm({
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
 
+  const isDirty =
+    name !== snapshot.name || hypothesis !== snapshot.hypothesis;
+  const externallyChanged =
+    expectedRevision !== snapshot.revision ||
+    branch.headEventId !== snapshot.headEventId ||
+    branch.name !== snapshot.name ||
+    currentHypothesis !== snapshot.hypothesis;
+  const staleDraft = isDirty && externallyChanged;
+
+  useEffect(() => {
+    if (!isDirty && externallyChanged) {
+      setName(branch.name);
+      setHypothesis(currentHypothesis);
+      setSnapshot({
+        revision: expectedRevision,
+        headEventId: branch.headEventId,
+        name: branch.name,
+        hypothesis: currentHypothesis,
+      });
+      setNameError(null);
+      setRequestError(null);
+      setCanReload(false);
+    }
+  }, [
+    isDirty,
+    externallyChanged,
+    expectedRevision,
+    branch.headEventId,
+    branch.name,
+    currentHypothesis,
+  ]);
+
   const nameId = `${baseId}-branch-name`;
   const hypothesisId = `${baseId}-branch-hypothesis`;
   const nameErrorId = `${baseId}-branch-name-error`;
+
+  function applyLatestBranch(): void {
+    setName(branch.name);
+    setHypothesis(currentHypothesis);
+    setSnapshot({
+      revision: expectedRevision,
+      headEventId: branch.headEventId,
+      name: branch.name,
+      hypothesis: currentHypothesis,
+    });
+    setNameError(null);
+    setRequestError(null);
+    setCanReload(false);
+    setStatus("已同步最新分支信息，可在此基础上继续修改。");
+  }
+
+  function confirmDraftOnLatestBranch(): void {
+    setSnapshot({
+      revision: expectedRevision,
+      headEventId: branch.headEventId,
+      name: branch.name,
+      hypothesis: currentHypothesis,
+    });
+    setRequestError(null);
+    setCanReload(false);
+    setStatus("已确认基于最新分支版本保留当前草稿，可以保存。");
+  }
 
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
 
-    if (submitRef.current) {
+    if (submitRef.current || staleDraft) {
       return;
     }
 
@@ -354,11 +525,19 @@ function BranchEditForm({
     setCanReload(false);
 
     try {
+      const nextName = name.trim();
+      const nextHypothesis = branch.baseline ? "" : hypothesis.trim();
       const result = await updateBranch(bookId, branch.id, {
-        name: name.trim(),
-        hypothesis: branch.baseline ? "" : hypothesis.trim(),
-        expectedRevision,
-        expectedHeadId: branch.headEventId,
+        name: nextName,
+        hypothesis: nextHypothesis,
+        expectedRevision: snapshot.revision,
+        expectedHeadId: snapshot.headEventId,
+      });
+      setSnapshot({
+        revision: result.revision,
+        headEventId: snapshot.headEventId,
+        name: nextName,
+        hypothesis: nextHypothesis,
       });
       await onSaved(result);
       setStatus("分支信息已保存。");
@@ -382,7 +561,6 @@ function BranchEditForm({
     try {
       await onReload();
       setCanReload(false);
-      setStatus("已读取最新版本。草稿仍在，可以再次保存。");
     } catch (error) {
       setRequestError(getRequestErrorMessage(error));
     } finally {
@@ -442,6 +620,32 @@ function BranchEditForm({
             />
           </div>
         )}
+        {staleDraft && (
+          <div className="status-message status-message--error" role="alert">
+            <p>
+              当前分支在编辑后已从外部更新（草稿基于版本 {snapshot.revision}，最新为版本{" "}
+              {expectedRevision}，最新名称“{branch.name.trim() || "未命名分支"}”）。请先同步或确认保留草稿后再保存。
+            </p>
+            <div className="maintenance-actions">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={applyLatestBranch}
+                disabled={submitting}
+              >
+                载入最新分支信息
+              </button>
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={confirmDraftOnLatestBranch}
+                disabled={submitting}
+              >
+                确认基于最新版本保存草稿
+              </button>
+            </div>
+          </div>
+        )}
         {requestError && (
           <div className="status-message status-message--error" role="alert">
             <p>{requestError}</p>
@@ -465,7 +669,7 @@ function BranchEditForm({
         <button
           className="button button--primary"
           type="submit"
-          disabled={submitting}
+          disabled={submitting || staleDraft}
         >
           {submitting ? "正在保存…" : "保存分支"}
         </button>
@@ -536,6 +740,7 @@ function ExportCard({ book }: ExportCardProps) {
           {exporting === "markdown" ? "正在导出…" : "导出 Markdown"}
         </button>
       </div>
+
       {error && (
         <p className="status-message status-message--error" role="alert">
           {error}
@@ -566,6 +771,13 @@ function DeleteCard({
   onBookDeleted,
 }: DeleteCardProps) {
   const baseId = useId();
+  const [snapshot, setSnapshot] = useState(() => ({
+    revision: book.revision,
+    changeVersion: book.changeVersion,
+    title: book.title,
+    branchId: branch.id,
+    branchHeadId: branch.headEventId,
+  }));
   const [branchConfirm, setBranchConfirm] = useState(false);
   const [bookConfirm, setBookConfirm] = useState(false);
   const [deleting, setDeleting] = useState<"branch" | "book" | null>(null);
@@ -573,13 +785,41 @@ function DeleteCard({
   const [canReload, setCanReload] = useState(false);
   const [reloading, setReloading] = useState(false);
 
+  const staleDeleteConfirm =
+    (branchConfirm || bookConfirm) &&
+    (book.revision !== snapshot.revision ||
+      book.changeVersion !== snapshot.changeVersion ||
+      book.title !== snapshot.title ||
+      branch.id !== snapshot.branchId ||
+      branch.headEventId !== snapshot.branchHeadId);
+
+  useEffect(() => {
+    if (!branchConfirm && !bookConfirm) {
+      setSnapshot({
+        revision: book.revision,
+        changeVersion: book.changeVersion,
+        title: book.title,
+        branchId: branch.id,
+        branchHeadId: branch.headEventId,
+      });
+    }
+  }, [
+    branchConfirm,
+    bookConfirm,
+    book.revision,
+    book.changeVersion,
+    book.title,
+    branch.id,
+    branch.headEventId,
+  ]);
+
   const branchDialogTitleId = `${baseId}-branch-delete-title`;
   const branchDialogDescriptionId = `${baseId}-branch-delete-description`;
   const bookDialogTitleId = `${baseId}-book-delete-title`;
   const bookDialogDescriptionId = `${baseId}-book-delete-description`;
 
   async function removeBranch(): Promise<void> {
-    if (deleting) {
+    if (deleting || staleDeleteConfirm) {
       return;
     }
 
@@ -590,8 +830,8 @@ function DeleteCard({
     try {
       await deleteBranch(book.id, branch.id, {
         confirm: true,
-        expectedRevision: book.revision,
-        expectedHeadId: branch.headEventId,
+        expectedRevision: snapshot.revision,
+        expectedHeadId: snapshot.branchHeadId,
       });
       await onBranchDeleted();
     } catch (requestError) {
@@ -605,7 +845,7 @@ function DeleteCard({
   }
 
   async function removeBook(): Promise<void> {
-    if (deleting) {
+    if (deleting || staleDeleteConfirm) {
       return;
     }
 
@@ -616,7 +856,8 @@ function DeleteCard({
     try {
       await deleteBook(book.id, {
         confirm: true,
-        expectedRevision: book.revision,
+        expectedRevision: snapshot.revision,
+        expectedChangeVersion: snapshot.changeVersion,
       });
       await onBookDeleted();
     } catch (requestError) {
@@ -625,6 +866,20 @@ function DeleteCard({
     } finally {
       setDeleting(null);
     }
+  }
+
+  function resetToLatestConfirmState(): void {
+    setSnapshot({
+      revision: book.revision,
+      changeVersion: book.changeVersion,
+      title: book.title,
+      branchId: branch.id,
+      branchHeadId: branch.headEventId,
+    });
+    setBranchConfirm(false);
+    setBookConfirm(false);
+    setError(null);
+    setCanReload(false);
   }
 
   async function reloadVersion(): Promise<void> {
@@ -734,7 +989,7 @@ function DeleteCard({
                 className="button button--danger"
                 type="button"
                 onClick={() => void removeBook()}
-                disabled={deleting !== null}
+                disabled={deleting !== null || staleDeleteConfirm}
               >
                 {deleting === "book" ? "正在删除…" : "确认删除史书"}
               </button>
@@ -763,6 +1018,23 @@ function DeleteCard({
           </button>
         )}
       </div>
+
+      {staleDeleteConfirm && (
+        <div className="status-message status-message--error" role="alert">
+          <p>
+            史书或分支状态在确认删除期间已发生变更（变更版本 {snapshot.changeVersion} →{" "}
+            {book.changeVersion}）。请先重新读取最新状态再确认删除。
+          </p>
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={resetToLatestConfirmState}
+            disabled={deleting !== null}
+          >
+            同步最新状态并取消本次确认
+          </button>
+        </div>
+      )}
 
       {error && (
         <div className="status-message status-message--error" role="alert">
@@ -836,7 +1108,7 @@ export default function BookMaintenance({
         />
         <ExportCard book={book} />
         <DeleteCard
-          key={`delete-${book.revision}-${branch.id}`}
+          key={`delete-${book.id}-${branch.id}`}
           book={book}
           branch={branch}
           onReload={onReload}

@@ -274,6 +274,17 @@ export default function ReaderPage({
             ),
           };
         });
+        void Promise.all([
+          fetchBook(bookId, controller.signal),
+          fetchBranches(bookId, controller.signal),
+        ])
+          .then(([book, branches]) => {
+            if (controller.signal.aborted) {
+              return;
+            }
+            setBookState({ status: "ready", book, branches });
+          })
+          .catch(() => undefined);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) {
@@ -385,25 +396,6 @@ export default function ReaderPage({
 
       throw error;
     }
-  }
-
-  function updateBranchMetadata(detail: BranchDetail): void {
-    setBookState((current) => {
-      if (current.status !== "ready") {
-        return current;
-      }
-
-      return {
-        ...current,
-        book: {
-          ...current.book,
-          revision: Math.max(current.book.revision, detail.revision),
-        },
-        branches: current.branches.map((branch) =>
-          branch.id === detail.branch.id ? detail.branch : branch,
-        ),
-      };
-    });
   }
 
   function applyReaderSnapshot(
@@ -1134,8 +1126,8 @@ export default function ReaderPage({
                   headEvent={headEvent}
                   onOpenNewHead={(detail) => {
                     setBranchState({ status: "ready", detail });
-                    updateBranchMetadata(detail);
                     setNotice(null);
+                    void reloadCurrentReaderData().catch(() => undefined);
                   }}
                 />
                 <EventComposer

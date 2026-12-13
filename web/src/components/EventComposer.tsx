@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -263,6 +264,7 @@ export default function EventComposer({
 }: EventComposerProps) {
   const baseId = useId();
   const submitRef = useRef(false);
+  const reloadRevisionSyncRef = useRef(false);
   const operationRef = useRef<{
     id: string;
     payloadKey: string | null;
@@ -270,6 +272,10 @@ export default function EventComposer({
     id: createOperationId(),
     payloadKey: null,
   });
+  const [snapshot, setSnapshot] = useState(() => ({
+    revision: expectedRevision,
+    headId: expectedHeadId,
+  }));
   const [draft, setDraft] = useState<EventDraft[]>(() => [
     createEventDraft(),
   ]);
@@ -279,6 +285,43 @@ export default function EventComposer({
   const [status, setStatus] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
+
+  const isDraftPristine =
+    draft.length === 1 &&
+    draft[0]?.title === "" &&
+    draft[0]?.body === "" &&
+    draft[0]?.displayTime === "" &&
+    draft[0]?.sources.length === 0 &&
+    causalityDraft.length === 0;
+  const externallyChanged =
+    expectedRevision !== snapshot.revision || expectedHeadId !== snapshot.headId;
+  const staleDraft = !isDraftPristine && externallyChanged;
+
+  useEffect(() => {
+    if (!externallyChanged) {
+      reloadRevisionSyncRef.current = false;
+      return;
+    }
+    if (
+      (isDraftPristine && !failure) ||
+      (reloadRevisionSyncRef.current && expectedHeadId === snapshot.headId)
+    ) {
+      reloadRevisionSyncRef.current = false;
+      setSnapshot({
+        revision: expectedRevision,
+        headId: expectedHeadId,
+      });
+    } else if (reloadRevisionSyncRef.current) {
+      reloadRevisionSyncRef.current = false;
+    }
+  }, [
+    isDraftPristine,
+    failure,
+    externallyChanged,
+    expectedRevision,
+    expectedHeadId,
+    snapshot.headId,
+  ]);
 
   const composerTitleId = `${baseId}-composer-title`;
 
@@ -506,12 +549,18 @@ export default function EventComposer({
     }
 
     setReloading(true);
+    reloadRevisionSyncRef.current = true;
 
     try {
       await onReloadHead();
       setFailure(null);
-      setStatus("已读取最新末尾。草稿仍在，可以再次保存。");
+      setStatus(
+        isDraftPristine
+          ? "已读取最新末尾。"
+          : "已读取最新末尾。草稿仍在，若分支末尾未变可直接保存。",
+      );
     } catch (error) {
+      reloadRevisionSyncRef.current = false;
       setFailure({
         message: getRequestErrorMessage(error),
         canReloadHead: false,
@@ -523,12 +572,37 @@ export default function EventComposer({
     }
   }
 
+  function confirmSnapshotOnLatestHead(): void {
+    setSnapshot({
+      revision: expectedRevision,
+      headId: expectedHeadId,
+    });
+    setFailure(null);
+    setStatus("已确认基于当前最新分支末尾，可以保存续写。");
+  }
+
+  function discardDraft(): void {
+    setDraft([createEventDraft()]);
+    setCausalityDraft([]);
+    setErrors(emptyErrors);
+    setFailure(null);
+    setSnapshot({
+      revision: expectedRevision,
+      headId: expectedHeadId,
+    });
+    operationRef.current = {
+      id: createOperationId(),
+      payloadKey: null,
+    };
+    setStatus("已清空草稿并同步到最新分支末尾。");
+  }
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
 
-    if (submitRef.current || reloading) {
+    if (submitRef.current || reloading || staleDraft) {
       return;
     }
 
@@ -581,8 +655,8 @@ export default function EventComposer({
       explanation: edge.explanation.trim(),
     }));
     const payloadKey = JSON.stringify({
-      expectedRevision,
-      expectedHeadId,
+      expectedRevision: snapshot.revision,
+      expectedHeadId: snapshot.headId,
       events,
       causality,
     });
@@ -599,11 +673,15 @@ export default function EventComposer({
 
     try {
       const result = await onAppend({
-        expectedRevision,
+        expectedRevision: snapshot.revision,
         operationId: operationRef.current.id,
-        expectedHeadId,
+        expectedHeadId: snapshot.headId,
         events,
         causality,
+      });
+      setSnapshot({
+        revision: expectedRevision,
+        headId: result.headEventId ?? snapshot.headId,
       });
       setDraft([createEventDraft()]);
       setCausalityDraft([]);
@@ -641,8 +719,8 @@ export default function EventComposer({
       <header className="composer__header">
         <h2 id={composerTitleId}>继续写</h2>
         <p>
-          保存到 <strong>{branchLabel(branch)}</strong> 的当前末尾，内容版本{" "}
-          <strong>{expectedRevision}</strong>。
+          保存到 <strong>{branchLabel(branch)}</strong> 的{" "}
+          {staleDraft ? `快照版本 ${snapshot.revision}（最新 ${expectedRevision}）` : `当前末尾，内容版本 ${snapshot.revision}`}。
         </p>
       </header>
 
@@ -1063,6 +1141,34 @@ export default function EventComposer({
           )}
         </section>
 
+        {staleDraft && (
+          <div className="status-message status-message--error" role="alert">
+            <p>
+              当前分支在编写续写草稿后已发生外部变更（草稿基于版本 {snapshot.revision} / 末尾{" "}
+              <code>{snapshot.headId ?? "null"}</code>，当前最新为版本 {expectedRevision} / 末尾{" "}
+              <code>{expectedHeadId ?? "null"}</code>）。请先核对新末尾再确认提交。
+            </p>
+            <div className="maintenance-actions">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={confirmSnapshotOnLatestHead}
+                disabled={submitting || reloading}
+              >
+                确认基于最新分支末尾续写
+              </button>
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={discardDraft}
+                disabled={submitting || reloading}
+              >
+                清空草稿
+              </button>
+            </div>
+          </div>
+        )}
+
         {failure && (
           <div className="status-message status-message--error" role="alert">
             <p>{failure.message}</p>
@@ -1098,7 +1204,7 @@ export default function EventComposer({
         <button
           className="button button--primary button--full"
           type="submit"
-          disabled={submitting || reloading}
+          disabled={submitting || reloading || staleDraft}
         >
           {submitting
             ? "正在保存…"

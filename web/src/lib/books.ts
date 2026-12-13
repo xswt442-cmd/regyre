@@ -5,6 +5,7 @@ export interface Book {
   visibility?: "private" | "public";
   updatedAt: string;
   revision: number;
+  changeVersion: number;
   baselineBranchId?: string;
   latestAppend?: {
     branchId: string;
@@ -162,6 +163,7 @@ export interface BranchDeleteInput {
 export interface BookDeleteInput {
   confirm: true;
   expectedRevision: number;
+  expectedChangeVersion: number;
 }
 
 export interface MutationResult {
@@ -224,6 +226,9 @@ function isBook(value: unknown): value is Book {
     typeof value.revision === "number" &&
     Number.isInteger(value.revision) &&
     value.revision >= 1 &&
+    typeof value.changeVersion === "number" &&
+    Number.isInteger(value.changeVersion) &&
+    value.changeVersion >= 1 &&
     (value.latestAppend == null ||
       (isRecord(value.latestAppend) &&
         typeof value.latestAppend.branchId === "string" &&

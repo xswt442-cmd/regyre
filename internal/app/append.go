@@ -79,10 +79,11 @@ func (s *Service) appendNormalizedBatch(
 	var finalResult BatchResult
 
 	err := s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		revision, err := repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		revision := versions.Revision
 		branch, err := repo.LockBranch(ctx, bookID, branchID)
 		if err != nil {
 			return err

@@ -899,3 +899,169 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
     }
   }
 });
+
+test("P7 hosted handoff refresh and book maintenance preserve concurrent private visibility and description", async ({
+  page,
+}) => {
+  let server;
+  let client;
+
+  try {
+    server = await startHostedRegyre();
+    client = await connectMcp(server.endpoint, "p7-visibility-skew");
+
+    const created = await callSuccess(client, "create_book", {
+      title: "P7 并发元数据回归",
+      description: "公开时的初始介绍",
+    });
+    const bookId = created.book.id;
+    const baselineId = created.book.baselineBranchId;
+
+    const firstAppend = await callSuccess(client, "append_events", {
+      bookId,
+      branchId: baselineId,
+      operationId: randomUUID(),
+      expectedRevision: 1,
+      expectedHeadId: null,
+      events: [{
+        key: "e1",
+        title: "初始根事件",
+        body: "公开状态下的首个事件。",
+        sources: [],
+      }],
+    });
+
+    const published = await server.gatewayRequest(`/api/books/${bookId}`, {
+      method: "PATCH",
+      headers: {
+        ...gatewayHeaders(server),
+        "Content-Type": "application/json",
+        Origin: server.publicOrigin,
+      },
+      body: JSON.stringify({
+        title: created.book.title,
+        description: "公开时的初始介绍",
+        visibility: "public",
+        expectedRevision: 1,
+      }),
+    });
+    expect(published.status).toBe(200);
+
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
+    await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await page.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await page.getByRole("dialog").getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+
+    await page.goto(
+      `${server.origin}/books/${bookId}?branch=${baselineId}&event=${firstAppend.headEventId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.getByRole("heading", { name: "初始根事件", exact: true })).toBeVisible();
+
+    const privatized = await server.gatewayRequest(`/api/books/${bookId}`, {
+      method: "PATCH",
+      headers: {
+        ...gatewayHeaders(server),
+        "Content-Type": "application/json",
+        Origin: server.publicOrigin,
+      },
+      body: JSON.stringify({
+        title: created.book.title,
+        description: "并发修改后的私密介绍",
+        visibility: "private",
+        expectedRevision: 2,
+      }),
+    });
+    expect(privatized.status).toBe(200);
+
+    const secondAppend = await callSuccess(client, "append_events", {
+      bookId,
+      branchId: baselineId,
+      operationId: randomUUID(),
+      expectedRevision: 3,
+      expectedHeadId: firstAppend.headEventId,
+      events: [{
+        key: "e2",
+        title: "并发追加末尾事件",
+        body: "在设为私密后追加的事件。",
+        sources: [],
+      }],
+    });
+
+    await page.getByRole("button", { name: "生成交接", exact: true }).click();
+    const newHeadLink = page
+      .locator(".agent-handoff__panel")
+      .getByRole("link", { name: "《并发追加末尾事件》", exact: true });
+    await expect(newHeadLink).toBeVisible();
+    await newHeadLink.click();
+    await expect(page.getByRole("heading", { name: "并发追加末尾事件", exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "维护史书", exact: true }).click();
+    await expect(page.getByLabel("可见性", { exact: true })).toHaveValue("private");
+    await expect(page.getByLabel("史书介绍", { exact: true })).toHaveValue("并发修改后的私密介绍");
+
+    await page.getByLabel("史书标题", { exact: true }).fill("A 仅修改书名");
+    await page.getByRole("button", { name: "保存史书", exact: true }).click();
+    await expect(page.getByText("史书信息已保存。")).toBeVisible();
+
+    const anonymousRead = await server.gatewayRequest(`/api/books/${bookId}`);
+    expect(anonymousRead.status).toBe(404);
+
+    // Also guard an already-open dirty maintenance form when another update arrives via handoff.
+    await page.getByLabel("史书标题", { exact: true }).fill("未提交的标题草稿");
+    const concurrentUpdate = await server.gatewayRequest(`/api/books/${bookId}`, {
+      method: "PATCH",
+      headers: {
+        ...gatewayHeaders(server),
+        "Content-Type": "application/json",
+        Origin: server.publicOrigin,
+      },
+      body: JSON.stringify({
+        title: "B 外部改名",
+        description: "B 再次更新介绍",
+        visibility: "private",
+        expectedRevision: 4,
+      }),
+    });
+    expect(concurrentUpdate.status).toBe(200);
+
+    await callSuccess(client, "append_events", {
+      bookId,
+      branchId: baselineId,
+      operationId: randomUUID(),
+      expectedRevision: 5,
+      expectedHeadId: secondAppend.headEventId,
+      events: [{
+        key: "e3",
+        title: "第三次追加事件",
+        body: "验证已打开维护草稿不会盲目覆盖。",
+        sources: [],
+      }],
+    });
+
+    await page.getByRole("button", { name: "更新预览", exact: true }).click();
+    const thirdHeadLink = page
+      .locator(".agent-handoff__panel")
+      .getByRole("link", { name: "《第三次追加事件》", exact: true });
+    await expect(thirdHeadLink).toBeVisible();
+    await thirdHeadLink.click();
+
+    const maintenancePanel = page.locator("#book-maintenance-panel");
+    await expect(maintenancePanel.getByRole("alert").first()).toContainText(
+      /外部更新/,
+    );
+    await expect(page.getByRole("button", { name: "保存史书", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "载入最新史书信息", exact: true }).click();
+    await expect(page.getByLabel("史书标题", { exact: true })).toHaveValue("B 外部改名");
+    await expect(page.getByLabel("史书介绍", { exact: true })).toHaveValue("B 再次更新介绍");
+  } finally {
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});

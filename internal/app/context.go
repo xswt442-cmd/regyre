@@ -97,6 +97,7 @@ func (s *Service) ReadContext(
 			Visibility:       book.Visibility,
 			UpdatedAt:        book.UpdatedAt,
 			BaselineBranchID: book.BaselineBranchID,
+			ChangeVersion:    book.ChangeVersion,
 		}
 		result.Branch, err = repo.GetBranch(ctx, bookID, branchID)
 		if err != nil {

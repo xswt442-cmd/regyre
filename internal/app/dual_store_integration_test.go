@@ -522,9 +522,24 @@ func TestDualStoreDeleteBookWithChildren(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			_, err = service.DeleteBook(ctx, book.ID, app.DeleteInput{
+				Confirm:               true,
+				ExpectedRevision:      book.Revision,
+				ExpectedChangeVersion: book.ChangeVersion,
+			})
+			var staleBookDeleteConflict *app.ConflictError
+			if !errors.As(err, &staleBookDeleteConflict) {
+				t.Fatalf("stale DeleteBook after appends/forks err = %v, want *ConflictError", err)
+			}
+
+			latestBook, err := service.GetBook(ctx, book.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := service.DeleteBook(ctx, book.ID, app.DeleteInput{
-				Confirm:          true,
-				ExpectedRevision: book.Revision,
+				Confirm:               true,
+				ExpectedRevision:      latestBook.Revision,
+				ExpectedChangeVersion: latestBook.ChangeVersion,
 			}); err != nil {
 				t.Fatalf("DeleteBook with child/grandchild branches failed: %v", err)
 			}
@@ -631,19 +646,24 @@ func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	updatedOrig, err := pgSvc.UpdateBook(ctx, orig.ID, app.BookEdit{
+	if _, err := pgSvc.UpdateBook(ctx, orig.ID, app.BookEdit{
 		Title:            orig.Title,
 		Description:      orig.Description,
 		Visibility:       "public",
 		ExpectedRevision: orig.Revision,
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
+		latestOrig, err := pgSvc.GetBook(context.Background(), orig.ID)
+		if err != nil {
+			t.Errorf("read orig book for cleanup: %v", err)
+			return
+		}
 		if _, err := pgSvc.DeleteBook(context.Background(), orig.ID, app.DeleteInput{
-			Confirm:          true,
-			ExpectedRevision: updatedOrig.Revision,
+			Confirm:               true,
+			ExpectedRevision:      latestOrig.Revision,
+			ExpectedChangeVersion: latestOrig.ChangeVersion,
 		}); err != nil {
 			t.Errorf("cleanup delete orig book: %v", err)
 		}
@@ -678,9 +698,15 @@ func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
+		latestRoundtrip, err := pgSvc.GetBook(context.Background(), pgRoundtrip.ID)
+		if err != nil {
+			t.Errorf("read roundtrip book for cleanup: %v", err)
+			return
+		}
 		if _, err := pgSvc.DeleteBook(context.Background(), pgRoundtrip.ID, app.DeleteInput{
-			Confirm:          true,
-			ExpectedRevision: pgRoundtrip.Revision,
+			Confirm:               true,
+			ExpectedRevision:      latestRoundtrip.Revision,
+			ExpectedChangeVersion: latestRoundtrip.ChangeVersion,
 		}); err != nil {
 			t.Errorf("cleanup delete roundtrip book: %v", err)
 		}
@@ -698,5 +724,113 @@ func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
 	}
 	if len(rtGraph.Events) != len(batch.Events) || len(rtGraph.Causality) != 1 {
 		t.Fatalf("roundtrip graph mismatch: events=%d edges=%d", len(rtGraph.Events), len(rtGraph.Causality))
+	}
+}
+
+func TestDualStoreDeleteBookChangeVersionConflict(t *testing.T) {
+	ctx := context.Background()
+
+	for _, backend := range dualBackends(t) {
+		t.Run(backend.name, func(t *testing.T) {
+			service, closeStore := backend.open(t)
+			t.Cleanup(closeStore)
+
+			book, err := service.CreateBook(ctx, "Delete Guard "+backend.name, "Change version guard")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				latest, readErr := service.GetBook(context.Background(), book.ID)
+				if errors.Is(readErr, app.ErrNotFound) {
+					return
+				}
+				if readErr != nil {
+					t.Errorf("cleanup read book: %v", readErr)
+					return
+				}
+				if _, delErr := service.DeleteBook(context.Background(), book.ID, app.DeleteInput{
+					Confirm:               true,
+					ExpectedRevision:      latest.Revision,
+					ExpectedChangeVersion: latest.ChangeVersion,
+				}); delErr != nil {
+					t.Errorf("cleanup delete book: %v", delErr)
+				}
+			})
+
+			if book.Revision != 1 || book.ChangeVersion != 1 {
+				t.Fatalf("initial versions = (%d, %d), want (1, 1)", book.Revision, book.ChangeVersion)
+			}
+
+			appended, err := service.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
+				ExpectedRevision: book.Revision,
+				OperationID:      "delete-guard-append",
+				ExpectedHeadID:   nil,
+				Event: app.EventInput{
+					Title:   "Concurrent append",
+					Body:    "Should advance changeVersion without advancing revision.",
+					Sources: []app.Source{},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			afterAppend, err := service.GetBook(ctx, book.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if afterAppend.Revision != 1 || afterAppend.ChangeVersion != 2 {
+				t.Fatalf("after append versions = (%d, %d), want (1, 2)", afterAppend.Revision, afterAppend.ChangeVersion)
+			}
+
+			_, staleAppendDeleteErr := service.DeleteBook(ctx, book.ID, app.DeleteInput{
+				Confirm:               true,
+				ExpectedRevision:      book.Revision,
+				ExpectedChangeVersion: book.ChangeVersion,
+			})
+			var conflict *app.ConflictError
+			if !errors.As(staleAppendDeleteErr, &conflict) {
+				t.Fatalf("DeleteBook with stale changeVersion after append = %v, want *ConflictError", staleAppendDeleteErr)
+			}
+			if _, err := service.GetBook(ctx, book.ID); err != nil {
+				t.Fatalf("book vanished after rejected stale append delete: %v", err)
+			}
+
+			if _, err := service.Fork(ctx, book.ID, book.BaselineBranchID, app.ForkInput{
+				Name:       "Concurrent fork",
+				Hypothesis: "Fork must also bump changeVersion.",
+				EventID:    appended.Event.ID,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			afterFork, err := service.GetBook(ctx, book.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if afterFork.Revision != 1 || afterFork.ChangeVersion != 3 {
+				t.Fatalf("after fork versions = (%d, %d), want (1, 3)", afterFork.Revision, afterFork.ChangeVersion)
+			}
+
+			_, staleForkDeleteErr := service.DeleteBook(ctx, book.ID, app.DeleteInput{
+				Confirm:               true,
+				ExpectedRevision:      afterAppend.Revision,
+				ExpectedChangeVersion: afterAppend.ChangeVersion,
+			})
+			if !errors.As(staleForkDeleteErr, &conflict) {
+				t.Fatalf("DeleteBook with stale changeVersion after fork = %v, want *ConflictError", staleForkDeleteErr)
+			}
+
+			if _, err := service.DeleteBook(ctx, book.ID, app.DeleteInput{
+				Confirm:               true,
+				ExpectedRevision:      afterFork.Revision,
+				ExpectedChangeVersion: afterFork.ChangeVersion,
+			}); err != nil {
+				t.Fatalf("DeleteBook with latest changeVersion failed: %v", err)
+			}
+			if _, err := service.GetBook(ctx, book.ID); !errors.Is(err, app.ErrNotFound) {
+				t.Fatalf("GetBook after confirmed DeleteBook = %v, want ErrNotFound", err)
+			}
+		})
 	}
 }

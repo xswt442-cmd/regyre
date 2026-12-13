@@ -96,6 +96,7 @@ func (s *Service) ImportBook(ctx context.Context, input BookArchive) (Book, erro
 	// copies the source visibility into durable state.
 	importedBook := Book{
 		Revision:         1,
+		ChangeVersion:    1,
 		ID:               bookID,
 		Title:            archive.Book.Title,
 		Description:      archive.Book.Description,

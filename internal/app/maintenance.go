@@ -29,9 +29,10 @@ type EventEdit struct {
 }
 
 type DeleteInput struct {
-	Confirm          bool    `json:"confirm"`
-	ExpectedRevision int64   `json:"expectedRevision"`
-	ExpectedHeadID   *string `json:"expectedHeadId,omitempty"`
+	Confirm               bool    `json:"confirm"`
+	ExpectedRevision      int64   `json:"expectedRevision"`
+	ExpectedChangeVersion int64   `json:"expectedChangeVersion,omitempty"`
+	ExpectedHeadID        *string `json:"expectedHeadId,omitempty"`
 }
 
 type MutationResult struct {
@@ -69,10 +70,11 @@ func (s *Service) UpdateBook(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var revision int64
 	err := s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		currentRev, err := repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		currentRev := versions.Revision
 		if currentRev != input.ExpectedRevision {
 			return &ConflictError{
 				CurrentRevision: currentRev,
@@ -122,10 +124,11 @@ func (s *Service) UpdateBranch(
 	var revision int64
 	var updatedBranch Branch
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		currentRev, err := repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		currentRev := versions.Revision
 		branch, err := repo.LockBranch(ctx, bookID, branchID)
 		if err != nil {
 			return err
@@ -192,10 +195,11 @@ func (s *Service) UpdateEvent(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var result MutationResult
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		revision, err := repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		revision := versions.Revision
 		branch, err := repo.LockBranch(ctx, bookID, branchID)
 		if err != nil {
 			return err
@@ -271,10 +275,11 @@ func (s *Service) DeleteBranch(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var revision int64
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		currentRev, err := repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		currentRev := versions.Revision
 		branch, err := repo.LockBranch(ctx, bookID, branchID)
 		if err != nil {
 			return err
@@ -326,16 +331,25 @@ func (s *Service) DeleteBook(
 	if input.ExpectedRevision < 1 {
 		return MutationResult{}, fmt.Errorf("%w: read the book again and supply expectedRevision", ErrInvalid)
 	}
+	if input.ExpectedChangeVersion < 1 {
+		return MutationResult{}, fmt.Errorf("%w: read the book again and supply expectedChangeVersion", ErrInvalid)
+	}
 
 	var revision int64
 	err := s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		var err error
-		revision, err = repo.LockBook(ctx, bookID)
+		versions, err := repo.LockBook(ctx, bookID)
 		if err != nil {
 			return err
 		}
+		revision = versions.Revision
 		if conflict := checkMutationVersion(revision, input.ExpectedRevision, nil); conflict != nil {
 			return conflict
+		}
+		if versions.ChangeVersion != input.ExpectedChangeVersion {
+			return &ConflictError{
+				CurrentRevision: revision,
+				Message:         "book history or branches changed; read the book again before deleting",
+			}
 		}
 		return repo.DeleteBook(ctx, bookID)
 	})

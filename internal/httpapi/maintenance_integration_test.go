@@ -269,9 +269,14 @@ func TestP2MaintenanceHTTP(t *testing.T) {
 	)
 	requireStatus(t, response, http.StatusBadRequest)
 
+	storedBook, err := service.GetBook(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	response = p2JSONRequest(t, handler, http.MethodDelete, "/api/books/"+book.ID, app.DeleteInput{
-		Confirm:          true,
-		ExpectedRevision: 7,
+		Confirm:               true,
+		ExpectedRevision:      storedBook.Revision,
+		ExpectedChangeVersion: storedBook.ChangeVersion,
 	})
 	requireStatus(t, response, http.StatusOK)
 }
@@ -882,4 +887,75 @@ func TestMaintenanceHTTPRequiredFieldValidation(t *testing.T) {
 		"causalEdges":[]
 	}`), "application/json")
 	requireStatus(t, resp, http.StatusBadRequest)
+}
+
+func TestHTTPDeleteBookRejectsStaleChangeVersionAfterAppendAndFork(t *testing.T) {
+	service, _ := p2TestService(t)
+	handler := booksAPI(service, false, nil)
+	ctx := context.Background()
+
+	book, err := service.CreateBook(ctx, "HTTP Delete Guard", "Reject stale whole-book delete")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing expectedChangeVersion is rejected with 400.
+	resp := p2JSONRequest(t, handler, http.MethodDelete, "/api/books/"+book.ID, app.DeleteInput{
+		Confirm:          true,
+		ExpectedRevision: book.Revision,
+	})
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	appended, err := service.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
+		ExpectedRevision: book.Revision,
+		OperationID:      "http-delete-guard-append",
+		ExpectedHeadID:   nil,
+		Event: app.EventInput{
+			Title:   "Concurrent append",
+			Body:    "Bumps changeVersion while revision stays 1.",
+			Sources: []app.Source{},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stale expectedChangeVersion from before append returns 409 even when revision == 1.
+	resp = p2JSONRequest(t, handler, http.MethodDelete, "/api/books/"+book.ID, app.DeleteInput{
+		Confirm:               true,
+		ExpectedRevision:      book.Revision,
+		ExpectedChangeVersion: book.ChangeVersion,
+	})
+	requireStatus(t, resp, http.StatusConflict)
+
+	if _, err := service.Fork(ctx, book.ID, book.BaselineBranchID, app.ForkInput{
+		Name:       "Fork guard",
+		Hypothesis: "Fork also advances changeVersion.",
+		EventID:    appended.Event.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stale expectedChangeVersion after fork returns 409.
+	resp = p2JSONRequest(t, handler, http.MethodDelete, "/api/books/"+book.ID, app.DeleteInput{
+		Confirm:               true,
+		ExpectedRevision:      1,
+		ExpectedChangeVersion: 2,
+	})
+	requireStatus(t, resp, http.StatusConflict)
+
+	latestBook, err := service.GetBook(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if latestBook.Revision != 1 || latestBook.ChangeVersion != 3 {
+		t.Fatalf("latest book versions = (%d, %d), want (1, 3)", latestBook.Revision, latestBook.ChangeVersion)
+	}
+
+	resp = p2JSONRequest(t, handler, http.MethodDelete, "/api/books/"+book.ID, app.DeleteInput{
+		Confirm:               true,
+		ExpectedRevision:      latestBook.Revision,
+		ExpectedChangeVersion: latestBook.ChangeVersion,
+	})
+	requireStatus(t, resp, http.StatusOK)
 }

@@ -152,8 +152,9 @@ func deleteBranch(service *app.Service) http.HandlerFunc {
 func deleteBook(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Confirm          *bool `json:"confirm"`
-			ExpectedRevision int64 `json:"expectedRevision"`
+			Confirm               *bool `json:"confirm"`
+			ExpectedRevision      int64 `json:"expectedRevision"`
+			ExpectedChangeVersion int64 `json:"expectedChangeVersion"`
 		}
 		if !decode(w, r, &request) {
 			return
@@ -163,8 +164,9 @@ func deleteBook(service *app.Service) http.HandlerFunc {
 			return
 		}
 		result, err := service.DeleteBook(r.Context(), r.PathValue("book"), app.DeleteInput{
-			Confirm:          *request.Confirm,
-			ExpectedRevision: request.ExpectedRevision,
+			Confirm:               *request.Confirm,
+			ExpectedRevision:      request.ExpectedRevision,
+			ExpectedChangeVersion: request.ExpectedChangeVersion,
 		})
 		writeResult(w, http.StatusOK, result, err)
 	}

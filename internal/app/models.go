@@ -84,6 +84,7 @@ type ContextBook struct {
 	Visibility       string    `json:"visibility"`
 	UpdatedAt        time.Time `json:"updatedAt"`
 	BaselineBranchID string    `json:"baselineBranchId"`
+	ChangeVersion    int64     `json:"changeVersion"`
 }
 
 type BranchContext struct {

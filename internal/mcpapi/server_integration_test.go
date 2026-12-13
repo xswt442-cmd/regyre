@@ -263,8 +263,42 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 		if !strings.Contains(stringValue(t, markdown, "markdown"), title) {
 			t.Fatal("Markdown export lost the title")
 		}
+		// Verify stale delete_book after an append is rejected even when revision stays unchanged.
+		copyBeforeAppend := callTool(t, ctx, session, "read_context", map[string]any{
+			"bookId": copyID, "branchId": stringValue(t, copyBook, "baselineBranchId"),
+		})
+		_ = callTool(t, ctx, session, "append_events", map[string]any{
+			"bookId":           copyID,
+			"branchId":         stringValue(t, copyBook, "baselineBranchId"),
+			"operationId":      "op-stale-delete-" + copyID,
+			"expectedRevision": copyBook["revision"],
+			"expectedHeadId":   nil,
+			"events": []map[string]any{{
+				"key": "e1", "title": "Concurrent append", "body": "Prevent stale book delete.", "sources": []any{},
+			}},
+		})
+		staleDelete, staleDeleteErr := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "delete_book", Arguments: map[string]any{
+				"bookId":                copyID,
+				"confirm":               true,
+				"expectedRevision":      copyBeforeAppend["revision"],
+				"expectedChangeVersion": object(t, copyBeforeAppend, "book")["changeVersion"],
+			},
+		})
+		if staleDeleteErr != nil {
+			t.Fatal(staleDeleteErr)
+		}
+		if !staleDelete.IsError || structured(t, staleDelete)["code"] != "conflict" {
+			t.Fatalf("stale delete_book after append = %#v, want conflict", structured(t, staleDelete))
+		}
+		latestCopyContext := callTool(t, ctx, session, "read_context", map[string]any{
+			"bookId": copyID, "branchId": stringValue(t, copyBook, "baselineBranchId"),
+		})
 		callTool(t, ctx, session, "delete_book", map[string]any{
-			"bookId": copyID, "confirm": true, "expectedRevision": copyBook["revision"],
+			"bookId":                copyID,
+			"confirm":               true,
+			"expectedRevision":      latestCopyContext["revision"],
+			"expectedChangeVersion": object(t, latestCopyContext, "book")["changeVersion"],
 		})
 	}
 }

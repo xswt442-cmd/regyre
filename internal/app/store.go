@@ -27,10 +27,16 @@ type ReadRepo interface {
 	LoadBookCausalEdges(ctx context.Context, bookID string) ([]CausalEdge, error)
 }
 
+// BookVersions captures the book's optimistic concurrency counters inside LockBook.
+type BookVersions struct {
+	Revision      int64
+	ChangeVersion int64
+}
+
 // WriteRepo exposes locked read/write operations inside an atomic write transaction.
 type WriteRepo interface {
 	ReadRepo
-	LockBook(ctx context.Context, bookID string) (int64, error)
+	LockBook(ctx context.Context, bookID string) (BookVersions, error)
 	LockBranch(ctx context.Context, bookID, branchID string) (Branch, error)
 	CreateBookAndBaseline(ctx context.Context, book Book, baseline Branch, now time.Time) (Book, error)
 	InsertFork(ctx context.Context, branch Branch, now time.Time) (Branch, error)

@@ -423,22 +423,35 @@ func TestMaintenancePostgresDeleteBranchAndBook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	storedDeleteBook, err := service.GetBook(ctx, deleteBookBook.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, err = service.DeleteBook(ctx, deleteBookBook.ID, app.DeleteInput{
-		Confirm:          false,
-		ExpectedRevision: 1,
+		Confirm:               false,
+		ExpectedRevision:      1,
+		ExpectedChangeVersion: storedDeleteBook.ChangeVersion,
 	})
 	if !errors.Is(err, app.ErrInvalid) {
 		t.Fatalf("unconfirmed book delete error = %v, want ErrInvalid", err)
 	}
 	_, err = service.DeleteBook(ctx, deleteBookBook.ID, app.DeleteInput{
-		Confirm:          true,
-		ExpectedRevision: 2,
+		Confirm:               true,
+		ExpectedRevision:      2,
+		ExpectedChangeVersion: storedDeleteBook.ChangeVersion,
+	})
+	requireMaintenanceConflict(t, err, 1, nil)
+	_, err = service.DeleteBook(ctx, deleteBookBook.ID, app.DeleteInput{
+		Confirm:               true,
+		ExpectedRevision:      1,
+		ExpectedChangeVersion: 1,
 	})
 	requireMaintenanceConflict(t, err, 1, nil)
 
 	bookDelete, err := service.DeleteBook(ctx, deleteBookBook.ID, app.DeleteInput{
-		Confirm:          true,
-		ExpectedRevision: 1,
+		Confirm:               true,
+		ExpectedRevision:      storedDeleteBook.Revision,
+		ExpectedChangeVersion: storedDeleteBook.ChangeVersion,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -577,9 +590,14 @@ func TestMaintenancePostgresReviewRegressions(t *testing.T) {
 	requireMaintenanceConflict(t, replayErr, 2, &appended.Event.ID)
 
 	// P2-04: ListBranches on deleted book returns ErrNotFound.
+	storedAfterEdit, err := service.GetBook(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := service.DeleteBook(ctx, book.ID, app.DeleteInput{
-		Confirm:          true,
-		ExpectedRevision: 2,
+		Confirm:               true,
+		ExpectedRevision:      storedAfterEdit.Revision,
+		ExpectedChangeVersion: storedAfterEdit.ChangeVersion,
 	}); err != nil {
 		t.Fatal(err)
 	}

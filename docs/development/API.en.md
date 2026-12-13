@@ -190,7 +190,7 @@ DeleteBranchInput {
   expectedHeadId: string | null
 }
 
-DeleteBookInput { confirm: true, expectedRevision: number }
+DeleteBookInput { confirm: true, expectedRevision: number, expectedChangeVersion: number }
 
 BookArchive {
   formatVersion: "regyre.book.v1"
@@ -314,7 +314,7 @@ MCP returns absolute reader links. Local links use the actual listening address,
 | `update_branch` | `bookId, branchId, name, hypothesis, expectedRevision, expectedHeadId` | `MutationResult` |
 | `update_event` | `bookId, branchId, eventId, event, expectedRevision, expectedHeadId, confirmedBranchIds?` | `MutationResult` |
 | `delete_branch` | `bookId, branchId, confirm, expectedRevision, expectedHeadId` | `MutationResult` |
-| `delete_book` | `bookId, confirm, expectedRevision` | `MutationResult` |
+| `delete_book` | `bookId, confirm, expectedRevision, expectedChangeVersion` | `MutationResult` |
 | `export_book` | `bookId, format` | `{ archive }` or `{ markdown }` |
 | `import_book` | `archive` | `{ book, readerUrl }` |
 

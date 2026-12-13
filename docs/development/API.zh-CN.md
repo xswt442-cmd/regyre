@@ -190,7 +190,7 @@ DeleteBranchInput {
   expectedHeadId: string | null
 }
 
-DeleteBookInput { confirm: true, expectedRevision: number }
+DeleteBookInput { confirm: true, expectedRevision: number, expectedChangeVersion: number }
 
 BookArchive {
   formatVersion: "regyre.book.v1"
@@ -314,7 +314,7 @@ MCP 返回绝对阅读链接。本地链接使用实际监听地址，托管链�
 | `update_branch` | `bookId, branchId, name, hypothesis, expectedRevision, expectedHeadId` | `MutationResult` |
 | `update_event` | `bookId, branchId, eventId, event, expectedRevision, expectedHeadId, confirmedBranchIds?` | `MutationResult` |
 | `delete_branch` | `bookId, branchId, confirm, expectedRevision, expectedHeadId` | `MutationResult` |
-| `delete_book` | `bookId, confirm, expectedRevision` | `MutationResult` |
+| `delete_book` | `bookId, confirm, expectedRevision, expectedChangeVersion` | `MutationResult` |
 | `export_book` | `bookId, format` | `{ archive }` 或 `{ markdown }` |
 | `import_book` | `archive` | `{ book, readerUrl }` |
 

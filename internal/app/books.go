@@ -17,6 +17,7 @@ func New(store Store) *Service {
 
 type Book struct {
 	Revision         int64         `json:"revision"`
+	ChangeVersion    int64         `json:"changeVersion"`
 	ID               string        `json:"id"`
 	Title            string        `json:"title"`
 	Description      string        `json:"description"`
@@ -69,6 +70,7 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 	branchID := newUUID()
 	book := Book{
 		Revision:         1,
+		ChangeVersion:    1,
 		ID:               bookID,
 		Title:            title,
 		Description:      description,

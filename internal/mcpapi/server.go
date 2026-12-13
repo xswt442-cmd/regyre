@@ -96,9 +96,10 @@ type deleteBranchInput struct {
 }
 
 type deleteBookInput struct {
-	BookID           string `json:"bookId" jsonschema:"Stable book ID."`
-	Confirm          bool   `json:"confirm" jsonschema:"Must be true to delete the entire book."`
-	ExpectedRevision int64  `json:"expectedRevision" jsonschema:"Required book revision returned by list_books or read_context."`
+	BookID                string `json:"bookId" jsonschema:"Stable book ID."`
+	Confirm               bool   `json:"confirm" jsonschema:"Must be true to delete the entire book."`
+	ExpectedRevision      int64  `json:"expectedRevision" jsonschema:"Required book revision returned by list_books or read_context."`
+	ExpectedChangeVersion int64  `json:"expectedChangeVersion" jsonschema:"Required book changeVersion returned by list_books or read_context."`
 }
 
 type exportBookInput struct {
@@ -222,7 +223,7 @@ func NewServerWithMode(service *app.Service, origin string, hosted bool) *mcp.Se
 	}, tools.deleteBranch)
 	addTool(server, &mcp.Tool{
 		Name:        "delete_book",
-		Description: "Delete an entire book only when confirm is true and expectedRevision is current. Branches, events, sources, causal edges, and operation records are removed with the book.",
+		Description: "Delete an entire book only when confirm is true and both expectedRevision and expectedChangeVersion are current. Branches, events, sources, causal edges, and operation records are removed with the book.",
 	}, tools.deleteBook)
 	addToolWithTimeout(server, archiveToolTimeout, &mcp.Tool{
 		Name:        "export_book",
@@ -419,8 +420,9 @@ func (s *serverTools) deleteBranch(ctx context.Context, input deleteBranchInput)
 
 func (s *serverTools) deleteBook(ctx context.Context, input deleteBookInput) (any, error) {
 	return s.service.DeleteBook(ctx, input.BookID, app.DeleteInput{
-		Confirm:          input.Confirm,
-		ExpectedRevision: input.ExpectedRevision,
+		Confirm:               input.Confirm,
+		ExpectedRevision:      input.ExpectedRevision,
+		ExpectedChangeVersion: input.ExpectedChangeVersion,
 	})
 }
 

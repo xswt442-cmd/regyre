@@ -84,7 +84,7 @@ func TestServerToolsAndInputSchemas(t *testing.T) {
 	requireNullableProperty(t, deleteBranchSchema, "expectedHeadId")
 
 	deleteBookSchema := inputSchema(t, tools["delete_book"])
-	requireRequired(t, deleteBookSchema, "bookId", "confirm", "expectedRevision")
+	requireRequired(t, deleteBookSchema, "bookId", "confirm", "expectedRevision", "expectedChangeVersion")
 
 	exportBookSchema := inputSchema(t, tools["export_book"])
 	requireRequired(t, exportBookSchema, "bookId", "format")

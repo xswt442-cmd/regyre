@@ -93,6 +93,7 @@ const bookSelect = `
 		book.updated_at,
 		book.baseline_branch_id,
 		book.revision,
+		book.change_version,
 		book.latest_append_branch_id,
 		book.latest_append_event_id,
 		latest_branch.name,
@@ -115,6 +116,7 @@ func scanBookRow(scanner interface{ Scan(dest ...any) error }) (app.Book, error)
 		&book.UpdatedAt,
 		&book.BaselineBranchID,
 		&book.Revision,
+		&book.ChangeVersion,
 		&latestBranchID,
 		&latestEventID,
 		&latestBranchName,
@@ -504,16 +506,16 @@ func (r *repo) LoadBookCausalEdges(ctx context.Context, bookID string) ([]app.Ca
 	return edges, nil
 }
 
-func (r *repo) LockBook(ctx context.Context, bookID string) (int64, error) {
-	var revision int64
-	err := r.tx.QueryRowContext(ctx, "SELECT revision FROM books WHERE id = $1 FOR UPDATE", bookID).Scan(&revision)
+func (r *repo) LockBook(ctx context.Context, bookID string) (app.BookVersions, error) {
+	var versions app.BookVersions
+	err := r.tx.QueryRowContext(ctx, "SELECT revision, change_version FROM books WHERE id = $1 FOR UPDATE", bookID).Scan(&versions.Revision, &versions.ChangeVersion)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, app.ErrNotFound
+		return app.BookVersions{}, app.ErrNotFound
 	}
 	if err != nil {
-		return 0, fmt.Errorf("lock book: %w", err)
+		return app.BookVersions{}, fmt.Errorf("lock book: %w", err)
 	}
-	return revision, nil
+	return versions, nil
 }
 
 func (r *repo) LockBranch(ctx context.Context, bookID, branchID string) (app.Branch, error) {
@@ -538,12 +540,16 @@ func (r *repo) CreateBookAndBaseline(
 	baseline app.Branch,
 	now time.Time,
 ) (app.Book, error) {
+	changeVersion := book.ChangeVersion
+	if changeVersion < 1 {
+		changeVersion = 1
+	}
 	var created app.Book
 	err := r.tx.QueryRowContext(ctx, `
-		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, title, description, visibility, updated_at, baseline_branch_id, revision
-	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, now, book.Revision).Scan(
+		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision, change_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id, title, description, visibility, updated_at, baseline_branch_id, revision, change_version
+	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, now, book.Revision, changeVersion).Scan(
 		&created.ID,
 		&created.Title,
 		&created.Description,
@@ -551,6 +557,7 @@ func (r *repo) CreateBookAndBaseline(
 		&created.UpdatedAt,
 		&created.BaselineBranchID,
 		&created.Revision,
+		&created.ChangeVersion,
 	)
 	if err != nil {
 		return app.Book{}, fmt.Errorf("insert book: %w", err)
@@ -577,7 +584,9 @@ func (r *repo) InsertFork(ctx context.Context, branch app.Branch, now time.Time)
 		return app.Branch{}, fmt.Errorf("insert fork branch: %w", err)
 	}
 	if _, err := r.tx.ExecContext(ctx, `
-		UPDATE books SET updated_at = GREATEST(updated_at, $2) WHERE id = $1
+		UPDATE books
+		SET updated_at = GREATEST(updated_at, $2), change_version = change_version + 1
+		WHERE id = $1
 	`, branch.BookID, now); err != nil {
 		return app.Branch{}, fmt.Errorf("touch book: %w", err)
 	}
@@ -651,7 +660,8 @@ func (r *repo) UpdateBranchHead(ctx context.Context, bookID, branchID, headEvent
 		SET
 			updated_at = GREATEST(updated_at, $4),
 			latest_append_branch_id = $2,
-			latest_append_event_id = $3
+			latest_append_event_id = $3,
+			change_version = change_version + 1
 		WHERE id = $1
 	`, bookID, branchID, headEventID, now); err != nil {
 		return fmt.Errorf("touch book: %w", err)
@@ -685,6 +695,7 @@ func (r *repo) UpdateBook(ctx context.Context, bookID, title, description, visib
 			description = $3,
 			visibility = COALESCE(NULLIF($4, ''), visibility),
 			revision = revision + 1,
+			change_version = change_version + 1,
 			updated_at = GREATEST(updated_at, $5)
 		WHERE id = $1
 		RETURNING revision
@@ -712,7 +723,7 @@ func (r *repo) BumpBookRevision(ctx context.Context, bookID string, now time.Tim
 	var revision int64
 	err := r.tx.QueryRowContext(ctx, `
 		UPDATE books
-		SET revision = revision + 1, updated_at = GREATEST(updated_at, $2)
+		SET revision = revision + 1, change_version = change_version + 1, updated_at = GREATEST(updated_at, $2)
 		WHERE id = $1
 		RETURNING revision
 	`, bookID, now).Scan(&revision)
@@ -813,6 +824,7 @@ func (r *repo) DeleteBranch(ctx context.Context, bookID, branchID string, now ti
 		UPDATE books
 		SET
 			revision = revision + 1,
+			change_version = change_version + 1,
 			updated_at = GREATEST(updated_at, $3),
 			latest_append_branch_id = CASE WHEN latest_append_branch_id = $2 THEN NULL ELSE latest_append_branch_id END,
 			latest_append_event_id = CASE WHEN latest_append_branch_id = $2 THEN NULL ELSE latest_append_event_id END
@@ -888,10 +900,14 @@ func (r *repo) ImportBook(
 	events []app.Event,
 	edges []app.CausalEdge,
 ) (app.Book, error) {
+	changeVersion := book.ChangeVersion
+	if changeVersion < 1 {
+		changeVersion = 1
+	}
 	if _, err := r.tx.ExecContext(ctx, `
-		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, book.UpdatedAt, book.Revision); err != nil {
+		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision, change_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, book.UpdatedAt, book.Revision, changeVersion); err != nil {
 		return app.Book{}, fmt.Errorf("insert imported book: %w", err)
 	}
 	branchStmt, err := r.tx.PrepareContext(ctx, `

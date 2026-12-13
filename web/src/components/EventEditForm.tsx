@@ -1,5 +1,6 @@
 import {
   type FormEvent,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -53,6 +54,57 @@ function sourceDraft(source: Source): SourceDraft {
   };
 }
 
+interface EventSnapshot {
+  revision: number;
+  headId: string | null;
+  eventId: string;
+  title: string;
+  body: string;
+  displayTime: string;
+  sources: Source[];
+}
+
+function normalizeSources(sources: readonly { label: string; url?: string }[]): Source[] {
+  return sources.map((source) => {
+    const url = (source.url ?? "").trim();
+    return url
+      ? { label: source.label.trim(), url }
+      : { label: source.label.trim() };
+  });
+}
+
+function sameSourceLists(
+  left: readonly { label: string; url?: string }[],
+  right: readonly { label: string; url?: string }[],
+): boolean {
+  const normalizedLeft = normalizeSources(left);
+  const normalizedRight = normalizeSources(right);
+  if (normalizedLeft.length !== normalizedRight.length) {
+    return false;
+  }
+  return normalizedLeft.every(
+    (source, index) =>
+      source.label === normalizedRight[index]?.label &&
+      (source.url ?? "") === (normalizedRight[index]?.url ?? ""),
+  );
+}
+
+function createEventSnapshot(
+  revision: number,
+  headId: string | null,
+  event: ChronicleEvent,
+): EventSnapshot {
+  return {
+    revision,
+    headId,
+    eventId: event.id,
+    title: event.title,
+    body: event.body,
+    displayTime: event.displayTime ?? "",
+    sources: normalizeSources(event.sources),
+  };
+}
+
 export default function EventEditForm({
   formId,
   bookId,
@@ -66,6 +118,9 @@ export default function EventEditForm({
 }: EventEditFormProps) {
   const baseId = useId();
   const submitRef = useRef(false);
+  const [snapshot, setSnapshot] = useState<EventSnapshot>(() =>
+    createEventSnapshot(expectedRevision, expectedHeadId, event),
+  );
   const [title, setTitle] = useState(event.title);
   const [body, setBody] = useState(event.body);
   const [displayTime, setDisplayTime] = useState(event.displayTime ?? "");
@@ -79,6 +134,46 @@ export default function EventEditForm({
   const [canReload, setCanReload] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
+
+  const isDirty =
+    title !== snapshot.title ||
+    body !== snapshot.body ||
+    displayTime !== snapshot.displayTime ||
+    !sameSourceLists(sources, snapshot.sources);
+  const eventContentChanged =
+    event.id !== snapshot.eventId ||
+    event.title !== snapshot.title ||
+    event.body !== snapshot.body ||
+    (event.displayTime ?? "") !== snapshot.displayTime ||
+    !sameSourceLists(event.sources, snapshot.sources);
+  const externallyChanged =
+    expectedRevision !== snapshot.revision ||
+    expectedHeadId !== snapshot.headId ||
+    eventContentChanged;
+  const staleDraft = isDirty && externallyChanged;
+
+  useEffect(() => {
+    if (!externallyChanged) {
+      return;
+    }
+    setPreview(null);
+    if (!isDirty) {
+      setTitle(event.title);
+      setBody(event.body);
+      setDisplayTime(event.displayTime ?? "");
+      setSources(event.sources.map(sourceDraft));
+      setSnapshot(createEventSnapshot(expectedRevision, expectedHeadId, event));
+      setErrors({ sources: {} });
+      setRequestError(null);
+      setCanReload(false);
+    }
+  }, [
+    isDirty,
+    externallyChanged,
+    expectedRevision,
+    expectedHeadId,
+    event,
+  ]);
 
   const titleId = `${baseId}-title`;
   const bodyId = `${baseId}-body`;
@@ -198,8 +293,29 @@ export default function EventEditForm({
     return next;
   }
 
+  function applyLatestEvent(): void {
+    setTitle(event.title);
+    setBody(event.body);
+    setDisplayTime(event.displayTime ?? "");
+    setSources(event.sources.map(sourceDraft));
+    setSnapshot(createEventSnapshot(expectedRevision, expectedHeadId, event));
+    setErrors({ sources: {} });
+    setRequestError(null);
+    setPreview(null);
+    setCanReload(false);
+    setStatus("已加载最新事件内容，可在当前版本继续修订。");
+  }
+
+  function confirmDraftOnLatestHistory(): void {
+    setSnapshot(createEventSnapshot(expectedRevision, expectedHeadId, event));
+    setRequestError(null);
+    setPreview(null);
+    setCanReload(false);
+    setStatus("已确认基于最新历史保留当前草稿，可以重新检查并保存。");
+  }
+
   async function save(confirmedBranchIds?: string[]): Promise<void> {
-    if (submitRef.current) {
+    if (submitRef.current || staleDraft) {
       return;
     }
 
@@ -223,8 +339,8 @@ export default function EventEditForm({
     try {
       const result = await updateEvent(bookId, branchId, event.id, {
         event: normalizedInput(),
-        expectedRevision,
-        expectedHeadId,
+        expectedRevision: snapshot.revision,
+        expectedHeadId: snapshot.headId,
         confirmedBranchIds,
       });
 
@@ -263,7 +379,6 @@ export default function EventEditForm({
 
     try {
       await onReload();
-      setStatus("已读取最新内容。草稿仍在，可以再次保存。");
       setPreview(null);
       setCanReload(false);
     } catch (error) {
@@ -283,7 +398,9 @@ export default function EventEditForm({
         <div>
           <h4 id={headingId}>编辑事件《{eventTitle}》</h4>
           <p>
-            内容版本 <strong>{expectedRevision}</strong>。事件 ID、前驱与因果边保持不变。
+            草稿快照版本 <strong>{snapshot.revision}</strong>
+            {staleDraft ? `（当前最新为版本 ${expectedRevision}）` : ""}
+            。事件 ID、前驱与因果边保持不变。
           </p>
         </div>
         <button
@@ -500,6 +617,40 @@ export default function EventEditForm({
           </section>
         )}
 
+        {staleDraft && (
+          <div className="status-message status-message--error" role="alert">
+            <p>
+              该事件或分支历史在打开修订后已发生外部变更（草稿基于版本 {snapshot.revision}，当前最新为版本{" "}
+              {expectedRevision}）。请先核对最新历史，再决定同步覆盖草稿或保留当前草稿。
+            </p>
+            {eventContentChanged && (
+              <p className="status-message__detail">
+                最新服务端标题：《{event.title.trim() || "未命名事件"}》
+                <br />
+                最新服务端正文：{event.body}
+              </p>
+            )}
+            <div className="event-edit__actions">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={applyLatestEvent}
+                disabled={submitting}
+              >
+                加载最新内容（放弃草稿）
+              </button>
+              <button
+                className="button button--quiet"
+                type="button"
+                onClick={confirmDraftOnLatestHistory}
+                disabled={submitting}
+              >
+                确认基于最新历史保留当前草稿
+              </button>
+            </div>
+          </div>
+        )}
+
         {requestError && (
           <div className="status-message status-message--error" role="alert">
             <p>{requestError}</p>
@@ -532,7 +683,7 @@ export default function EventEditForm({
             <button
               className="button button--primary"
               type="submit"
-              disabled={submitting}
+              disabled={submitting || staleDraft}
             >
               {submitting ? "正在检查影响…" : "保存修订"}
             </button>
