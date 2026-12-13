@@ -640,12 +640,14 @@ func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pgSvc.DeleteBook(context.Background(), orig.ID, app.DeleteInput{
+	defer func() {
+		if _, err := pgSvc.DeleteBook(context.Background(), orig.ID, app.DeleteInput{
 			Confirm:          true,
 			ExpectedRevision: updatedOrig.Revision,
-		})
-	})
+		}); err != nil {
+			t.Errorf("cleanup delete orig book: %v", err)
+		}
+	}()
 
 	// 2. Export from PG -> import into SQLite -> verify default private and new IDs.
 	pgArchive, err := pgSvc.ExportBook(ctx, orig.ID)
@@ -675,12 +677,14 @@ func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_, _ = pgSvc.DeleteBook(context.Background(), pgRoundtrip.ID, app.DeleteInput{
+	defer func() {
+		if _, err := pgSvc.DeleteBook(context.Background(), pgRoundtrip.ID, app.DeleteInput{
 			Confirm:          true,
 			ExpectedRevision: pgRoundtrip.Revision,
-		})
-	})
+		}); err != nil {
+			t.Errorf("cleanup delete roundtrip book: %v", err)
+		}
+	}()
 	if pgRoundtrip.Visibility != "private" {
 		t.Fatalf("PG roundtrip visibility = %q, want private", pgRoundtrip.Visibility)
 	}
