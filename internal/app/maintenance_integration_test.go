@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,6 +305,19 @@ func TestMaintenancePostgresDeleteBranchAndBook(t *testing.T) {
 		ExpectedHeadID:   &batch.HeadEventID,
 	})
 	requireMaintenanceConflict(t, err, 1, &batch.HeadEventID)
+	if !strings.Contains(err.Error(), "dependent child branches") {
+		t.Fatalf("dependency conflict message = %q", err)
+	}
+	childHistory, err := service.ReadBranch(ctx, book.ID, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(childHistory.Events) != 4 ||
+		childHistory.Branch.HeadEventID == nil ||
+		*childHistory.Branch.HeadEventID != batch.HeadEventID ||
+		len(childHistory.Causality) != 2 {
+		t.Fatalf("rejected delete changed child history: %+v", childHistory)
+	}
 	requireMaintenanceLatestAppend(t, ctx, service, book.ID, &app.LatestAppend{
 		BranchID:   child.ID,
 		BranchName: child.Name,
@@ -448,6 +462,57 @@ func TestMaintenancePostgresDeleteBranchAndBook(t *testing.T) {
 			eventID,
 			0,
 		)
+	}
+}
+
+func TestMaintenancePostgresConcurrentRevision(t *testing.T) {
+	ctx, _, service := openMaintenancePostgres(t)
+	book, _ := createMaintenanceBook(t, ctx, service, "Concurrent maintenance")
+
+	type outcome struct {
+		result app.MutationResult
+		err    error
+	}
+	start := make(chan struct{})
+	outcomes := make(chan outcome, 2)
+	for _, title := range []string{"Concurrent A", "Concurrent B"} {
+		go func() {
+			<-start
+			result, err := service.UpdateBook(ctx, book.ID, app.BookEdit{
+				Title:            title,
+				ExpectedRevision: 1,
+			})
+			outcomes <- outcome{result: result, err: err}
+		}()
+	}
+	close(start)
+
+	var successes, conflicts int
+	for range 2 {
+		outcome := <-outcomes
+		switch {
+		case outcome.err == nil:
+			successes++
+			if outcome.result.Revision != 2 {
+				t.Fatalf("concurrent success revision = %d, want 2", outcome.result.Revision)
+			}
+		case errors.As(outcome.err, new(*app.ConflictError)):
+			conflicts++
+			requireMaintenanceConflict(t, outcome.err, 2, nil)
+		default:
+			t.Fatalf("concurrent update error = %v", outcome.err)
+		}
+	}
+	if successes != 1 || conflicts != 1 {
+		t.Fatalf("concurrent results: successes=%d conflicts=%d", successes, conflicts)
+	}
+
+	stored, err := service.GetBook(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Revision != 2 || (stored.Title != "Concurrent A" && stored.Title != "Concurrent B") {
+		t.Fatalf("concurrent book = %+v", stored)
 	}
 }
 
