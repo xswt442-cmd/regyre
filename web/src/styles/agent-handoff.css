@@ -121,7 +121,7 @@
   border: 1px solid var(--border-code);
   background: var(--bg-code);
   color: var(--text-code);
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -157,7 +157,7 @@
 }
 
 .agent-handoff__manual .textarea {
-  font-family: "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: var(--text-caption);
 }
 

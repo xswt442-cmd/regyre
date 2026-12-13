@@ -71,7 +71,7 @@ export function emptyResponse(status: number, version?: string): Response {
 }
 
 export const spaCspScriptHash =
-  "'sha256-XUyItx0yfeGtO8CjiyjfhrPlvTbJs2x0wG0zaibrM+0='";
+  "'sha256-bjiPRFgdTcJSBDfm2aXv+9XMaejcX1xSb2PxSGsoBNE='";
 
 export const spaContentSecurityPolicy = [
   "default-src 'self'",

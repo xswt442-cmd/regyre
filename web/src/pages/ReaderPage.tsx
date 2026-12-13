@@ -617,7 +617,7 @@ export default function ReaderPage({
           </h1>
           <p>{bookState.message}</p>
           <p className="state-panel__hint">
-            深链可能已失效，或本地服务与数据库尚未就绪。
+            深链可能已失效，或服务与数据库尚未就绪。
           </p>
           <div className="state-panel__actions">
             <button
@@ -831,7 +831,11 @@ export default function ReaderPage({
           {readyBranch && readyBranch.events.length === 0 && (
             <section className="empty-chronicle" aria-labelledby="empty-event">
               <h2 id="empty-event">基线还没有事件</h2>
-              <p>在续写表单中写下第一条有来源的记录。</p>
+              <p>
+                {canWrite
+                  ? "在续写表单中写下第一条有来源的记录。"
+                  : "这部史书目前还没有可浏览的记录。"}
+              </p>
             </section>
           )}
 

@@ -15,9 +15,15 @@ import (
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
-func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) bool) http.Handler {
-	owner := func(r *http.Request) bool {
-		return !hosted || (isOwner != nil && isOwner(r))
+func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) (bool, error)) http.Handler {
+	owner := func(r *http.Request) (bool, error) {
+		if !hosted {
+			return true, nil
+		}
+		if checkOwner == nil {
+			return false, nil
+		}
+		return checkOwner(r)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +86,13 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		r = r.WithContext(ctx)
-		if !owner(r) {
+		isOwner, err := owner(r)
+		if err != nil {
+			log.Printf("verify owner session: %v", err)
+			writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})
+			return
+		}
+		if !isOwner {
 			r = r.WithContext(app.PublicRead(ctx))
 			if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasSuffix(r.URL.Path, "/export") {
 				writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})

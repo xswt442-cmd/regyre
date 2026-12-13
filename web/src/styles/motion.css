@@ -4,14 +4,14 @@ html.motion-none {
 }
 
 html.motion-calm {
-  --motion-duration: 180ms;
+  --motion-duration: 160ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html.motion-flow {
-  --motion-duration: 210ms;
-  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --cascade-duration: 80ms;
+  --motion-duration: 290ms;
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --cascade-duration: 280ms;
 }
 
 @keyframes causal-edge-flow {
@@ -26,7 +26,7 @@ html.motion-flow {
 @keyframes event-cascade-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -43,10 +43,19 @@ html.motion-flow {
   }
 }
 
-@keyframes popover-enter {
+@keyframes popover-enter-calm {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popover-enter-flow {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.965);
   }
   to {
     opacity: 1;
@@ -54,10 +63,10 @@ html.motion-flow {
   }
 }
 
-@keyframes drawer-enter {
+@keyframes drawer-enter-flow {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
+    transform: translateY(16px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -65,10 +74,10 @@ html.motion-flow {
   }
 }
 
-@keyframes panel-enter {
+@keyframes panel-enter-flow {
   from {
     opacity: 0;
-    transform: translateX(14px);
+    transform: translateX(18px);
   }
   to {
     opacity: 1;
@@ -76,10 +85,10 @@ html.motion-flow {
   }
 }
 
-@keyframes sheet-enter {
+@keyframes sheet-enter-flow {
   from {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translateY(22px);
   }
   to {
     opacity: 1;
@@ -87,56 +96,112 @@ html.motion-flow {
   }
 }
 
-html.motion-calm .appearance-popover,
-html.motion-flow .appearance-popover {
-  animation: popover-enter var(--motion-duration) var(--motion-ease) both;
+html.motion-none *,
+html.motion-none *::before,
+html.motion-none *::after {
+  animation-delay: 0ms !important;
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
 }
 
+.button,
+.text-button,
+.book-link,
+.appearance-chip,
+.appearance-seg {
+  transition:
+    color var(--motion-duration) var(--motion-ease),
+    background-color var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease),
+    opacity var(--motion-duration) var(--motion-ease),
+    box-shadow var(--motion-duration) var(--motion-ease);
+}
+
+html.motion-calm .appearance-popover,
 html.motion-calm .login-backdrop,
-html.motion-flow .login-backdrop,
 html.motion-calm .graph-detail-backdrop,
+html.motion-calm .graph-handoff-drawer,
+html.motion-calm .graph-workspace--detail .graph-detail {
+  animation: overlay-fade-in var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-flow .button,
+html.motion-flow .appearance-chip,
+html.motion-flow .appearance-seg {
+  transition:
+    transform var(--motion-duration) var(--motion-ease),
+    color var(--motion-duration) var(--motion-ease),
+    background-color var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease),
+    box-shadow var(--motion-duration) var(--motion-ease);
+}
+
+html.motion-flow .button:hover:not(:disabled),
+html.motion-flow .appearance-chip:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+html.motion-flow .button:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+html.motion-flow .appearance-popover {
+  animation: popover-enter-flow var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-flow .login-backdrop,
 html.motion-flow .graph-detail-backdrop {
   animation: overlay-fade-in var(--motion-duration) var(--motion-ease) both;
 }
 
-html.motion-calm .graph-handoff-drawer,
 html.motion-flow .graph-handoff-drawer {
-  animation: drawer-enter var(--motion-duration) var(--motion-ease) both;
+  animation: drawer-enter-flow var(--motion-duration) var(--motion-ease) both;
 }
 
-html.motion-calm .graph-workspace--detail .graph-detail,
 html.motion-flow .graph-workspace--detail .graph-detail {
-  animation: panel-enter var(--motion-duration) var(--motion-ease) both;
+  animation: panel-enter-flow var(--motion-duration) var(--motion-ease) both;
 }
 
-html.motion-flow .event-item:nth-child(-n + 6) {
+html.motion-flow .book-item:nth-child(-n + 6),
+html.motion-flow .event-item:nth-child(-n + 6),
+html.motion-flow .compare-event:nth-child(-n + 6) {
   animation: event-cascade-in var(--cascade-duration) var(--motion-ease) both;
 }
 
-html.motion-flow .event-item:nth-child(2) {
+html.motion-flow .book-item:nth-child(2),
+html.motion-flow .event-item:nth-child(2),
+html.motion-flow .compare-event:nth-child(2) {
   animation-delay: 30ms;
 }
 
-html.motion-flow .event-item:nth-child(3) {
+html.motion-flow .book-item:nth-child(3),
+html.motion-flow .event-item:nth-child(3),
+html.motion-flow .compare-event:nth-child(3) {
   animation-delay: 60ms;
 }
 
-html.motion-flow .event-item:nth-child(4) {
+html.motion-flow .book-item:nth-child(4),
+html.motion-flow .event-item:nth-child(4),
+html.motion-flow .compare-event:nth-child(4) {
   animation-delay: 90ms;
 }
 
-html.motion-flow .event-item:nth-child(5) {
+html.motion-flow .book-item:nth-child(5),
+html.motion-flow .event-item:nth-child(5),
+html.motion-flow .compare-event:nth-child(5) {
   animation-delay: 120ms;
 }
 
-html.motion-flow .event-item:nth-child(6) {
+html.motion-flow .book-item:nth-child(6),
+html.motion-flow .event-item:nth-child(6),
+html.motion-flow .compare-event:nth-child(6) {
   animation-delay: 150ms;
 }
 
 @media (max-width: 900px) {
-  html.motion-calm .graph-workspace--detail .graph-detail,
   html.motion-flow .graph-workspace--detail .graph-detail {
-    animation: sheet-enter var(--motion-duration) var(--motion-ease) both;
+    animation: sheet-enter-flow var(--motion-duration) var(--motion-ease) both;
   }
 }
 

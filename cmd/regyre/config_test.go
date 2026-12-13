@@ -266,6 +266,23 @@ func TestRunMigrateDBOverridesDatabaseURL(t *testing.T) {
 	}
 }
 
+func TestLoopbackOriginAddr(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"0.0.0.0:8080", "127.0.0.1:8080"},
+		{"[::]:8080", "[::1]:8080"},
+		{"127.0.0.1:9090", "127.0.0.1:9090"},
+		{"[::1]:9090", "[::1]:9090"},
+	}
+	for _, tc := range tests {
+		if got := loopbackOriginAddr(tc.in); got != tc.want {
+			t.Errorf("loopbackOriginAddr(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func setValidHostedEnvironment(t *testing.T) {
 	t.Helper()
 	clearServerConfigEnvironment(t)

@@ -305,6 +305,90 @@ func testGateway() *Gateway {
 	}
 }
 
+type failingSessionStore struct{}
+
+func (failingSessionStore) OwnerSessionEpoch(context.Context) (int64, error) {
+	return 0, errors.New("epoch store down")
+}
+
+func (failingSessionStore) RotateOwnerSessionEpoch(context.Context) (int64, error) {
+	return 0, errors.New("epoch store down")
+}
+
+func TestHostedSessionStoreFailureReturns503InsteadOf401OrFallback(t *testing.T) {
+	validGateway := testGateway()
+	validHandler := Handler(nil, nil, nil, nil, validGateway)
+	login := hostedRequest(validHandler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
+	if login.Code != http.StatusNoContent {
+		t.Fatalf("login status = %d, want 204", login.Code)
+	}
+	cookie := login.Result().Cookies()[0]
+
+	failingGateway := testGateway()
+	failingGateway.SessionStore = failingSessionStore{}
+	handler := Handler(nil, nil, nil, nil, failingGateway)
+
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/session"},
+		{http.MethodDelete, "/api/session"},
+		{http.MethodGet, "/api/books"},
+		{http.MethodPost, "/api/books"},
+	} {
+		resp := hostedRequestWithCookie(handler, tc.method, tc.path, "", cookie.Name+"="+cookie.Value)
+		if resp.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s with failing session store status = %d, want 503", tc.method, tc.path, resp.Code)
+		}
+	}
+}
+
+func TestHostedLoginRateLimitIgnoresXForwardedForAndBoundsMap(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	gateway := testGateway()
+	gateway.now = func() time.Time { return now }
+	handler := Handler(nil, nil, nil, nil, gateway)
+
+	// Spoofing X-Forwarded-For cannot evade rate limit for the same trusted X-Regyre-Client-IP.
+	for i := 0; i < maxLoginFailures; i++ {
+		req := httptest.NewRequest(http.MethodPost, "https://origin.example.test/api/session", bytes.NewBufferString(`{"email":"owner@example.test","password":"wrong-password-1234567890"}`))
+		req.Host = "origin.example.test"
+		req.Header.Set(gatewaySecretHeader, testGatewaySecret)
+		req.Header.Set(gatewayClientHeader, "owner")
+		req.Header.Set(gatewayClientIPHeader, "198.51.100.10")
+		req.Header.Set("X-Forwarded-For", "203.0.113."+string(rune('1'+i)))
+		req.Header.Set("Origin", gateway.PublicOrigin)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i+1, rec.Code)
+		}
+	}
+	blockedReq := httptest.NewRequest(http.MethodPost, "https://origin.example.test/api/session", bytes.NewBufferString(`{"email":"owner@example.test","password":"synthetic-owner-password"}`))
+	blockedReq.Host = "origin.example.test"
+	blockedReq.Header.Set(gatewaySecretHeader, testGatewaySecret)
+	blockedReq.Header.Set(gatewayClientHeader, "owner")
+	blockedReq.Header.Set(gatewayClientIPHeader, "198.51.100.10")
+	blockedReq.Header.Set("X-Forwarded-For", "203.0.113.250")
+	blockedReq.Header.Set("Origin", gateway.PublicOrigin)
+	blockedReq.Header.Set("Content-Type", "application/json")
+	blockedRec := httptest.NewRecorder()
+	handler.ServeHTTP(blockedRec, blockedReq)
+	if blockedRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("spoofed XFF status = %d, want 429", blockedRec.Code)
+	}
+
+	// Recording > maxLoginFailureEntries distinct IPs keeps loginFailures bounded.
+	for i := 0; i < maxLoginFailureEntries+50; i++ {
+		gateway.recordLoginFailure("ip-"+string(rune(i/100+'A'))+"-"+string(rune(i%100)), now)
+	}
+	if len(gateway.loginFailures) > maxLoginFailureEntries {
+		t.Fatalf("loginFailures size = %d, want <= %d", len(gateway.loginFailures), maxLoginFailureEntries)
+	}
+}
+
 type failingConnector struct{}
 
 func (failingConnector) Connect(context.Context) (driver.Conn, error) {

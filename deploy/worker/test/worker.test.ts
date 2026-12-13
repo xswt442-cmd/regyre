@@ -16,6 +16,7 @@ import {
 import { spaContentSecurityPolicy, spaCspScriptHash } from "../src/http.js";
 import { createWorker } from "../src/index.js";
 import type { Env } from "../src/types.js";
+import indexHtml from "../../../web/index.html?raw";
 
 const canonicalOrigin = "https://regyre.example.com";
 const originBaseUrl = "https://regyre-origin.example.com";
@@ -138,8 +139,9 @@ describe("owner session gate", () => {
         },
       }),
     });
+    const bookUuid = "11111111-1111-4111-8111-111111111111";
     const response = await harness.fetch(
-      `${canonicalOrigin}/books/book-1/graph?branch=branch-1&event=event-2`,
+      `${canonicalOrigin}/books/${bookUuid}/graph?branch=branch-1&event=event-2`,
       {
         headers: {
           Accept: "text/html",
@@ -161,7 +163,7 @@ describe("owner session gate", () => {
     expect(response.headers.get("Set-Cookie")).toBeNull();
     expect(harness.originRequests).toHaveLength(1);
     expect(harness.originRequests[0]?.url).toBe(
-      `${originBaseUrl}/api/books/book-1`,
+      `${originBaseUrl}/api/books/${bookUuid}`,
     );
 
     const assetRequest = harness.assetRequests[0];
@@ -171,6 +173,7 @@ describe("owner session gate", () => {
   });
 
   it("returns a private or missing book deep link with a 404 status and frontend asset", async () => {
+    const privateUuid = "22222222-2222-4222-8222-222222222222";
     const harness = createHarness({
       assetResponse: new Response("<html>not found shell</html>", {
         headers: {
@@ -181,7 +184,7 @@ describe("owner session gate", () => {
       originResponse: new Response(null, { status: 404 }),
     });
     const response = await harness.fetch(
-      `${canonicalOrigin}/books/private-book/graph?branch=branch-1`,
+      `${canonicalOrigin}/books/${privateUuid}/graph?branch=branch-1`,
     );
 
     expect(response.status).toBe(404);
@@ -190,18 +193,17 @@ describe("owner session gate", () => {
     expect(response.headers.get("Set-Cookie")).toBeNull();
     expect(harness.originRequests).toHaveLength(1);
     expect(harness.originRequests[0]?.url).toBe(
-      `${originBaseUrl}/api/books/private-book`,
+      `${originBaseUrl}/api/books/${privateUuid}`,
     );
   });
 
-  it("returns malformed book deep links with a 404 instead of a gateway failure", async () => {
+  it("returns malformed book deep links with a 404 without probing the origin", async () => {
     const harness = createHarness({
       assetResponse: new Response("<html>not found shell</html>", {
         headers: {
           "Content-Type": "text/html",
         },
       }),
-      originResponse: new Response(null, { status: 400 }),
     });
     const response = await harness.fetch(
       `${canonicalOrigin}/books/not-a-uuid/compare`,
@@ -209,17 +211,15 @@ describe("owner session gate", () => {
 
     expect(response.status).toBe(404);
     expect(await response.text()).toBe("<html>not found shell</html>");
-    expect(harness.originRequests).toHaveLength(1);
-    expect(harness.originRequests[0]?.url).toBe(
-      `${originBaseUrl}/api/books/not-a-uuid`,
-    );
+    expect(harness.originRequests).toHaveLength(0);
   });
 
   it("checks book access for frontend routes with trailing slashes", async () => {
+    const privateUuid = "22222222-2222-4222-8222-222222222222";
     for (const pathname of [
-      "/books/private-book/",
-      "/books/private-book/graph/",
-      "/books/private-book/compare/",
+      `/books/${privateUuid}/`,
+      `/books/${privateUuid}/graph/`,
+      `/books/${privateUuid}/compare/`,
     ]) {
       const harness = createHarness({
         assetResponse: new Response("<html>not found shell</html>", {
@@ -234,17 +234,18 @@ describe("owner session gate", () => {
       expect(response.status).toBe(404);
       expect(harness.originRequests).toHaveLength(1);
       expect(harness.originRequests[0]?.url).toBe(
-        `${originBaseUrl}/api/books/private-book`,
+        `${originBaseUrl}/api/books/${privateUuid}`,
       );
     }
   });
 
   it("fails closed when a book deep link cannot be checked", async () => {
+    const bookUuid = "11111111-1111-4111-8111-111111111111";
     const harness = createHarness({
       originResponse: new Response(null, { status: 503 }),
     });
     const response = await harness.fetch(
-      `${canonicalOrigin}/books/book-1`,
+      `${canonicalOrigin}/books/${bookUuid}`,
     );
 
     expect(response.status).toBe(502);
@@ -972,9 +973,23 @@ describe("P7.5 security hardening", () => {
     expect(harness.originRequests).toHaveLength(0);
   });
 
-  it("enforces strict CSP without unsafe-inline scripts on SPA HTML", async () => {
+  it("enforces strict CSP matching web/index.html inline script SHA-256 without unsafe-inline scripts", async () => {
+    const scriptMatch = indexHtml.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    const digest = await crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(scriptMatch![1]),
+    );
+    const bytes = new Uint8Array(digest);
+    let binary = "";
+    for (const byte of bytes) {
+      binary += String.fromCharCode(byte);
+    }
+    const expectedHash = `'sha256-${btoa(binary)}'`;
+    expect(spaCspScriptHash).toBe(expectedHash);
+
     const harness = createHarness({
-      assetResponse: new Response("<html><body>app</body></html>", {
+      assetResponse: new Response(indexHtml, {
         headers: { "Content-Type": "text/html; charset=utf-8" },
       }),
     });
@@ -982,7 +997,7 @@ describe("P7.5 security hardening", () => {
     const csp = response.headers.get("Content-Security-Policy") ?? "";
     expect(csp).toBe(spaContentSecurityPolicy);
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).toContain(`script-src 'self' ${spaCspScriptHash}`);
+    expect(csp).toContain(`script-src 'self' ${expectedHash}`);
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     expect(response.headers.get("X-Frame-Options")).toBe("DENY");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
@@ -1013,5 +1028,40 @@ describe("P7.5 security hardening", () => {
     const response = await harness.fetch(`${canonicalOrigin}/api/books`);
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "session_required" });
+  });
+
+  it("forwards trusted X-Regyre-Client-IP from CF-Connecting-IP and strips spoofed client IP headers", async () => {
+    const harness = createHarness({
+      originResponse: new Response(null, { status: 204 }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/session`, {
+      method: "POST",
+      headers: {
+        "CF-Connecting-IP": "198.51.100.77",
+        "X-Forwarded-For": "203.0.113.99",
+        "X-Regyre-Client-IP": "203.0.113.99",
+        "Content-Type": "application/json",
+        Origin: canonicalOrigin,
+      },
+      body: JSON.stringify({ email: "owner@example.test", password: "pw" }),
+    });
+    expect(response.status).toBe(204);
+    expect(harness.originRequests[0]?.headers.get("X-Regyre-Client-IP")).toBe(
+      "198.51.100.77",
+    );
+    expect(harness.originRequests[0]?.headers.get("X-Forwarded-For")).toBeNull();
+  });
+
+  it("rejects non-UUID segments with encoded hex-like suffix locally without origin probe", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>not found shell</html>", {
+        headers: { "Content-Type": "text/html" },
+      }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/slug-not-uuid`,
+    );
+    expect(response.status).toBe(404);
+    expect(harness.originRequests).toHaveLength(0);
   });
 });

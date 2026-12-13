@@ -440,7 +440,9 @@ function ComparisonSidePanel({
           <div className="compare-side__empty">
             <p>尚未续写</p>
             <p>
-              这一侧仍停在比较起点，可从正文续写或交给 Agent。
+              {canWrite
+                ? "这一侧仍停在比较起点，可从正文续写或交给 Agent。"
+                : "这一侧仍停留在比较起点，暂无更多分支记录。"}
             </p>
           </div>
         )}

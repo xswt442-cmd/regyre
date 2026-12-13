@@ -90,8 +90,11 @@ async function p5VisualMetrics(page) {
 
     const pageBackground = rootStyle.getPropertyValue("--bg-page");
     const surfaceBackground = rootStyle.getPropertyValue("--bg-surface");
+    const tintBackground = rootStyle.getPropertyValue("--bg-tint");
     const primaryText = rootStyle.getPropertyValue("--text-primary");
     const mutedText = rootStyle.getPropertyValue("--text-muted");
+    const accentPrimaryDeep = rootStyle.getPropertyValue("--accent-primary-deep");
+    const accentSecondary = rootStyle.getPropertyValue("--accent-secondary");
     const result = {
       classes: [...root.classList],
       themeColor: document
@@ -102,6 +105,8 @@ async function p5VisualMetrics(page) {
       primaryOnPage: contrast(primaryText, pageBackground),
       primaryOnSurface: contrast(primaryText, surfaceBackground),
       mutedOnSurface: contrast(mutedText, surfaceBackground),
+      accentOnTint: contrast(accentPrimaryDeep, tintBackground),
+      causalOnPage: contrast(accentSecondary, pageBackground),
       pageOverflow: root.scrollWidth - root.clientWidth,
     };
     probe.remove();
@@ -1932,9 +1937,14 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
     const appearance = button(page, "外观");
     await appearance.focus();
     await page.keyboard.press("Enter");
+    await expect(page.locator(".brand-name")).toHaveText("REGYRE");
+    await expect(page.locator(".brand-subtitle")).toHaveCount(0);
+    await expect(page.locator("html")).toHaveClass(/font-sans/);
     await expect(appearance).toHaveAttribute("aria-expanded", "true");
     await page.getByRole("radio", { name: "午夜星盘", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/scheme-midnight/);
+    await page.getByRole("radio", { name: "档案等宽", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/font-mono/);
     await page.getByRole("radio", { name: "零动效", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/motion-none/);
     await page.getByRole("radio", { name: "纯净", exact: true }).click();
@@ -1942,14 +1952,18 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
     expect(
       await page.evaluate(() => ({
         scheme: localStorage.getItem("regyre-scheme"),
+        font: localStorage.getItem("regyre-font"),
         surface: localStorage.getItem("regyre-surface"),
         motion: localStorage.getItem("regyre-motion"),
       })),
     ).toEqual({
       scheme: "midnight",
+      font: "mono",
       surface: "clean",
       motion: "none",
     });
+    await page.getByRole("radio", { name: "典籍宋体", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/font-serif/);
     await page.getByRole("radio", { name: "制图", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/surface-drafting/);
     await page.getByRole("radio", { name: "克制", exact: true }).click();
@@ -2053,17 +2067,20 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
 
     await button(page, "外观").click();
     await page.getByRole("radio", { name: "午夜星盘", exact: true }).click();
+    await page.getByRole("radio", { name: "档案等宽", exact: true }).click();
     await page.getByRole("radio", { name: "微光", exact: true }).click();
     await page.getByRole("radio", { name: "流光", exact: true }).click();
     await page.keyboard.press("Escape");
     expect(
       await page.evaluate(() => ({
         scheme: localStorage.getItem("regyre-scheme"),
+        font: localStorage.getItem("regyre-font"),
         surface: localStorage.getItem("regyre-surface"),
         motion: localStorage.getItem("regyre-motion"),
       })),
     ).toEqual({
       scheme: "midnight",
+      font: "mono",
       surface: "halo",
       motion: "flow",
     });
@@ -2089,6 +2106,7 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
     expect(earlyPaint.classes).toEqual(
       expect.arrayContaining([
         "scheme-midnight",
+        "font-mono",
         "surface-halo",
         "motion-flow",
       ]),
@@ -2143,6 +2161,8 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
         expect(metrics.primaryOnPage).toBeGreaterThanOrEqual(4.5);
         expect(metrics.primaryOnSurface).toBeGreaterThanOrEqual(4.5);
         expect(metrics.mutedOnSurface).toBeGreaterThanOrEqual(4.5);
+        expect(metrics.accentOnTint).toBeGreaterThanOrEqual(4.5);
+        expect(metrics.causalOnPage).toBeGreaterThanOrEqual(3.0);
         expect(metrics.themeColor).toBe(scheme.themeColor);
         if (scheme.id === "midnight") {
           expect(metrics.bodyBackground).toBe("rgb(21, 26, 33)");

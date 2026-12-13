@@ -28,7 +28,7 @@ Go back to the day the surveyors finished their work in 1908. Start a new branch
 
 - **Chronicles and revisions** — Build a baseline of events with dates, source notes and links. Edit books, branches and events safely, or delete childless branches.
 - **Branches and comparisons** — Fork at any event and record what changed. Both branches share the history up to that point. Read their continuations side by side.
-- **Event graph and appearance** — Solid lines show sequence and dashed lines show causality. Select an event to focus connected history and explanations, with 4 color schemes, 3 surface styles and 3 motion levels.
+- **Event graph and appearance** — Solid lines show sequence and dashed lines show causality. Select an event to focus connected history and explanations, with 4 color schemes, 3 font styles, 3 surface styles and 3 motion levels.
 - **Agent handoffs and portability** — External agents use MCP to read assumptions and inherited history, while daily reading and writing need no model. Export/import lossless JSON or Markdown archives, and publish selected books read-only in hosted mode.
 
 ## Quick start

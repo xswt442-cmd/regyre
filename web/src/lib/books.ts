@@ -451,7 +451,7 @@ async function readJson(response: Response): Promise<unknown> {
         };
       }
 
-      throw new Error("本地服务返回了无法解析的数据。");
+      throw new Error("服务返回了无法解析的数据。");
     }
 
     throw error;
@@ -485,7 +485,7 @@ async function requestJson(
     }
 
     throw new ApiError(
-      `本地服务返回了 ${response.status}。`,
+      `服务返回了 ${response.status}。`,
       response.status,
       "http_error",
       null,
@@ -821,7 +821,7 @@ export async function exportBook(
     }
 
     throw new ApiError(
-      `本地服务返回了 ${response.status}。`,
+      `服务返回了 ${response.status}。`,
       response.status,
       "http_error",
       null,
@@ -899,16 +899,16 @@ export function getRequestErrorMessage(error: unknown): string {
       case "outside_history":
         return "因果来源不在当前分支或本批事件中。草稿仍在，请修正后重试。";
       case "unavailable":
-        return "本地服务暂时不可用。检查服务与数据库连接后重试。";
+        return "服务暂时不可用。检查服务与数据库连接后重试。";
       case "forbidden":
-        return "请求来源未被本地服务接受。请使用回环地址打开页面。";
+        return "请求来源未被服务接受，请检查访问地址。";
       default:
-        return `本地服务返回错误。${error.message}`;
+        return `服务返回错误。${error.message}`;
     }
   }
 
   if (error instanceof TypeError) {
-    return "无法连接本地服务。检查服务后重试。";
+    return "无法连接服务。检查服务后重试。";
   }
 
   if (error instanceof Error && error.message) {

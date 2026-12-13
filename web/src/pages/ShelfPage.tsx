@@ -78,7 +78,7 @@ function BooksError({ message, onRetry }: BooksErrorProps) {
       <h2>无法读取书架</h2>
       <p>{message}</p>
       <p className="state-panel__hint">
-        检查本地服务与数据库连接后重试。
+        检查服务与数据库连接后重试。
       </p>
       <button
         className="button button--danger"

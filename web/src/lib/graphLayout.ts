@@ -376,8 +376,11 @@ export function buildGraphLayout(
   let laneTop = settings.topPadding;
   const lanes: GraphLayoutLane[] = orderedBranches.map((branch, index) => {
     const trackCount = trackEndsByBranch.get(branch.id)?.length ?? 0;
-    const clearance = trackCount ? gutterInset(trackCount - 1) + 4 : 0;
-    const height = Math.max(settings.laneHeight - 12, settings.nodeHeight + 2 * clearance);
+    const minNodeTopInset = 26;
+    const clearance = trackCount
+      ? Math.max(minNodeTopInset, gutterInset(trackCount - 1) + 4)
+      : minNodeTopInset;
+    const height = Math.max(settings.laneHeight, settings.nodeHeight + 2 * clearance);
     const lane = {
       branchId: branch.id,
       name: laneName(branch, index),

@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import {
+  FONT_OPTIONS,
   MOTION_OPTIONS,
   SCHEME_OPTIONS,
   SURFACE_OPTIONS,
@@ -55,8 +56,16 @@ function handleRadioKeyDown<T extends string>(
 }
 
 export default function AppearanceMenu() {
-  const { scheme, surface, motion, setScheme, setSurface, setMotion } =
-    useAppearance();
+  const {
+    scheme,
+    font,
+    surface,
+    motion,
+    setScheme,
+    setFont,
+    setSurface,
+    setMotion,
+  } = useAppearance();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -148,6 +157,35 @@ export default function AppearanceMenu() {
                     />
                   </span>
                   <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="appearance-group">
+            <span className="appearance-group__label">字体风格</span>
+            <div className="appearance-segments" role="radiogroup" aria-label="字体风格">
+              {FONT_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={font === option.id}
+                  tabIndex={font === option.id ? 0 : -1}
+                  className={`appearance-seg${
+                    font === option.id ? " appearance-seg--active" : ""
+                  }`}
+                  onClick={() => setFont(option.id)}
+                  onKeyDown={(event) =>
+                    handleRadioKeyDown(
+                      event,
+                      FONT_OPTIONS,
+                      font,
+                      setFont,
+                    )
+                  }
+                >
+                  {option.label}
                 </button>
               ))}
             </div>

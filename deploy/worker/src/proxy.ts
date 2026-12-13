@@ -192,6 +192,10 @@ function originRequest(
   headers.set("CF-Access-Client-Secret", config.originAccessClientSecret);
   headers.set("X-Regyre-Gateway-Secret", config.gatewaySecret);
   headers.set("X-Regyre-Client", identity);
+  const clientIp = incomingHeaders.get("CF-Connecting-IP")?.trim();
+  if (clientIp !== undefined && clientIp !== "") {
+    headers.set("X-Regyre-Client-IP", clientIp);
+  }
   if (identity === "owner") {
     const cookie = ownerCookie(incomingHeaders);
     if (cookie !== null) {

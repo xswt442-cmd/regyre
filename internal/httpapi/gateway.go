@@ -11,9 +11,24 @@ import (
 )
 
 const (
-	gatewaySecretHeader = "X-Regyre-Gateway-Secret"
-	gatewayClientHeader = "X-Regyre-Client"
+	gatewaySecretHeader   = "X-Regyre-Gateway-Secret"
+	gatewayClientHeader   = "X-Regyre-Client"
+	gatewayClientIPHeader = "X-Regyre-Client-IP"
 )
+
+type trustedClientIPKey struct{}
+
+func withTrustedClientIP(ctx context.Context, ip string) context.Context {
+	if ip == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, trustedClientIPKey{}, ip)
+}
+
+func trustedClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(trustedClientIPKey{}).(string)
+	return ip
+}
 
 type OwnerSessionStore interface {
 	OwnerSessionEpoch(ctx context.Context) (int64, error)
@@ -86,8 +101,13 @@ func (g *Gateway) protect(client string, next http.Handler) http.Handler {
 			writeJSON(w, http.StatusForbidden, errorBody{Code: "forbidden", Error: "origin is not allowed"})
 			return
 		}
+		clientIP := strings.TrimSpace(r.Header.Get(gatewayClientIPHeader))
 		r.Header.Del(gatewaySecretHeader)
 		r.Header.Del(gatewayClientHeader)
+		r.Header.Del(gatewayClientIPHeader)
+		if clientIP != "" {
+			r = r.WithContext(withTrustedClientIP(r.Context(), clientIP))
+		}
 		next.ServeHTTP(w, r)
 	})
 }

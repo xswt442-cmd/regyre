@@ -19,9 +19,10 @@ const (
 	ownerSessionContext    = "regyre-owner-session-v1"
 	ownerSessionLifetime   = 30 * 24 * time.Hour
 
-	maxLoginFailures   = 5
-	loginFailureWindow = 15 * time.Minute
-	loginBlockDuration = 5 * time.Minute
+	maxLoginFailures       = 5
+	loginFailureWindow     = 15 * time.Minute
+	loginBlockDuration     = 5 * time.Minute
+	maxLoginFailureEntries = 1024
 )
 
 func (g *Gateway) sessionHandler() http.Handler {
@@ -29,7 +30,11 @@ func (g *Gateway) sessionHandler() http.Handler {
 	mux.HandleFunc("POST /api/session", g.login)
 	mux.HandleFunc("GET /api/session", g.readSession)
 	mux.HandleFunc("DELETE /api/session", g.logout)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		mux.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +92,13 @@ func (g *Gateway) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) readSession(w http.ResponseWriter, r *http.Request) {
-	if !g.hasValidOwnerSession(r) {
+	valid, err := g.checkOwnerSession(r)
+	if err != nil {
+		log.Printf("check session: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})
+		return
+	}
+	if !valid {
 		writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
 		return
 	}
@@ -96,7 +107,13 @@ func (g *Gateway) readSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) logout(w http.ResponseWriter, r *http.Request) {
-	if g.hasValidOwnerSession(r) {
+	valid, err := g.checkOwnerSession(r)
+	if err != nil {
+		log.Printf("check session on logout: %v", err)
+		writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})
+		return
+	}
+	if valid {
 		if _, err := g.rotateSessionEpoch(r.Context()); err != nil {
 			log.Printf("rotate session epoch on logout: %v", err)
 			writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})
@@ -117,12 +134,12 @@ func (g *Gateway) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (g *Gateway) hasValidOwnerSession(r *http.Request) bool {
+func (g *Gateway) checkOwnerSession(r *http.Request) (bool, error) {
 	value, ok := ownerSessionCookie(r)
 	if !ok {
-		return false
+		return false, nil
 	}
-	return g.validOwnerSessionToken(r.Context(), value, g.currentTime())
+	return g.validateOwnerSessionToken(r.Context(), value, g.currentTime())
 }
 
 func (g *Gateway) currentSessionEpoch(ctx context.Context) (int64, error) {
@@ -153,47 +170,50 @@ func (g *Gateway) newOwnerSessionToken(expires time.Time) string {
 	return g.newOwnerSessionTokenWithEpoch(expires, epoch)
 }
 
-func (g *Gateway) validOwnerSessionToken(ctx context.Context, value string, now time.Time) bool {
+func (g *Gateway) validateOwnerSessionToken(ctx context.Context, value string, now time.Time) (bool, error) {
 	if len(value) > 160 {
-		return false
+		return false, nil
 	}
 	firstDot := strings.IndexByte(value, '.')
 	lastDot := strings.LastIndexByte(value, '.')
 	if firstDot <= 0 || lastDot <= firstDot {
-		return false
+		return false, nil
 	}
 	payload := value[:lastDot]
 	encodedSignature := value[lastDot+1:]
 	if encodedSignature == "" || strings.Contains(encodedSignature, ".") {
-		return false
+		return false, nil
 	}
 	expiresPart, epochPart, ok := strings.Cut(payload, ".")
 	if !ok || expiresPart == "" || epochPart == "" {
-		return false
+		return false, nil
 	}
 	expiresUnix, err := strconv.ParseInt(expiresPart, 10, 64)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	tokenEpoch, err := strconv.ParseInt(epochPart, 10, 64)
 	if err != nil || tokenEpoch < 1 {
-		return false
+		return false, nil
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(encodedSignature)
 	if err != nil || len(signature) != sha256.Size {
-		return false
+		return false, nil
 	}
 	if !hmac.Equal(signature, g.signOwnerSession(payload)) {
-		return false
+		return false, nil
 	}
 	if !now.Before(time.Unix(expiresUnix, 0)) {
-		return false
+		return false, nil
 	}
 	currentEpoch, err := g.currentSessionEpoch(ctx)
-	if err != nil || currentEpoch < 1 {
-		return false
+	if err != nil {
+		return false, err
 	}
-	return tokenEpoch == currentEpoch
+	if currentEpoch < 1 {
+		return false, nil
+	}
+	return tokenEpoch == currentEpoch, nil
 }
 
 func (g *Gateway) signOwnerSession(payload string) []byte {
@@ -241,6 +261,25 @@ func (g *Gateway) recordLoginFailure(key string, now time.Time) {
 	if g.loginFailures == nil {
 		g.loginFailures = make(map[string]loginAttemptState)
 	}
+	for existingKey, existing := range g.loginFailures {
+		if (!existing.blockedUntil.IsZero() && !now.Before(existing.blockedUntil)) ||
+			(existing.blockedUntil.IsZero() && now.Sub(existing.windowStart) > loginFailureWindow) {
+			delete(g.loginFailures, existingKey)
+		}
+	}
+	if _, exists := g.loginFailures[key]; !exists && len(g.loginFailures) >= maxLoginFailureEntries {
+		var oldestKey string
+		var oldestTime time.Time
+		for existingKey, existing := range g.loginFailures {
+			if oldestKey == "" || existing.windowStart.Before(oldestTime) {
+				oldestKey = existingKey
+				oldestTime = existing.windowStart
+			}
+		}
+		if oldestKey != "" {
+			delete(g.loginFailures, oldestKey)
+		}
+	}
 	state := g.loginFailures[key]
 	if state.windowStart.IsZero() || now.Sub(state.windowStart) > loginFailureWindow {
 		state = loginAttemptState{windowStart: now, failures: 1}
@@ -260,14 +299,8 @@ func (g *Gateway) clearLoginFailures(key string) {
 }
 
 func loginClientKey(r *http.Request) string {
-	if cfIP := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cfIP != "" {
-		return cfIP
-	}
-	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
-		first, _, _ := strings.Cut(forwarded, ",")
-		if trimmed := strings.TrimSpace(first); trimmed != "" {
-			return trimmed
-		}
+	if ip := trustedClientIP(r.Context()); ip != "" {
+		return ip
 	}
 	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
 		return host

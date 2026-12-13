@@ -154,7 +154,7 @@ func run(ctx context.Context, args []string) error {
 	service := app.New(store)
 	listenOrigin := "http://" + listener.Addr().String()
 	if *container {
-		listenOrigin = "http://" + config.Addr
+		listenOrigin = "http://" + loopbackOriginAddr(config.Addr)
 	}
 	origin := listenOrigin
 	var gateway *httpapi.Gateway

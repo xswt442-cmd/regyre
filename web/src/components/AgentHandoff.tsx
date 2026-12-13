@@ -166,7 +166,10 @@ export default function AgentHandoff({
       autoTriggered.current = true;
       void updatePreview();
     }
-    return () => request.current?.abort();
+    return () => {
+      request.current?.abort();
+      autoTriggered.current = false;
+    };
   }, [defaultOpen]);
   const [status, setStatus] = useState(
     "打开后按当前选中事件和分支末尾生成预览。",

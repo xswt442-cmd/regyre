@@ -33,6 +33,21 @@ func loadServerConfigWithOptions(container bool) (serverConfig, error) {
 	return loadServerConfigWithFlags(container, "")
 }
 
+func loopbackOriginAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsUnspecified() {
+		if ip.To4() == nil {
+			return net.JoinHostPort("::1", port)
+		}
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
+}
+
 func loadServerConfigWithFlags(container bool, addrOverride string) (serverConfig, error) {
 	mode := os.Getenv("REGYRE_MODE")
 	if mode != "" && mode != "local" && mode != "hosted" {

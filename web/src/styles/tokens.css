@@ -29,6 +29,10 @@
   --selection-bg: #ead8b8;
   --focus-ring: #5b3a0f;
   --grid-line: rgba(185, 175, 158, 0.28);
+  --page-grid: rgba(168, 155, 134, 0.22);
+  --halo-ambient:
+    radial-gradient(64% 48% at 14% 8%, rgba(183, 138, 70, 0.14), transparent 70%),
+    radial-gradient(48% 42% at 88% 4%, rgba(47, 107, 85, 0.09), transparent 72%);
 
   --notice-bg: #fbf4e6;
   --notice-border: #d6c19d;
@@ -64,10 +68,16 @@
   --text-ui: 0.9375rem;
   --text-reading: 1.0625rem;
 
-  --font-ui: "Aptos", "Segoe UI Variable", "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  --font-reading: "Iowan Old Style", "Palatino Linotype", "Book Antiqua",
-    "Songti SC", "STSong", "Noto Serif CJK SC", serif;
+  --font-sans: "Segoe UI Variable", "Segoe UI", "PingFang SC",
+    "HarmonyOS Sans SC", "MiSans", "Hiragino Sans GB", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-serif: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC",
+    "STZhongsong", "Georgia", "Palatino Linotype", serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SFMono-Regular",
+    "Sarasa Mono SC", "PingFang SC", "Microsoft YaHei UI", Consolas, monospace;
+
+  --font-ui: var(--font-sans);
+  --font-reading: var(--font-sans);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;

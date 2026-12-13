@@ -278,6 +278,9 @@ function isExportPath(pathname: string): boolean {
   return normalized.endsWith("/export");
 }
 
+const canonicalUuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function parseBookSegment(pathname: string): {
   segment?: string;
   blocked?: boolean;
@@ -289,7 +292,7 @@ function parseBookSegment(pathname: string): {
     return {};
   }
   const segment = match[1];
-  if (segment === undefined || !/^[0-9a-zA-Z-]+$/.test(segment)) {
+  if (segment === undefined || !canonicalUuidPattern.test(segment)) {
     return { blocked: true };
   }
   return { segment };

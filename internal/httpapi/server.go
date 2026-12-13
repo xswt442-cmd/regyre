@@ -34,7 +34,7 @@ func Handler(
 	})
 	if gateway != nil {
 		mux.Handle("/api/session", gateway.protect("owner", gateway.sessionHandler()))
-		mux.Handle("/api/", gateway.protect("owner", booksAPI(service, true, gateway.hasValidOwnerSession)))
+		mux.Handle("/api/", gateway.protect("owner", booksAPI(service, true, gateway.checkOwnerSession)))
 		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
 		mux.Handle("GET /readyz", gateway.protect("owner", ready))
 		return gateway.protectBoundary(mux)

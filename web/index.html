@@ -12,23 +12,26 @@
           slate: "#f3f5f8",
           vermilion: "#fafaf7"
         };
+        var fonts = { sans: 1, serif: 1, mono: 1 };
         var surfaces = { clean: 1, drafting: 1, halo: 1 };
         var motions = { none: 1, calm: 1, flow: 1 };
         try {
           var s = localStorage.getItem("regyre-scheme");
+          var f = localStorage.getItem("regyre-font");
           var sf = localStorage.getItem("regyre-surface");
           var m = localStorage.getItem("regyre-motion");
           var scheme = schemes[s] ? s : "parchment";
+          var font = fonts[f] ? f : "sans";
           var surface = surfaces[sf] ? sf : "drafting";
           var motion = motions[m] ? m : "calm";
           var root = document.documentElement;
-          root.classList.add("scheme-" + scheme, "surface-" + surface, "motion-" + motion);
+          root.classList.add("scheme-" + scheme, "font-" + font, "surface-" + surface, "motion-" + motion);
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) {
             meta.setAttribute("content", schemes[scheme]);
           }
         } catch (e) {
-          document.documentElement.classList.add("scheme-parchment", "surface-drafting", "motion-calm");
+          document.documentElement.classList.add("scheme-parchment", "font-sans", "surface-drafting", "motion-calm");
         }
       })();
     </script>

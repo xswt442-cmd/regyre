@@ -107,10 +107,7 @@ function AppShell() {
               width="44"
               height="44"
             />
-            <span className="brand-copy">
-              <span className="brand-name">regyre</span>
-              <span className="brand-subtitle">史书工作台</span>
-            </span>
+            <span className="brand-name">REGYRE</span>
           </AppLink>
           <nav className="header-nav" aria-label="史书导航">
             {bookId && (

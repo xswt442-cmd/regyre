@@ -459,7 +459,20 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
 
     let logoutMatrix;
     await test.step("browser session writes and logs out through the loopback gateway", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+      await expect(
+        page.getByRole("heading", { name: "公开书架", exact: true }),
+      ).toBeVisible();
+      await expect(page.locator(".brand-name")).toHaveText("REGYRE");
+      await page.getByRole("button", { name: "外观", exact: true }).click();
+      const popoverBox = await page.locator(".appearance-popover").boundingBox();
+      assert.ok(popoverBox && popoverBox.x >= 0, `popover clipped on left: ${JSON.stringify(popoverBox)}`);
+      assert.ok(popoverBox && popoverBox.x + popoverBox.width <= 390, `popover overflowed right: ${JSON.stringify(popoverBox)}`);
+      assert.ok(popoverBox && popoverBox.y + popoverBox.height <= 844, `popover clipped vertically: ${JSON.stringify(popoverBox)}`);
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1280, height: 800 });
+
       const loginStatus = await page.evaluate(async ({ email, password }) => {
         const response = await fetch("/api/session", {
           method: "POST",

@@ -37,6 +37,12 @@ textarea:disabled {
   cursor: not-allowed;
 }
 
+code,
+pre,
+kbd {
+  font-family: var(--font-mono);
+}
+
 a {
   color: inherit;
 }
@@ -123,23 +129,12 @@ p {
   object-fit: contain;
 }
 
-.brand-copy {
-  display: flex;
-  flex-direction: column;
-}
-
 .brand-name {
   font-family: var(--font-reading);
   font-size: 1.5rem;
   font-weight: 600;
   line-height: 1.1;
-  letter-spacing: -0.03em;
-}
-
-.brand-subtitle {
-  color: var(--muted);
-  font-size: var(--text-caption);
-  line-height: 1.4;
+  letter-spacing: 0.04em;
 }
 
 .header-nav {
@@ -190,9 +185,18 @@ p {
   margin: 0;
   font-family: var(--font-reading);
   font-size: clamp(4rem, 8vw, 7rem);
+  font-weight: 600;
+  line-height: 0.98;
+  letter-spacing: -0.03em;
+}
+
+html.font-serif .shelf-intro h1 {
   font-weight: 500;
-  line-height: 0.95;
-  letter-spacing: -0.06em;
+  letter-spacing: -0.045em;
+}
+
+html.font-mono .shelf-intro h1 {
+  letter-spacing: -0.04em;
 }
 
 .shelf-intro p {
@@ -1653,10 +1657,6 @@ p {
 }
 
 @media (max-width: 480px) {
-  .brand-subtitle {
-    display: none;
-  }
-
   .book-meta {
     align-items: flex-start;
     flex-direction: column;
@@ -1766,7 +1766,9 @@ p {
   flex-direction: column;
   gap: var(--space-3);
   width: min(280px, calc(100vw - 32px));
+  max-height: calc(100dvh - 84px);
   padding: var(--space-4);
+  overflow-y: auto;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg-elevated);
