@@ -47,7 +47,7 @@ func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, e
 			Title:            book.Title,
 			Description:      book.Description,
 			BaselineBranchID: book.BaselineBranchID,
-			Visibility:       "private",
+			Visibility:       book.Visibility,
 		}
 		archive.Branches, err = repo.ListBranches(ctx, bookID)
 		if err != nil {
@@ -98,6 +98,7 @@ func (s *Service) ImportBook(ctx context.Context, input BookArchive) (Book, erro
 		ID:               bookID,
 		Title:            archive.Book.Title,
 		Description:      archive.Book.Description,
+		Visibility:       "private",
 		UpdatedAt:        now,
 		BaselineBranchID: branchIDs[archive.Book.BaselineBranchID],
 	}

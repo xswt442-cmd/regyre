@@ -68,6 +68,7 @@ const bookSelect = `
 		book.id,
 		book.title,
 		book.description,
+		book.visibility,
 		book.updated_at,
 		book.baseline_branch_id,
 		book.revision,
@@ -89,6 +90,7 @@ func scanBookRow(scanner interface{ Scan(dest ...any) error }) (app.Book, error)
 		&book.ID,
 		&book.Title,
 		&book.Description,
+		&book.Visibility,
 		&book.UpdatedAt,
 		&book.BaselineBranchID,
 		&book.Revision,
@@ -517,13 +519,14 @@ func (r *repo) CreateBookAndBaseline(
 ) (app.Book, error) {
 	var created app.Book
 	err := r.tx.QueryRowContext(ctx, `
-		INSERT INTO books (id, title, description, baseline_branch_id, updated_at, revision)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id, title, description, updated_at, baseline_branch_id, revision
-	`, book.ID, book.Title, book.Description, book.BaselineBranchID, now, book.Revision).Scan(
+		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id, title, description, visibility, updated_at, baseline_branch_id, revision
+	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, now, book.Revision).Scan(
 		&created.ID,
 		&created.Title,
 		&created.Description,
+		&created.Visibility,
 		&created.UpdatedAt,
 		&created.BaselineBranchID,
 		&created.Revision,
@@ -652,18 +655,19 @@ func (r *repo) RecordAppendOperation(
 	return nil
 }
 
-func (r *repo) UpdateBook(ctx context.Context, bookID, title, description string, now time.Time) (int64, error) {
+func (r *repo) UpdateBook(ctx context.Context, bookID, title, description, visibility string, now time.Time) (int64, error) {
 	var revision int64
 	err := r.tx.QueryRowContext(ctx, `
 		UPDATE books
 		SET
 			title = $2,
 			description = $3,
+			visibility = COALESCE(NULLIF($4, ''), visibility),
 			revision = revision + 1,
-			updated_at = GREATEST(updated_at, $4)
+			updated_at = GREATEST(updated_at, $5)
 		WHERE id = $1
 		RETURNING revision
-	`, bookID, title, description, now).Scan(&revision)
+	`, bookID, title, description, visibility, now).Scan(&revision)
 	if err != nil {
 		return 0, fmt.Errorf("update book: %w", err)
 	}

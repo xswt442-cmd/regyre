@@ -82,10 +82,14 @@ func (g *Gateway) logout(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (g *Gateway) hasValidOwnerSession(r *http.Request) bool {
+	value, ok := ownerSessionCookie(r)
+	return ok && g.validOwnerSessionToken(value, time.Now())
+}
+
 func (g *Gateway) requireOwnerSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		value, ok := ownerSessionCookie(r)
-		if !ok || !g.validOwnerSessionToken(value, time.Now()) {
+		if !g.hasValidOwnerSession(r) {
 			writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
 			return
 		}

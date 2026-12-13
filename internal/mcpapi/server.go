@@ -61,6 +61,7 @@ type updateBookInput struct {
 	BookID           string `json:"bookId" jsonschema:"Stable book ID."`
 	Title            string `json:"title" jsonschema:"Replacement book title. Required and must not be blank."`
 	Description      string `json:"description" jsonschema:"Replacement book description."`
+	Visibility       string `json:"visibility,omitempty" jsonschema:"Optional book visibility: private or public."`
 	ExpectedRevision int64  `json:"expectedRevision" jsonschema:"Required book revision returned by list_books or read_context."`
 }
 
@@ -366,6 +367,7 @@ func (s *serverTools) updateBook(ctx context.Context, input updateBookInput) (an
 	return s.service.UpdateBook(ctx, input.BookID, app.BookEdit{
 		Title:            input.Title,
 		Description:      input.Description,
+		Visibility:       input.Visibility,
 		ExpectedRevision: input.ExpectedRevision,
 	})
 }

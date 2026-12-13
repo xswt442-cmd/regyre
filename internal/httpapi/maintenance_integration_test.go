@@ -20,7 +20,7 @@ import (
 
 func TestP2MaintenanceHTTP(t *testing.T) {
 	service, _ := p2TestService(t)
-	handler := booksAPI(service)
+	handler := booksAPI(service, false, nil)
 	ctx := context.Background()
 
 	book, err := service.CreateBook(ctx, "Maintenance API", "HTTP adapter coverage")
@@ -278,7 +278,7 @@ func TestP2MaintenanceHTTP(t *testing.T) {
 
 func TestP2ArchiveHTTP(t *testing.T) {
 	service, _ := p2TestService(t)
-	handler := booksAPI(service)
+	handler := booksAPI(service, false, nil)
 	ctx := context.Background()
 
 	book, err := service.CreateBook(ctx, "Archive API", "Round trip through HTTP")
@@ -458,7 +458,58 @@ func TestP2HostedGatewayReadWriteProtection(t *testing.T) {
 	requireStatus(t, response, http.StatusOK)
 
 	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", "")
+	requireStatus(t, response, http.StatusOK)
+	var anonList struct {
+		Books []app.Book `json:"books"`
+	}
+	decodeResponse(t, response, &anonList)
+	if len(anonList.Books) != 0 {
+		t.Fatalf("anonymous list before publish = %+v, want empty", anonList.Books)
+	}
+
+	// Private book deep link returns 404 to anonymous visitor.
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID, "", "")
+	requireStatus(t, response, http.StatusNotFound)
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID+"/graph", "", "")
+	requireStatus(t, response, http.StatusNotFound)
+
+	// Publish book as owner.
+	response = hostedRequestWithOrigin(
+		handler,
+		http.MethodPatch,
+		"/api/books/"+book.ID,
+		`{"title":"Owner update","description":"","visibility":"public","expectedRevision":2}`,
+		cookie,
+		gateway.PublicOrigin,
+	)
+	requireStatus(t, response, http.StatusOK)
+
+	// Anonymous visitor now sees the public book and can read graph/context, but cannot export or mutate.
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books", "", "")
+	requireStatus(t, response, http.StatusOK)
+	decodeResponse(t, response, &anonList)
+	if len(anonList.Books) != 1 || anonList.Books[0].ID != book.ID || anonList.Books[0].Visibility != "public" {
+		t.Fatalf("anonymous public list = %+v", anonList.Books)
+	}
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID+"/graph", "", "")
+	requireStatus(t, response, http.StatusOK)
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID+"/export?format=json", "", "")
 	requireStatus(t, response, http.StatusUnauthorized)
+	response = hostedRequestWithOrigin(handler, http.MethodPost, "/api/books", `{"title":"Anon","description":""}`, "", gateway.PublicOrigin)
+	requireStatus(t, response, http.StatusUnauthorized)
+
+	// Unpublish book; anonymous deep link returns 404 again.
+	response = hostedRequestWithOrigin(
+		handler,
+		http.MethodPatch,
+		"/api/books/"+book.ID,
+		`{"title":"Owner update","description":"","visibility":"private","expectedRevision":3}`,
+		cookie,
+		gateway.PublicOrigin,
+	)
+	requireStatus(t, response, http.StatusOK)
+	response = hostedRequestWithCookie(handler, http.MethodGet, "/api/books/"+book.ID, "", "")
+	requireStatus(t, response, http.StatusNotFound)
 }
 
 func p2TestService(t *testing.T) (*app.Service, *sql.DB) {
@@ -553,7 +604,7 @@ func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, value any
 
 func TestMaintenanceHTTPRequiredFieldValidation(t *testing.T) {
 	service, _ := p2TestService(t)
-	handler := booksAPI(service)
+	handler := booksAPI(service, false, nil)
 	ctx := context.Background()
 
 	book, err := service.CreateBook(ctx, "Required fields book", "Initial description")

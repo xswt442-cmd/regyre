@@ -39,7 +39,7 @@ type WriteRepo interface {
 	InsertCausalEdge(ctx context.Context, edge CausalEdge) error
 	UpdateBranchHead(ctx context.Context, bookID, branchID, headEventID string, now time.Time) error
 	RecordAppendOperation(ctx context.Context, branchID, operationID string, canonicalPayload []byte, eventID string, resultJSON []byte, createdAt time.Time) error
-	UpdateBook(ctx context.Context, bookID, title, description string, now time.Time) (int64, error)
+	UpdateBook(ctx context.Context, bookID, title, description, visibility string, now time.Time) (int64, error)
 	UpdateBranch(ctx context.Context, bookID, branchID, name, hypothesis string) (Branch, error)
 	BumpBookRevision(ctx context.Context, bookID string, now time.Time) (int64, error)
 	UpdateEvent(ctx context.Context, bookID, eventID string, input EventInput) error

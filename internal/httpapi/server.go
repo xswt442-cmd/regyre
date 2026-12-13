@@ -21,7 +21,6 @@ func Handler(
 	gateway *Gateway,
 ) http.Handler {
 	mux := http.NewServeMux()
-	api := booksAPI(service)
 	ready := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ping != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -35,11 +34,15 @@ func Handler(
 	})
 	if gateway != nil {
 		mux.Handle("/api/session", gateway.protect("owner", gateway.sessionHandler()))
-		mux.Handle("/api/", gateway.protect("owner", gateway.requireOwnerSession(api)))
+		mux.Handle("/api/", gateway.protect("owner", booksAPI(service, true, gateway.hasValidOwnerSession)))
 		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
 		mux.Handle("GET /readyz", gateway.protect("owner", ready))
 		return mux
 	}
+	api := booksAPI(service, false, nil)
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"mode": "local", "authenticated": true})
+	})
 	mux.Handle("/api/", sameOrigin(api))
 	mux.Handle("/mcp", sameOrigin(mcpHandler))
 	mux.Handle("GET /readyz", ready)

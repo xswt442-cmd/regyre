@@ -89,6 +89,7 @@ const bookSelect = `
 		book.id,
 		book.title,
 		book.description,
+		book.visibility,
 		book.updated_at,
 		book.baseline_branch_id,
 		book.revision,
@@ -111,6 +112,7 @@ func scanBookRow(scanner interface{ Scan(dest ...any) error }) (app.Book, error)
 		&book.ID,
 		&book.Title,
 		&book.Description,
+		&book.Visibility,
 		&updatedRaw,
 		&book.BaselineBranchID,
 		&book.Revision,
@@ -573,9 +575,9 @@ func (r *repo) CreateBookAndBaseline(
 ) (app.Book, error) {
 	ts := formatTime(now)
 	if _, err := r.tx.ExecContext(ctx, `
-		INSERT INTO books (id, title, description, created_at, updated_at, baseline_branch_id, revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, book.ID, book.Title, book.Description, ts, ts, book.BaselineBranchID, book.Revision); err != nil {
+		INSERT INTO books (id, title, description, visibility, created_at, updated_at, baseline_branch_id, revision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, book.ID, book.Title, book.Description, book.Visibility, ts, ts, book.BaselineBranchID, book.Revision); err != nil {
 		return app.Book{}, fmt.Errorf("insert book: %w", err)
 	}
 	if _, err := r.tx.ExecContext(ctx, `
@@ -708,18 +710,19 @@ func (r *repo) RecordAppendOperation(
 	return nil
 }
 
-func (r *repo) UpdateBook(ctx context.Context, bookID, title, description string, now time.Time) (int64, error) {
+func (r *repo) UpdateBook(ctx context.Context, bookID, title, description, visibility string, now time.Time) (int64, error) {
 	var revision int64
 	err := r.tx.QueryRowContext(ctx, `
 		UPDATE books
 		SET
 			title = ?,
 			description = ?,
+			visibility = COALESCE(NULLIF(?, ''), visibility),
 			revision = revision + 1,
 			updated_at = MAX(updated_at, ?)
 		WHERE id = ?
 		RETURNING revision
-	`, title, description, formatTime(now), bookID).Scan(&revision)
+	`, title, description, visibility, formatTime(now), bookID).Scan(&revision)
 	if err != nil {
 		return 0, fmt.Errorf("update book: %w", err)
 	}
@@ -917,9 +920,9 @@ func (r *repo) ImportBook(
 ) (app.Book, error) {
 	ts := formatTime(book.UpdatedAt)
 	if _, err := r.tx.ExecContext(ctx, `
-		INSERT INTO books (id, title, description, created_at, updated_at, baseline_branch_id, revision)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, book.ID, book.Title, book.Description, ts, ts, book.BaselineBranchID, book.Revision); err != nil {
+		INSERT INTO books (id, title, description, visibility, created_at, updated_at, baseline_branch_id, revision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`, book.ID, book.Title, book.Description, book.Visibility, ts, ts, book.BaselineBranchID, book.Revision); err != nil {
 		return app.Book{}, fmt.Errorf("insert imported book: %w", err)
 	}
 	for _, branch := range branches {

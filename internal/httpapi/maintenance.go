@@ -15,6 +15,7 @@ func updateBook(service *app.Service) http.HandlerFunc {
 		var request struct {
 			Title            *string `json:"title"`
 			Description      *string `json:"description"`
+			Visibility       string  `json:"visibility,omitempty"`
 			ExpectedRevision int64   `json:"expectedRevision"`
 		}
 		if !decode(w, r, &request) {
@@ -27,6 +28,7 @@ func updateBook(service *app.Service) http.HandlerFunc {
 		result, err := service.UpdateBook(r.Context(), r.PathValue("book"), app.BookEdit{
 			Title:            *request.Title,
 			Description:      *request.Description,
+			Visibility:       request.Visibility,
 			ExpectedRevision: request.ExpectedRevision,
 		})
 		writeResult(w, http.StatusOK, result, err)

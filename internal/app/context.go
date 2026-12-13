@@ -94,6 +94,7 @@ func (s *Service) ReadContext(
 			ID:               book.ID,
 			Title:            book.Title,
 			Description:      book.Description,
+			Visibility:       book.Visibility,
 			UpdatedAt:        book.UpdatedAt,
 			BaselineBranchID: book.BaselineBranchID,
 		}

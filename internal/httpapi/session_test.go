@@ -51,9 +51,9 @@ func TestHostedOwnerSessionLifecycle(t *testing.T) {
 		t.Fatalf("session status = %d, want %d: %s", session.Code, http.StatusNoContent, session.Body.String())
 	}
 
-	books := hostedRequest(handler, http.MethodGet, "/api/books", "")
-	if books.Code != http.StatusUnauthorized {
-		t.Fatalf("books without cookie status = %d, want %d", books.Code, http.StatusUnauthorized)
+	createBook := hostedRequestWithOrigin(handler, http.MethodPost, "/api/books", `{"title":"Anon","description":""}`, "", gateway.PublicOrigin)
+	if createBook.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /api/books without cookie status = %d, want %d", createBook.Code, http.StatusUnauthorized)
 	}
 
 	otherAPI := hostedRequestWithCookie(

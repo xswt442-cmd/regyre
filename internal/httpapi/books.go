@@ -9,15 +9,44 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
-func booksAPI(service *app.Service) http.Handler {
+func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) bool) http.Handler {
+	owner := func(r *http.Request) bool {
+		return !hosted || (isOwner != nil && isOwner(r))
+	}
+	requirePublicBook := func(w http.ResponseWriter, r *http.Request) bool {
+		if owner(r) {
+			return true
+		}
+		book, err := service.GetBook(r.Context(), r.PathValue("book"))
+		if err != nil {
+			writeResult(w, http.StatusOK, nil, err)
+			return false
+		}
+		if book.Visibility != "public" {
+			writeJSON(w, http.StatusNotFound, errorBody{Code: "not_found", Error: "record not found"})
+			return false
+		}
+		return true
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := service.ListBooks(r.Context())
+		if err == nil && !owner(r) {
+			publicBooks := make([]app.Book, 0)
+			for _, book := range books {
+				if book.Visibility == "public" {
+					publicBooks = append(publicBooks, book)
+				}
+			}
+			books = publicBooks
+		}
 		writeResult(w, http.StatusOK, struct {
 			Books []app.Book `json:"books"`
 		}{Books: books}, err)
@@ -34,20 +63,32 @@ func booksAPI(service *app.Service) http.Handler {
 		writeResult(w, http.StatusCreated, book, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublicBook(w, r) {
+			return
+		}
 		book, err := service.GetBook(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, book, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/graph", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublicBook(w, r) {
+			return
+		}
 		graph, err := service.ReadGraph(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, graph, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/branches", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublicBook(w, r) {
+			return
+		}
 		branches, err := service.ListBranches(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, struct {
 			Branches []app.Branch `json:"branches"`
 		}{Branches: branches}, err)
 	})
 	mux.HandleFunc("GET /api/books/{book}/branches/{branch}", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublicBook(w, r) {
+			return
+		}
 		history, err := service.ReadBranch(r.Context(), r.PathValue("book"), r.PathValue("branch"))
 		writeResult(w, http.StatusOK, history, err)
 	})
@@ -58,13 +99,25 @@ func booksAPI(service *app.Service) http.Handler {
 	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}/events/{event}", updateEvent(service))
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/events", appendEvents(service))
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/forks", forkBranch(service))
-	mux.HandleFunc("GET /api/books/{book}/branches/{branch}/context", readContext(service))
+	mux.HandleFunc("GET /api/books/{book}/branches/{branch}/context", func(w http.ResponseWriter, r *http.Request) {
+		if !requirePublicBook(w, r) {
+			return
+		}
+		readContext(service)(w, r)
+	})
 	mux.HandleFunc("GET /api/books/{book}/export", exportBook(service))
 	mux.HandleFunc("POST /api/books/import", importBook(service))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(ctx)
+		if !owner(r) {
+			if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasSuffix(r.URL.Path, "/export") {
+				writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 type BookEdit struct {
 	Title            string `json:"title"`
 	Description      string `json:"description"`
+	Visibility       string `json:"visibility,omitempty"`
 	ExpectedRevision int64  `json:"expectedRevision"`
 }
 
@@ -51,6 +52,10 @@ func (s *Service) UpdateBook(
 	if input.Title == "" {
 		return MutationResult{}, fmt.Errorf("%w: title is required", ErrInvalid)
 	}
+	input.Visibility = strings.TrimSpace(input.Visibility)
+	if input.Visibility != "" && input.Visibility != "private" && input.Visibility != "public" {
+		return MutationResult{}, fmt.Errorf("%w: visibility must be private or public", ErrInvalid)
+	}
 	if input.ExpectedRevision < 1 {
 		return MutationResult{}, fmt.Errorf("%w: read the book again and supply expectedRevision", ErrInvalid)
 	}
@@ -68,7 +73,7 @@ func (s *Service) UpdateBook(
 				Message:         "history changed; read the book again",
 			}
 		}
-		revision, err = repo.UpdateBook(ctx, bookID, input.Title, input.Description, now)
+		revision, err = repo.UpdateBook(ctx, bookID, input.Title, input.Description, input.Visibility, now)
 		return err
 	})
 	if err != nil {

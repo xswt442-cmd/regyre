@@ -20,6 +20,7 @@ type Book struct {
 	ID               string        `json:"id"`
 	Title            string        `json:"title"`
 	Description      string        `json:"description"`
+	Visibility       string        `json:"visibility"`
 	UpdatedAt        time.Time     `json:"updatedAt"`
 	BaselineBranchID string        `json:"baselineBranchId"`
 	LatestAppend     *LatestAppend `json:"latestAppend"`
@@ -56,6 +57,7 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 		ID:               bookID,
 		Title:            title,
 		Description:      description,
+		Visibility:       "private",
 		UpdatedAt:        now,
 		BaselineBranchID: branchID,
 	}
