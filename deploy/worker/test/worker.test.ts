@@ -269,19 +269,23 @@ describe("owner session gate", () => {
   });
 
   it("requires an owner session for exports", async () => {
-    const harness = createHarness({
-      originResponse: new Response(null, { status: 401 }),
-    });
-    const response = await harness.fetch(
-      `${canonicalOrigin}/api/books/book-1/export?format=json`,
-    );
+    for (const pathname of [
+      "/api/books/book-1/export?format=json",
+      "/api/books/book-1/export/?format=json",
+      "/api/books/book-1/export%2F?format=json",
+    ]) {
+      const harness = createHarness({
+        originResponse: new Response(null, { status: 401 }),
+      });
+      const response = await harness.fetch(`${canonicalOrigin}${pathname}`);
 
-    expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "session_required" });
-    expect(harness.originRequests).toHaveLength(1);
-    expect(harness.originRequests[0]?.url).toBe(
-      `${originBaseUrl}/api/session`,
-    );
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: "session_required" });
+      expect(harness.originRequests).toHaveLength(1);
+      expect(harness.originRequests[0]?.url).toBe(
+        `${originBaseUrl}/api/session`,
+      );
+    }
   });
 
   it("proxies owner mutations only after validating the session", async () => {

@@ -128,13 +128,16 @@ html.scheme-vermilion {
 html.surface-clean {
   --grid-line: transparent;
   --halo-glow: none;
+  --graph-wash: transparent;
 }
 
 html.surface-drafting {
   --halo-glow: none;
+  --graph-wash: color-mix(in srgb, var(--accent-secondary) 4%, transparent);
 }
 
 html.surface-halo {
+  --graph-wash: color-mix(in srgb, var(--accent-secondary) 6%, transparent);
   --halo-glow: 0 0 0 3px color-mix(in srgb, var(--accent-secondary) 26%, transparent),
     0 8px 24px color-mix(in srgb, var(--accent-secondary) 18%, transparent);
 }

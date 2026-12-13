@@ -25,7 +25,7 @@
 .compare-hero__context {
   margin: 0 0 var(--space-2);
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -43,7 +43,7 @@
   margin: var(--space-3) 0 0;
   color: var(--muted);
   font-family: var(--font-reading);
-  font-size: 1.02rem;
+  font-size: var(--text-reading);
   line-height: 1.75;
 }
 
@@ -75,7 +75,7 @@
 .compare-shared__header p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-shared__header > div > p {
@@ -153,7 +153,7 @@
 .compare-event__position {
   margin: 0 0 3px;
   color: var(--brass-deep);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -173,7 +173,7 @@
   align-items: flex-end;
   gap: 3px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   line-height: 1.45;
   text-align: right;
 }
@@ -201,7 +201,7 @@
   width: fit-content;
   cursor: pointer;
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -223,7 +223,7 @@
 .compare-evidence h4 {
   margin: 0 0 var(--space-2);
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -242,7 +242,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-source-list a,
@@ -260,7 +260,7 @@
 .compare-causal-list li > p:last-child {
   margin: 3px 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   line-height: 1.55;
 }
 
@@ -270,13 +270,13 @@
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-evidence__empty {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-side-tabs {
@@ -359,7 +359,7 @@
 .compare-side__title > p {
   margin: 0 0 var(--space-1);
   color: var(--compare-left);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -386,7 +386,7 @@
 
 .compare-side__select label {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -406,7 +406,7 @@
 .compare-side__history-heading h3 {
   margin: 0;
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -424,7 +424,7 @@
 }
 
 .compare-side__hypotheses strong {
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-side__hypotheses li p,
@@ -432,12 +432,12 @@
   margin: 3px 0 0;
   color: var(--muted);
   font-family: var(--font-reading);
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   line-height: 1.65;
 }
 
 .compare-side__history {
-  padding: var(--space-5, 20px) var(--space-6) var(--space-6);
+  padding: var(--space-5) var(--space-6) var(--space-6);
 }
 
 .compare-side__history-heading {
@@ -450,7 +450,7 @@
 .compare-side__history-heading p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -530,7 +530,7 @@
 .compare-side__empty p + p {
   margin-top: 3px;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .compare-side__actions {
@@ -681,13 +681,13 @@
   }
 
   .compare-side-tabs span {
-    font-size: 0.75rem;
+    font-size: var(--text-caption);
     font-weight: 700;
   }
 
   .compare-side-tabs strong {
     overflow: hidden;
-    font-size: 0.8125rem;
+    font-size: var(--text-caption);
     font-weight: 650;
     text-overflow: ellipsis;
     white-space: nowrap;

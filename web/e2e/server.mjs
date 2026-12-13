@@ -185,7 +185,7 @@ async function serveStatic(incoming, outgoing, staticRoot) {
     }
   } else if (
     pathname === "/" ||
-    /^\/books\/[^/]+(?:\/graph)?\/?$/.test(pathname)
+    /^\/books\/[^/]+(?:\/(?:graph|compare))?\/?$/.test(pathname)
   ) {
     filename = path.join(staticRoot, "index.html");
   } else {

@@ -36,7 +36,7 @@
   background:
     linear-gradient(
       90deg,
-      color-mix(in srgb, var(--accent-secondary) 4%, transparent),
+      var(--graph-wash, transparent),
       transparent 32%
     ),
     var(--graph-paper);
@@ -91,6 +91,12 @@
   stroke-width: 1.5;
 }
 
+html.surface-halo .graph-lane-band--active {
+  filter: drop-shadow(
+    0 0 9px color-mix(in srgb, var(--accent-secondary) 24%, transparent)
+  );
+}
+
 .graph-edge {
   fill: none;
   stroke-linecap: round;
@@ -100,10 +106,10 @@
 }
 
 .graph-edge--dimmed {
-  opacity: 0.24;
+  opacity: 0.34;
 }
 
-html.motion-flow .graph-edge--causal-focused {
+html.motion-flow .graph-edge--causal-focused:not(.graph-edge--dimmed) {
   animation: causal-edge-flow 1.4s linear infinite;
 }
 
@@ -155,7 +161,7 @@ html.motion-flow .graph-edge--causal-focused {
 .graph-lane-label span {
   overflow: hidden;
   font-family: var(--font-reading);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 600;
   line-height: 1.1;
   text-overflow: ellipsis;
@@ -192,7 +198,12 @@ html.motion-flow .graph-edge--causal-focused {
 }
 
 .graph-node--dimmed {
-  opacity: 0.44;
+  opacity: 0.72;
+}
+
+.graph-node--dimmed:hover,
+.graph-node--dimmed:focus-visible {
+  opacity: 1;
 }
 
 .graph-node:hover {
@@ -223,10 +234,21 @@ html.motion-flow .graph-edge--causal-focused {
     var(--halo-glow);
 }
 
+.graph-node--fork-anchor {
+  border-top-style: double;
+  border-top-width: 4px;
+}
+
+html.surface-halo .graph-node--fork-anchor {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--accent-secondary) 18%, transparent),
+    0 0 18px color-mix(in srgb, var(--accent-secondary) 16%, transparent);
+}
+
 .graph-node__kind {
   overflow: hidden;
   color: var(--graph-brass-deep);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   font-weight: 700;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -247,7 +269,7 @@ html.motion-flow .graph-edge--causal-focused {
 .graph-node__meta {
   overflow: hidden;
   color: var(--graph-muted);
-  font-size: 0.6875rem;
+  font-size: var(--text-caption);
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;

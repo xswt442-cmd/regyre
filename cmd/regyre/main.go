@@ -49,11 +49,12 @@ func run(ctx context.Context, args []string) error {
 	dbFlag := fsFlags.String("db", "", "SQLite database file path (when DATABASE_URL is unset)")
 	addrFlag := fsFlags.String("addr", "", "HTTP listen address (overrides REGYRE_ADDR)")
 	openFlag := fsFlags.Bool("open", false, "Open the local web UI in the default browser")
+	container := fsFlags.Bool("container", false, "Listen inside a private container network with the same port published on host loopback")
 	if err := fsFlags.Parse(flagArgs); err != nil {
 		return err
 	}
 	if fsFlags.NArg() > 0 {
-		return errors.New("usage: regyre [migrate] [--db path] [--addr host:port] [--open]")
+		return errors.New("usage: regyre [migrate] [--db path] [--addr host:port] [--open] [--container]")
 	}
 
 	config, err := loadServerConfig()
@@ -72,6 +73,9 @@ func run(ctx context.Context, args []string) error {
 	var dbDesc string
 
 	dsn := os.Getenv("DATABASE_URL")
+	if *container && (config.Hosted || dsn == "") {
+		return errors.New("--container requires local mode and DATABASE_URL")
+	}
 	if dsn != "" {
 		db, err = sql.Open("pgx", dsn)
 		if err != nil {
@@ -133,7 +137,15 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 
-	listener, err := net.Listen("tcp", config.Addr)
+	bind := config.Addr
+	if *container {
+		_, port, err := net.SplitHostPort(bind)
+		if err != nil || port == "0" {
+			return errors.New("--container requires a fixed port")
+		}
+		bind = net.JoinHostPort("0.0.0.0", port)
+	}
+	listener, err := net.Listen("tcp", bind)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -141,6 +153,9 @@ func run(ctx context.Context, args []string) error {
 
 	service := app.New(store)
 	listenOrigin := "http://" + listener.Addr().String()
+	if *container {
+		listenOrigin = "http://" + config.Addr
+	}
 	origin := listenOrigin
 	var gateway *httpapi.Gateway
 	if config.Hosted {

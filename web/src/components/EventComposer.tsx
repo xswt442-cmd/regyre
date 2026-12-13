@@ -506,10 +506,10 @@ export default function EventComposer({
     }
 
     setReloading(true);
-    setFailure(null);
 
     try {
       await onReloadHead();
+      setFailure(null);
       setStatus("已读取最新末尾。草稿仍在，可以再次保存。");
     } catch (error) {
       setFailure({
@@ -528,7 +528,7 @@ export default function EventComposer({
   ): Promise<void> {
     event.preventDefault();
 
-    if (submitRef.current) {
+    if (submitRef.current || reloading) {
       return;
     }
 
@@ -1098,7 +1098,7 @@ export default function EventComposer({
         <button
           className="button button--primary button--full"
           type="submit"
-          disabled={submitting}
+          disabled={submitting || reloading}
         >
           {submitting
             ? "正在保存…"

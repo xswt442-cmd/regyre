@@ -26,7 +26,7 @@
 .graph-header__copy p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -55,7 +55,7 @@
 
 .graph-page-toolbar__branch label {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -73,7 +73,7 @@
   margin: 0;
   padding: 0;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   list-style: none;
 }
 
@@ -141,7 +141,7 @@
 .graph-page-zoom output {
   min-width: 48px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -168,7 +168,7 @@
 .graph-page-tool-button {
   min-height: 38px;
   padding: 6px 10px;
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   white-space: nowrap;
 }
 
@@ -182,7 +182,7 @@
   border: 1px solid var(--notice-border);
   background: var(--notice-bg);
   color: var(--notice-text);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .graph-notice p {
@@ -192,7 +192,7 @@
 .graph-copy-status {
   margin: var(--space-2) 0 0;
   color: var(--success);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -269,7 +269,7 @@
 .graph-detail__kind {
   margin: 0 0 var(--space-1);
   color: var(--brass-deep);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -314,14 +314,14 @@
   padding: 3px 8px;
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .graph-detail__event-body {
   margin: 0;
   font-family: var(--font-reading);
-  font-size: 1.02rem;
+  font-size: var(--text-reading);
   line-height: 1.8;
   white-space: pre-wrap;
 }
@@ -329,7 +329,7 @@
 .graph-detail h3 {
   margin: 0 0 var(--space-2);
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -356,7 +356,7 @@
 
 .graph-detail__muted {
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .graph-detail__hypothesis {
@@ -369,7 +369,7 @@
 .graph-ancestors {
   margin-top: var(--space-3);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .graph-ancestors summary {
@@ -408,7 +408,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .graph-detail__sources a {
@@ -425,7 +425,7 @@
 .graph-detail__causality li > p:last-child {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .graph-causal-path {
@@ -442,7 +442,7 @@
   border-bottom: 1px solid currentColor;
   background: transparent;
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
   text-align: left;
 }
@@ -569,6 +569,16 @@
     width: min(100% - 24px, 1440px);
   }
 
+  .graph-workspace,
+  .graph-workspace--detail {
+    min-height: auto;
+  }
+
+  .graph-stage {
+    height: 420px;
+    min-height: 420px;
+  }
+
   .graph-header__copy h1 {
     font-size: 1.9rem;
   }
@@ -624,7 +634,7 @@
     width: 100%;
     min-width: 0;
     padding-inline: 4px;
-    font-size: 0.75rem;
+    font-size: var(--text-caption);
   }
 
   .graph-page-legend {
@@ -636,8 +646,17 @@
     flex-direction: column;
   }
 
+  .graph-detail-backdrop {
+    display: none;
+  }
+
   .graph-detail {
-    max-height: 82vh;
+    position: static;
+    inset: auto;
+    max-height: none;
+    border-top: 1px solid var(--line-strong);
+    border-left: 0;
+    box-shadow: none;
   }
 }
 
@@ -653,7 +672,7 @@
 
   .graph-page-tool-button {
     padding-inline: 4px;
-    font-size: 0.6875rem;
+    font-size: var(--text-caption);
   }
 }
 

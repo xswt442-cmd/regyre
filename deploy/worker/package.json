@@ -1,7 +1,7 @@
 {
   "name": "regyre-worker",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.0.2",
   "type": "module",
   "scripts": {
     "build": "npm run build:web && npm run build:worker",

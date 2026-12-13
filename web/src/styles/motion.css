@@ -11,6 +11,7 @@ html.motion-calm {
 html.motion-flow {
   --motion-duration: 210ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --cascade-duration: 80ms;
 }
 
 @keyframes causal-edge-flow {
@@ -33,6 +34,112 @@ html.motion-flow {
   }
 }
 
+@keyframes overlay-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes popover-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawer-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes panel-enter {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+html.motion-calm .appearance-popover,
+html.motion-flow .appearance-popover {
+  animation: popover-enter var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-calm .login-backdrop,
+html.motion-flow .login-backdrop,
+html.motion-calm .graph-detail-backdrop,
+html.motion-flow .graph-detail-backdrop {
+  animation: overlay-fade-in var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-calm .graph-handoff-drawer,
+html.motion-flow .graph-handoff-drawer {
+  animation: drawer-enter var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-calm .graph-workspace--detail .graph-detail,
+html.motion-flow .graph-workspace--detail .graph-detail {
+  animation: panel-enter var(--motion-duration) var(--motion-ease) both;
+}
+
+html.motion-flow .event-item:nth-child(-n + 6) {
+  animation: event-cascade-in var(--cascade-duration) var(--motion-ease) both;
+}
+
+html.motion-flow .event-item:nth-child(2) {
+  animation-delay: 30ms;
+}
+
+html.motion-flow .event-item:nth-child(3) {
+  animation-delay: 60ms;
+}
+
+html.motion-flow .event-item:nth-child(4) {
+  animation-delay: 90ms;
+}
+
+html.motion-flow .event-item:nth-child(5) {
+  animation-delay: 120ms;
+}
+
+html.motion-flow .event-item:nth-child(6) {
+  animation-delay: 150ms;
+}
+
+@media (max-width: 900px) {
+  html.motion-calm .graph-workspace--detail .graph-detail,
+  html.motion-flow .graph-workspace--detail .graph-detail {
+    animation: sheet-enter var(--motion-duration) var(--motion-ease) both;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   html.motion-calm,
@@ -44,6 +151,7 @@ html.motion-flow {
   *,
   *::before,
   *::after {
+    animation-delay: 0ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

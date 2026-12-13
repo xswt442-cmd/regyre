@@ -135,6 +135,15 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       }
     }, [graph]);
     const layout = layoutResult.layout;
+    const forkEventIds = useMemo(
+      () =>
+        new Set(
+          graph.branches
+            .map((branch) => branch.forkEventId)
+            .filter((eventId): eventId is string => Boolean(eventId)),
+        ),
+      [graph.branches],
+    );
 
     const visibleLaneLabels = useMemo<VisibleLaneLabel[]>(() => {
       if (!layout || viewportSize.height === 0) {
@@ -776,7 +785,9 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
                       return (
                         <path
                           className={`graph-edge graph-edge--causal${
-                            directCausal ? " graph-edge--causal-focused" : ""
+                            focused && selectedEventId
+                              ? " graph-edge--causal-focused"
+                              : ""
                           }${focused ? "" : " graph-edge--dimmed"}`}
                           key={`${edge.sourceEventId}-${edge.targetEventId}`}
                           data-edge-kind="causal"
@@ -816,7 +827,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
 
                   return (
                     <button
-                      className={`graph-node${selected ? " graph-node--selected" : ""}${active ? " graph-node--active-branch" : ""}${dimmed ? " graph-node--dimmed" : ""}`}
+                      className={`graph-node${selected ? " graph-node--selected" : ""}${active ? " graph-node--active-branch" : ""}${forkEventIds.has(node.event.id) ? " graph-node--fork-anchor" : ""}${dimmed ? " graph-node--dimmed" : ""}`}
                       key={node.event.id}
                       type="button"
                       data-event-id={node.event.id}

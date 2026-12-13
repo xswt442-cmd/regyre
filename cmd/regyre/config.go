@@ -26,16 +26,27 @@ type serverConfig struct {
 }
 
 func loadServerConfig() (serverConfig, error) {
+	return loadServerConfigWithOptions(false)
+}
+
+func loadServerConfigWithOptions(container bool) (serverConfig, error) {
 	mode := os.Getenv("REGYRE_MODE")
 	if mode != "" && mode != "local" && mode != "hosted" {
 		return serverConfig{}, errors.New("REGYRE_MODE must be local or hosted")
 	}
+	if container && mode == "hosted" {
+		return serverConfig{}, errors.New("--container cannot be used in hosted mode")
+	}
 
 	addr := os.Getenv("REGYRE_ADDR")
 	if addr == "" {
-		addr = defaultServerAddr
+		if container {
+			addr = "0.0.0.0:8080"
+		} else {
+			addr = defaultServerAddr
+		}
 	}
-	if err := validateServerAddr(addr); err != nil {
+	if err := validateServerAddrForMode(addr, container); err != nil {
 		return serverConfig{}, err
 	}
 
@@ -96,12 +107,16 @@ func loadServerConfig() (serverConfig, error) {
 }
 
 func validateServerAddr(addr string) error {
+	return validateServerAddrForMode(addr, false)
+}
+
+func validateServerAddrForMode(addr string, container bool) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return errors.New("REGYRE_ADDR must use a loopback IP and numeric port")
 	}
 	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() {
+	if ip == nil || (!ip.IsLoopback() && (!container || !ip.IsUnspecified())) {
 		return errors.New("REGYRE_ADDR must use a loopback IP and numeric port")
 	}
 	if !isDecimal(port) {

@@ -75,7 +75,7 @@
 .maintenance-card code,
 .event-edit code {
   color: var(--ink);
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -91,7 +91,7 @@
 .branch-context__revision {
   margin: var(--space-2) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -149,14 +149,14 @@
 .maintenance-card__header span {
   flex: none;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
 .maintenance-card__copy {
   margin: var(--space-3) 0 0;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: var(--text-ui);
 }
 
 .maintenance-form {
@@ -196,13 +196,13 @@
 
 .maintenance-danger h4 {
   margin: 0;
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
 }
 
 .maintenance-danger p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .maintenance-danger__note {
@@ -254,7 +254,7 @@
 .event-edit__header p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .event-edit__form {
@@ -276,7 +276,7 @@
 .event-edit__sources legend {
   padding-inline: var(--space-2);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -300,7 +300,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 

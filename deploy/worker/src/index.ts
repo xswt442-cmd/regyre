@@ -234,7 +234,17 @@ function requiresOwnerSession(pathname: string, method: string): boolean {
   if (method !== "GET" && method !== "HEAD") {
     return true;
   }
-  return pathname.endsWith("/export");
+  return isExportPath(pathname);
+}
+
+function isExportPath(pathname: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  return decoded.endsWith("/export") || decoded.endsWith("/export/");
 }
 
 function bookSegment(pathname: string): string | undefined {

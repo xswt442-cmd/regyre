@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import { callSuccess, connectMcp, resumeMcp, seedMcp } from "./mcp-flow.mjs";
 import { startRegyre } from "./server.mjs";
@@ -7,10 +9,104 @@ import { startRegyre } from "./server.mjs";
 const button = (page, name) =>
   page.getByRole("button", { name, exact: true });
 
+const p5EvidenceDirectory = fileURLToPath(
+  new URL("../../testplace/v0.0.2/p5/", import.meta.url),
+);
+const p5ViewportMatrix = [
+  { id: "desktop", width: 1440, height: 900 },
+  { id: "narrow", width: 390, height: 844 },
+];
+
 async function capture(page, testInfo, name) {
   const path = testInfo.outputPath(name);
   await page.screenshot({ path });
   return path;
+}
+
+async function prepareP5Screenshot(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+  });
+}
+
+async function captureP5Evidence(page, name) {
+  await mkdir(p5EvidenceDirectory, { recursive: true });
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  });
+  await prepareP5Screenshot(page);
+  await page.screenshot({
+    path: join(p5EvidenceDirectory, name),
+    animations: "disabled",
+  });
+}
+
+async function p5VisualMetrics(page) {
+  return page.evaluate(() => {
+    const root = document.documentElement;
+    const rootStyle = getComputedStyle(root);
+    const bodyStyle = getComputedStyle(document.body);
+    const graphStyle = getComputedStyle(
+      document.querySelector(".graph-viewport"),
+    );
+    const probe = document.createElement("span");
+    document.body.append(probe);
+
+    function channels(value) {
+      probe.style.color = value.trim();
+      const computed = getComputedStyle(probe).color;
+      const match = /^rgba?\(([^)]+)\)$/.exec(computed);
+      if (!match) {
+        throw new Error(`Cannot parse color: ${value}`);
+      }
+      const [red, green, blue] = match[1]
+        .split(/[\s,/]+/)
+        .slice(0, 3)
+        .map(Number);
+      return [red, green, blue];
+    }
+
+    function luminance(color) {
+      const [red, green, blue] = channels(color).map((channel) => {
+        const value = channel / 255;
+        return value <= 0.04045
+          ? value / 12.92
+          : ((value + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    }
+
+    function contrast(left, right) {
+      const first = luminance(left);
+      const second = luminance(right);
+      return (Math.max(first, second) + 0.05) /
+        (Math.min(first, second) + 0.05);
+    }
+
+    const pageBackground = rootStyle.getPropertyValue("--bg-page");
+    const surfaceBackground = rootStyle.getPropertyValue("--bg-surface");
+    const primaryText = rootStyle.getPropertyValue("--text-primary");
+    const mutedText = rootStyle.getPropertyValue("--text-muted");
+    const result = {
+      classes: [...root.classList],
+      themeColor: document
+        .querySelector('meta[name="theme-color"]')
+        ?.getAttribute("content"),
+      bodyBackground: bodyStyle.backgroundColor,
+      graphBackground: graphStyle.backgroundColor,
+      primaryOnPage: contrast(primaryText, pageBackground),
+      primaryOnSurface: contrast(primaryText, surfaceBackground),
+      mutedOnSurface: contrast(mutedText, surfaceBackground),
+      pageOverflow: root.scrollWidth - root.clientWidth,
+    };
+    probe.remove();
+    return result;
+  });
 }
 
 async function fetchGraph(request, origin, bookId) {
@@ -1781,9 +1877,10 @@ test("P2 large browser import and export preserve DAG and comparison", async ({
 
 test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", async ({
   page,
-}, testInfo) => {
+}) => {
   let server;
   let client;
+  const evidence = {};
 
   try {
     server = await startRegyre();
@@ -1799,18 +1896,208 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
       { waitUntil: "domcontentloaded" },
     );
     await expect(page.locator(".graph-viewport")).toBeVisible();
+    const firstFold = await page.evaluate(() => {
+      const graph = document.querySelector(".graph-viewport");
+      const firstNode = document.querySelector(".graph-node");
+      const graphRect = graph.getBoundingClientRect();
+      const nodeRect = firstNode.getBoundingClientRect();
+      return {
+        graphTop: graphRect.top,
+        graphHeight: graphRect.height,
+        nodeTop: nodeRect.top,
+        nodeBottom: nodeRect.bottom,
+        viewportHeight: innerHeight,
+      };
+    });
+    expect(firstFold.graphTop).toBeLessThan(firstFold.viewportHeight);
+    expect(firstFold.graphHeight).toBeGreaterThanOrEqual(320);
+    expect(firstFold.nodeTop).toBeGreaterThanOrEqual(firstFold.graphTop);
+    expect(firstFold.nodeBottom).toBeLessThanOrEqual(
+      firstFold.graphTop + firstFold.graphHeight,
+    );
+    evidence.firstFold = firstFold;
 
-    // Handoff is now in toolbar drawer, not a persistent banner above the canvas.
+    const zoomOrder = await page
+      .locator(".graph-page-zoom__stepper > *")
+      .evaluateAll((items) =>
+        items.map(
+          (item) =>
+            item.getAttribute("aria-label") ?? item.textContent.trim(),
+        ),
+      );
+    expect(zoomOrder).toEqual(["缩小", "100%", "放大"]);
+
     await expect(page.locator(".graph-handoff-drawer")).toHaveCount(0);
+
+    const appearance = button(page, "外观");
+    await appearance.focus();
+    await page.keyboard.press("Enter");
+    await expect(appearance).toHaveAttribute("aria-expanded", "true");
+    await page.getByRole("radio", { name: "午夜星盘", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/scheme-midnight/);
+    await page.getByRole("radio", { name: "零动效", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/motion-none/);
+    await page.getByRole("radio", { name: "纯净", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/surface-clean/);
+    expect(
+      await page.evaluate(() => ({
+        scheme: localStorage.getItem("regyre-scheme"),
+        surface: localStorage.getItem("regyre-surface"),
+        motion: localStorage.getItem("regyre-motion"),
+      })),
+    ).toEqual({
+      scheme: "midnight",
+      surface: "clean",
+      motion: "none",
+    });
+    await page.getByRole("radio", { name: "制图", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/surface-drafting/);
+    await page.getByRole("radio", { name: "克制", exact: true }).click();
+    await page.getByRole("radio", { name: "微光", exact: true }).click();
+    await page.getByRole("radio", { name: "流光", exact: true }).click();
+    await expect(page.locator("html")).toHaveClass(/surface-halo/);
+    await expect(page.locator("html")).toHaveClass(/motion-flow/);
+    await page.keyboard.press("Escape");
+    await expect(appearance).toHaveAttribute("aria-expanded", "false");
+    await expect(appearance).toBeFocused();
+
+    const baselineNode = page.locator(
+      `.graph-node[data-event-id="${fixture.baselineHeadId}"]`,
+    );
+    const childNode = page.locator(
+      `.graph-node[data-event-id="${fixture.childHeadId}"]`,
+    );
+    const rootNode = page.locator(
+      `.graph-node[data-event-id="${fixture.rootId}"]`,
+    );
+    const causalEdge = page.locator(
+      `path[data-edge-kind="causal"][data-source-event-id="${fixture.rootId}"][data-target-event-id="${fixture.childHeadId}"]`,
+    );
+
+    await baselineNode.click();
+    await expect(baselineNode).toHaveClass(/graph-node--selected/);
+    await expect(rootNode).not.toHaveClass(/graph-node--dimmed/);
+    await expect(childNode).toHaveClass(/graph-node--dimmed/);
+    await expect(causalEdge).toHaveClass(/graph-edge--dimmed/);
+    await captureP5Evidence(page, "p5-graph-focus-desktop.png");
+
     await button(page, "交给 Agent 续写").click();
     await expect(page.locator(".graph-handoff-drawer")).toBeVisible();
+    await captureP5Evidence(page, "p5-handoff-drawer-desktop.png");
     await button(page, "关闭交接面板").click();
     await expect(page.locator(".graph-handoff-drawer")).toHaveCount(0);
 
-    // Switch all 3 appearance axes and verify persistence across reload.
+    await childNode.click();
+    await expect(childNode).toHaveClass(/graph-node--selected/);
+    await expect(causalEdge).toHaveClass(/graph-edge--causal-focused/);
+    const flowAnimation = await causalEdge.evaluate((element) => ({
+      animationName: getComputedStyle(element).animationName,
+      animationDuration: getComputedStyle(element).animationDuration,
+    }));
+    expect(flowAnimation.animationName).toBe("causal-edge-flow");
+    expect(flowAnimation.animationDuration).not.toBe("0s");
+
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}?branch=${fixture.baselineId}&event=${fixture.rootId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await page
+      .getByLabel("分支", { exact: true })
+      .selectOption(fixture.childId);
+    await expect(
+      page.getByRole("heading", { name: "旧路径后续", exact: true }),
+    ).toBeVisible();
+    const cascade = await page.locator(".event-item").evaluateAll((items) =>
+      items.slice(0, 2).map((item) => ({
+        animationName: getComputedStyle(item).animationName,
+        animationDelay: getComputedStyle(item).animationDelay,
+      })),
+    );
+    expect(cascade[0]).toEqual({
+      animationName: "event-cascade-in",
+      animationDelay: "0s",
+    });
+    expect(cascade[1]).toEqual({
+      animationName: "event-cascade-in",
+      animationDelay: "0.03s",
+    });
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}/graph?branch=${fixture.childId}&event=${fixture.childHeadId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator(".graph-viewport")).toBeVisible();
+    const reducedMotion = await page.evaluate(() => {
+      const edge = document.querySelector(
+        'path[data-edge-kind="causal"][data-edge-focused="true"]',
+      ) ?? document.querySelector('path[data-edge-kind="causal"]');
+      return {
+        duration: getComputedStyle(document.documentElement)
+          .getPropertyValue("--motion-duration")
+          .trim(),
+        animationName: getComputedStyle(edge).animationName,
+        animationDuration: getComputedStyle(edge).animationDuration,
+        animationIterationCount: getComputedStyle(edge)
+          .animationIterationCount,
+      };
+    });
+    expect(
+      Number.parseFloat(reducedMotion.duration) * 1000,
+    ).toBeLessThanOrEqual(0.01);
+    expect(
+      Number.parseFloat(reducedMotion.animationDuration) * 1000,
+    ).toBeLessThanOrEqual(0.01);
+    expect(reducedMotion.animationIterationCount).toBe("1");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
     await button(page, "外观").click();
-    await page.getByRole("radio", { name: "微光" }).click();
-    await page.getByRole("radio", { name: "流光" }).click();
+    await page.getByRole("radio", { name: "午夜星盘", exact: true }).click();
+    await page.getByRole("radio", { name: "微光", exact: true }).click();
+    await page.getByRole("radio", { name: "流光", exact: true }).click();
+    await page.keyboard.press("Escape");
+    expect(
+      await page.evaluate(() => ({
+        scheme: localStorage.getItem("regyre-scheme"),
+        surface: localStorage.getItem("regyre-surface"),
+        motion: localStorage.getItem("regyre-motion"),
+      })),
+    ).toEqual({
+      scheme: "midnight",
+      surface: "halo",
+      motion: "flow",
+    });
+
+    const graphURL = page.url();
+    await page.goto(graphURL, { waitUntil: "commit" });
+    await page.waitForFunction(() => {
+      const root = document.documentElement;
+      return (
+        document.body &&
+        root.classList.contains("scheme-midnight") &&
+        getComputedStyle(document.body).backgroundColor !==
+          "rgba(0, 0, 0, 0)"
+      );
+    });
+    const earlyPaint = await page.evaluate(() => ({
+      classes: [...document.documentElement.classList],
+      bodyBackground: getComputedStyle(document.body).backgroundColor,
+      themeColor: document
+        .querySelector('meta[name="theme-color"]')
+        ?.getAttribute("content"),
+    }));
+    expect(earlyPaint.classes).toEqual(
+      expect.arrayContaining([
+        "scheme-midnight",
+        "surface-halo",
+        "motion-flow",
+      ]),
+    );
+    expect(earlyPaint.bodyBackground).toBe("rgb(21, 26, 33)");
+    expect(earlyPaint.themeColor).toBe("#151a21");
+    evidence.earlyPaint = earlyPaint;
+
+    await expect(page.locator(".graph-viewport")).toBeVisible();
 
     const schemes = [
       { label: "羊皮档案", id: "parchment", themeColor: "#f5f2ec" },
@@ -1818,8 +2105,12 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
       { label: "冷石展厅", id: "slate", themeColor: "#f3f5f8" },
       { label: "宣纸朱批", id: "vermilion", themeColor: "#fafaf7" },
     ];
+    evidence.screenshots = {};
+    evidence.visuals = {};
 
     for (const scheme of schemes) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await button(page, "外观").click();
       await page.getByRole("radio", { name: scheme.label }).click();
       await expect(page.locator("html")).toHaveClass(
         new RegExp(`scheme-${scheme.id}`),
@@ -1828,27 +2119,68 @@ test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", asy
         "content",
         scheme.themeColor,
       );
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await capture(page, testInfo, `p5-${scheme.id}-desktop.png`);
-      await page.setViewportSize({ width: 390, height: 844 });
-      const overflow = await page.evaluate(
-        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      );
-      expect(overflow).toBeLessThanOrEqual(4);
-      await capture(page, testInfo, `p5-${scheme.id}-narrow.png`);
+      await page.keyboard.press("Escape");
+      expect(
+        await page.evaluate(
+          (key) => localStorage.getItem(key),
+          "regyre-scheme",
+        ),
+      ).toBe(scheme.id);
+
+      evidence.screenshots[scheme.id] = {};
+      evidence.visuals[scheme.id] = {};
+      for (const viewport of p5ViewportMatrix) {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: viewport.height,
+        });
+        await button(page, "适配全图").click();
+        const metrics = await p5VisualMetrics(page);
+        expect(
+          metrics.pageOverflow,
+          `${scheme.id} ${viewport.id} horizontal overflow`,
+        ).toBeLessThanOrEqual(1);
+        expect(metrics.primaryOnPage).toBeGreaterThanOrEqual(4.5);
+        expect(metrics.primaryOnSurface).toBeGreaterThanOrEqual(4.5);
+        expect(metrics.mutedOnSurface).toBeGreaterThanOrEqual(4.5);
+        expect(metrics.themeColor).toBe(scheme.themeColor);
+        if (scheme.id === "midnight") {
+          expect(metrics.bodyBackground).toBe("rgb(21, 26, 33)");
+          expect(metrics.graphBackground).not.toBe("rgb(255, 255, 255)");
+        }
+
+        const filename = `p5-${scheme.id}-${viewport.id}.png`;
+        await captureP5Evidence(page, filename);
+        evidence.screenshots[scheme.id][viewport.id] = filename;
+        evidence.visuals[scheme.id][viewport.id] = metrics;
+      }
     }
 
-    // Switch back to midnight and reload to verify anti-FOUC persistence.
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole("radio", { name: "午夜星盘" }).click();
+    await button(page, "外观").click();
+    await page.getByRole("radio", { name: "午夜星盘", exact: true }).click();
     await page.keyboard.press("Escape");
-    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.goto(graphURL, { waitUntil: "domcontentloaded" });
     await expect(page.locator("html")).toHaveClass(/scheme-midnight/);
     await expect(page.locator("html")).toHaveClass(/surface-halo/);
     await expect(page.locator("html")).toHaveClass(/motion-flow/);
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
       "content",
       "#151a21",
+    );
+
+    await mkdir(p5EvidenceDirectory, { recursive: true });
+    await writeFile(
+      join(p5EvidenceDirectory, "p5-browser-matrix.json"),
+      JSON.stringify({
+        baseCommit: "379dc63",
+        viewportMatrix: p5ViewportMatrix,
+        zoomOrder,
+        flowAnimation,
+        cascade,
+        reducedMotion,
+        ...evidence,
+      }, null, 2),
     );
   } finally {
     if (client) {

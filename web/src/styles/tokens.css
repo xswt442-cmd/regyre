@@ -43,6 +43,7 @@
   --backdrop: rgba(15, 23, 42, 0.56);
   --shadow-elevated: 0 12px 28px rgba(35, 35, 33, 0.12);
   --halo-glow: none;
+  --graph-wash: color-mix(in srgb, var(--accent-secondary) 4%, transparent);
 
   /* Compatibility aliases consumed across layout & component stylesheets */
   --paper: var(--bg-page);
@@ -57,6 +58,11 @@
   --line-strong: var(--border-strong);
   --selection: var(--selection-bg);
   --focus: var(--focus-ring);
+  --border: var(--border-subtle);
+
+  --text-caption: 0.8125rem;
+  --text-ui: 0.9375rem;
+  --text-reading: 1.0625rem;
 
   --font-ui: "Aptos", "Segoe UI Variable", "Segoe UI", "PingFang SC",
     "Microsoft YaHei", sans-serif;
@@ -66,6 +72,7 @@
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
   --space-12: 48px;

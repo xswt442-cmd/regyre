@@ -248,6 +248,8 @@ export default function GraphPage({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const forkButtonRef = useRef<HTMLButtonElement>(null);
+  const handoffCloseRef = useRef<HTMLButtonElement>(null);
+  const handoffDialogRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<GraphCanvasHandle>(null);
   const [requestKey, setRequestKey] = useState(0);
   const [state, setState] = useState<GraphState>({ status: "loading" });
@@ -313,6 +315,59 @@ export default function GraphPage({
       headingRef.current?.focus();
     }
   }, [state.status]);
+
+  useEffect(() => {
+    if (!handoffOpen) {
+      return;
+    }
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    handoffCloseRef.current?.focus();
+
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setHandoffOpen(false);
+        return;
+      }
+
+      if (event.key !== "Tab" || !handoffDialogRef.current) {
+        return;
+      }
+
+      const focusable = Array.from(
+        handoffDialogRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      const first = focusable[0];
+      const last = focusable.at(-1);
+
+      if (!first || !last) {
+        event.preventDefault();
+        return;
+      }
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+    };
+  }, [handoffOpen]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -418,7 +473,7 @@ export default function GraphPage({
     }
 
     const frame = window.requestAnimationFrame(() => {
-      detailHeadingRef.current?.focus();
+      detailHeadingRef.current?.focus({ preventScroll: true });
     });
 
     return () => {
@@ -457,12 +512,19 @@ export default function GraphPage({
   }
 
   useEffect(() => {
-    if (!selectedEvent && !forkOpen) {
+    if (handoffOpen || (!selectedEvent && !forkOpen)) {
       return;
     }
 
     function handleKeyDown(event: KeyboardEvent): void {
       if (event.key !== "Escape") {
+        return;
+      }
+
+      if (
+        event.target instanceof Node &&
+        document.querySelector(".appearance-menu")?.contains(event.target)
+      ) {
         return;
       }
 
@@ -484,7 +546,14 @@ export default function GraphPage({
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [forkOpen, selectedEvent, selectedEventId, activeBranch?.id, bookId]);
+  }, [
+    forkOpen,
+    handoffOpen,
+    selectedEvent,
+    selectedEventId,
+    activeBranch?.id,
+    bookId,
+  ]);
 
   function selectEvent(eventId: string): void {
     if (!data || !activeBranch) {
@@ -791,10 +860,16 @@ export default function GraphPage({
           role="dialog"
           aria-modal="true"
           aria-label="交给 Agent 续写"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setHandoffOpen(false);
+            }
+          }}
         >
-          <div className="graph-handoff-drawer">
+          <div className="graph-handoff-drawer" ref={handoffDialogRef}>
             <div className="graph-handoff-drawer__bar">
               <button
+                ref={handoffCloseRef}
                 className="button button--secondary"
                 type="button"
                 onClick={() => setHandoffOpen(false)}
@@ -1033,17 +1108,19 @@ export default function GraphPage({
                     overflowX: "auto",
                   }}
                 >
-                  <button
-                    ref={forkButtonRef}
-                    className="button button--secondary"
-                    type="button"
-                    onClick={() => setForkOpen((current) => !current)}
-                    aria-expanded={forkOpen}
-                    aria-controls={`graph-fork-${selectedEvent.id}`}
-                    style={{ flex: "0 0 auto" }}
-                  >
-                    从此事件分叉
-                  </button>
+                  {canWrite && (
+                    <button
+                      ref={forkButtonRef}
+                      className="button button--secondary"
+                      type="button"
+                      onClick={() => setForkOpen((current) => !current)}
+                      aria-expanded={forkOpen}
+                      aria-controls={`graph-fork-${selectedEvent.id}`}
+                      style={{ flex: "0 0 auto" }}
+                    >
+                      从此事件分叉
+                    </button>
+                  )}
                   {compareBranches && (
                     <AppLink
                       className="button button--secondary"
@@ -1072,7 +1149,7 @@ export default function GraphPage({
                   </AppLink>
                 </div>
 
-                {forkOpen && activeBranch && (
+                {canWrite && forkOpen && activeBranch && (
                   <ForkForm
                     bookId={bookId}
                     parentBranchId={activeBranch.id}

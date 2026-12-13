@@ -1,10 +1,58 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   MOTION_OPTIONS,
   SCHEME_OPTIONS,
   SURFACE_OPTIONS,
   useAppearance,
 } from "./appearance";
+
+function handleRadioKeyDown<T extends string>(
+  event: ReactKeyboardEvent<HTMLButtonElement>,
+  options: ReadonlyArray<{ id: T }>,
+  current: T,
+  onChange: (id: T) => void,
+): void {
+  const direction =
+    event.key === "ArrowRight" || event.key === "ArrowDown"
+      ? 1
+      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? -1
+        : 0;
+  const targetIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? options.length - 1
+        : direction === 0
+          ? -1
+          : (options.findIndex((option) => option.id === current) +
+              direction +
+              options.length) %
+            options.length;
+
+  if (targetIndex === -1) {
+    return;
+  }
+
+  const target = options[targetIndex];
+  if (!target) {
+    return;
+  }
+
+  event.preventDefault();
+  onChange(target.id);
+  const radios =
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+      '[role="radio"]',
+    );
+  radios?.[targetIndex]?.focus();
+}
 
 export default function AppearanceMenu() {
   const { scheme, surface, motion, setScheme, setSurface, setMotion } =
@@ -72,10 +120,19 @@ export default function AppearanceMenu() {
                   type="button"
                   role="radio"
                   aria-checked={scheme === option.id}
+                  tabIndex={scheme === option.id ? 0 : -1}
                   className={`appearance-chip${
                     scheme === option.id ? " appearance-chip--active" : ""
                   }`}
                   onClick={() => setScheme(option.id)}
+                  onKeyDown={(event) =>
+                    handleRadioKeyDown(
+                      event,
+                      SCHEME_OPTIONS,
+                      scheme,
+                      setScheme,
+                    )
+                  }
                 >
                   <span
                     className="appearance-swatch"
@@ -105,10 +162,19 @@ export default function AppearanceMenu() {
                   type="button"
                   role="radio"
                   aria-checked={surface === option.id}
+                  tabIndex={surface === option.id ? 0 : -1}
                   className={`appearance-seg${
                     surface === option.id ? " appearance-seg--active" : ""
                   }`}
                   onClick={() => setSurface(option.id)}
+                  onKeyDown={(event) =>
+                    handleRadioKeyDown(
+                      event,
+                      SURFACE_OPTIONS,
+                      surface,
+                      setSurface,
+                    )
+                  }
                 >
                   {option.label}
                 </button>
@@ -125,10 +191,19 @@ export default function AppearanceMenu() {
                   type="button"
                   role="radio"
                   aria-checked={motion === option.id}
+                  tabIndex={motion === option.id ? 0 : -1}
                   className={`appearance-seg${
                     motion === option.id ? " appearance-seg--active" : ""
                   }`}
                   onClick={() => setMotion(option.id)}
+                  onKeyDown={(event) =>
+                    handleRadioKeyDown(
+                      event,
+                      MOTION_OPTIONS,
+                      motion,
+                      setMotion,
+                    )
+                  }
                 >
                   {option.label}
                 </button>

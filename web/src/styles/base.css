@@ -51,6 +51,10 @@ a {
   outline-offset: 3px;
 }
 
+[tabindex="-1"]:focus-visible {
+  outline: none;
+}
+
 h1,
 h2,
 h3,
@@ -81,7 +85,7 @@ p {
   transform: translateY(-160%);
   background: var(--ink);
   color: var(--surface);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   text-decoration: none;
 }
 
@@ -131,7 +135,7 @@ p {
 
 .brand-subtitle {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   line-height: 1.4;
 }
 
@@ -144,7 +148,7 @@ p {
   padding-block: var(--space-1);
   border-bottom: 1px solid var(--brass);
   color: var(--brass-deep);
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   font-weight: 650;
   text-decoration: none;
 }
@@ -185,7 +189,7 @@ p {
   margin: 0 0 0.35em;
   color: var(--muted);
   font-family: var(--font-reading);
-  font-size: 1.0625rem;
+  font-size: var(--text-reading);
   line-height: 1.75;
 }
 
@@ -199,7 +203,7 @@ p {
   border-radius: 2px;
   background: transparent;
   color: var(--ink);
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   font-weight: 650;
   line-height: 1.3;
   text-align: center;
@@ -262,7 +266,7 @@ p {
   border-bottom: 1px solid currentColor;
   background: transparent;
   color: var(--brass-deep);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   font-weight: 650;
 }
 
@@ -318,7 +322,7 @@ p {
 }
 
 .field label {
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   font-weight: 650;
 }
 
@@ -364,14 +368,14 @@ p {
 .field-hint {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   line-height: 1.55;
 }
 
 .field-error {
   margin: 0;
   color: var(--error);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
   line-height: 1.5;
 }
@@ -392,7 +396,7 @@ p {
   padding: var(--space-3) var(--space-4);
   border-left: 3px solid var(--line-strong);
   background: var(--surface-muted);
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
 }
 
 .status-message p {
@@ -414,12 +418,12 @@ p {
 .status-message__detail {
   margin-top: var(--space-2) !important;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .status-message code {
   color: var(--ink);
-  font-size: 0.78rem;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -455,7 +459,7 @@ p {
 .shelf-count {
   margin: 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
 }
 
@@ -483,7 +487,7 @@ p {
   gap: var(--space-2);
   padding: 0 var(--space-6) var(--space-4);
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .book-latest a {
@@ -561,7 +565,7 @@ p {
   display: flex;
   flex-direction: column;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   line-height: 1.5;
 }
 
@@ -574,7 +578,7 @@ p {
   padding-bottom: 2px;
   border-bottom: 1px solid var(--brass);
   color: var(--brass-deep);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   font-weight: 650;
 }
 
@@ -603,7 +607,7 @@ p {
 
 .state-panel__hint {
   margin-top: var(--space-2) !important;
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .state-panel--error {
@@ -688,7 +692,7 @@ p {
   margin: var(--space-4) 0 0;
   color: var(--muted);
   font-family: var(--font-reading);
-  font-size: 1.0625rem;
+  font-size: var(--text-reading);
   line-height: 1.75;
 }
 
@@ -710,7 +714,7 @@ p {
 
 .branch-control label {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -753,7 +757,7 @@ p {
 .branch-context__label {
   margin: 0;
   color: var(--brass-deep);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -761,7 +765,7 @@ p {
 .ancestor-hypotheses summary {
   margin: 0;
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -781,7 +785,7 @@ p {
 .ancestor-hypotheses {
   align-self: start;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .ancestor-hypotheses summary {
@@ -799,7 +803,7 @@ p {
 .ancestor-hypotheses li span {
   display: block;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .ancestor-hypotheses li p {
@@ -828,7 +832,7 @@ p {
 .copy-status {
   margin: var(--space-3) 0 0;
   color: var(--success);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   font-weight: 650;
 }
 
@@ -862,7 +866,7 @@ p {
 .chronicle__header p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .chronicle__count {
@@ -959,7 +963,7 @@ p {
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--brass-deep);
-  font-size: 0.75rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -999,7 +1003,7 @@ p {
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1007,7 +1011,7 @@ p {
   max-width: 70ch;
   margin: var(--space-6) 0 0;
   font-family: var(--font-reading);
-  font-size: 1.0625rem;
+  font-size: var(--text-reading);
   line-height: 1.85;
   white-space: pre-wrap;
 }
@@ -1024,7 +1028,7 @@ p {
 .event-causality h4 {
   margin: 0;
   color: var(--brass-deep);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -1058,7 +1062,7 @@ p {
 .event-causality li > p:last-child {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .causal-path {
@@ -1067,7 +1071,7 @@ p {
   align-items: baseline;
   gap: var(--space-2);
   margin: 0;
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .causal-path a {
@@ -1093,7 +1097,7 @@ p {
   margin: 0;
   padding: 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
   list-style: none;
 }
 
@@ -1114,7 +1118,7 @@ p {
 .source-empty {
   margin: 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .event-actions {
@@ -1148,7 +1152,7 @@ p {
 .fork-form__header p {
   margin: var(--space-1) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
 }
 
 .fork-form__header a {
@@ -1233,7 +1237,7 @@ p {
 .composer__header p {
   margin: var(--space-2) 0 0;
   color: var(--muted);
-  font-size: 0.875rem;
+  font-size: var(--text-ui);
 }
 
 .composer__header strong {
@@ -1270,7 +1274,7 @@ p {
 .causality-editor__header h3 {
   margin: 0;
   color: var(--brass-deep);
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   font-weight: 700;
 }
 
@@ -1286,7 +1290,7 @@ p {
 
 .source-editor legend {
   padding: 0 var(--space-2) 0 0;
-  font-size: 0.9375rem;
+  font-size: var(--text-ui);
   font-weight: 700;
 }
 
@@ -1312,7 +1316,7 @@ p {
 
 .source-row__number {
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -1349,7 +1353,7 @@ p {
 .causal-row legend {
   padding: 0 var(--space-2) 0 0;
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 650;
 }
 
@@ -1759,7 +1763,7 @@ p {
 
 .appearance-group__label {
   color: var(--text-muted);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   font-weight: 700;
 }
 
@@ -1778,11 +1782,8 @@ p {
   border-radius: 4px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 0.8125rem;
+  font-size: var(--text-caption);
   text-align: left;
-  transition:
-    border-color var(--motion-duration) var(--motion-ease),
-    background-color var(--motion-duration) var(--motion-ease);
 }
 
 .appearance-chip--active {
@@ -1824,38 +1825,11 @@ p {
   border-radius: 3px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 0.8125rem;
-  transition:
-    background-color var(--motion-duration) var(--motion-ease),
-    color var(--motion-duration) var(--motion-ease);
+  font-size: var(--text-caption);
 }
 
 .appearance-seg--active {
   background: var(--bg-surface);
   color: var(--text-primary);
   font-weight: 700;
-}
-
-html.motion-flow .event-item:nth-child(-n + 6) {
-  animation: event-cascade-in var(--motion-duration) var(--motion-ease) both;
-}
-
-html.motion-flow .event-item:nth-child(2) {
-  animation-delay: 30ms;
-}
-
-html.motion-flow .event-item:nth-child(3) {
-  animation-delay: 60ms;
-}
-
-html.motion-flow .event-item:nth-child(4) {
-  animation-delay: 90ms;
-}
-
-html.motion-flow .event-item:nth-child(5) {
-  animation-delay: 120ms;
-}
-
-html.motion-flow .event-item:nth-child(6) {
-  animation-delay: 150ms;
 }

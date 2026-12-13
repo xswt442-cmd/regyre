@@ -1,12 +1,63 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "@playwright/test";
 
 import { startHostedRegyre } from "./server.mjs";
+
+const evidenceDirectory = fileURLToPath(
+  new URL("../../testplace/v0.0.2/p5/", import.meta.url),
+);
+const viewportMatrix = [
+  { id: "desktop", width: 1440, height: 900 },
+  { id: "narrow", width: 390, height: 844 },
+];
+
+async function prepareForScreenshot(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    });
+  });
+}
+
+async function captureViewportMatrix(page, name, beforeCapture) {
+  await mkdir(evidenceDirectory, { recursive: true });
+  const measurements = [];
+
+  for (const viewport of viewportMatrix) {
+    await page.setViewportSize({
+      width: viewport.width,
+      height: viewport.height,
+    });
+    await beforeCapture?.(page, viewport);
+    await prepareForScreenshot(page);
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    );
+    expect(
+      overflow,
+      `${name} ${viewport.id} horizontal overflow`,
+    ).toBeLessThanOrEqual(1);
+    const filename = `${name}-${viewport.id}.png`;
+    await page.screenshot({
+      path: join(evidenceDirectory, filename),
+      animations: "disabled",
+    });
+    measurements.push({ viewport: viewport.id, overflow });
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  return measurements;
+}
 
 function parseJSON(response) {
   return JSON.parse(response.body.toString("utf8"));
@@ -516,34 +567,36 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
 
 test("P4 hosted anonymous empty home, public-only read, private 404, and owner login", async ({
   page,
-}, testInfo) => {
+  request,
+}) => {
   let server;
   let client;
+  const matrix = {};
 
   try {
     server = await startHostedRegyre();
     client = await connectMcp(server.endpoint, "p4-hosted-seed");
 
-    // Seed a private book via MCP before anonymous visit.
     const privateCreated = await callSuccess(client, "create_book", {
       title: "P4 私密史书",
       description: "不应暴露给匿名访客",
     });
 
-    // 1. Anonymous visitor sees clean empty home page (no private book, no create/import buttons).
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "暂无公开史书", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "维护者登录", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "新建史书", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "导入史书（JSON）", exact: true })).toHaveCount(0);
     await expect(page.getByText("P4 私密史书")).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("p4-anonymous-empty-home.png") });
+    await expect(page.locator(".state-panel--empty p")).toHaveCount(0);
+    matrix.emptyHome = await captureViewportMatrix(
+      page,
+      "p4-anonymous-empty-home",
+    );
 
-    // Direct private deep link returns 404 / not-found state to anonymous visitor.
     await page.goto(`${server.origin}/books/${privateCreated.book.id}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "无法打开史书" })).toBeVisible();
 
-    // 2. Owner logs in via UI dialog and creates + publishes a second book.
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "维护者登录", exact: true }).click();
     await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
@@ -572,12 +625,43 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
         },
       ],
     });
-    await callSuccess(client, "fork_branch", {
+    const publicFork = await callSuccess(client, "fork_branch", {
       bookId: publicCreated.book.id,
       parentBranchId: publicCreated.book.baselineBranchId,
       eventId: appended.headEventId,
       name: "公开推演",
       hypothesis: "公开推演假设",
+    });
+    await callSuccess(client, "append_events", {
+      bookId: publicCreated.book.id,
+      branchId: publicCreated.book.baselineBranchId,
+      operationId: randomUUID(),
+      expectedRevision: 1,
+      expectedHeadId: appended.headEventId,
+      events: [{
+        key: "pub-baseline",
+        title: "公开基线后续",
+        body: "公开基线分支继续记录。",
+        sources: [],
+      }],
+    });
+    await callSuccess(client, "append_events", {
+      bookId: publicCreated.book.id,
+      branchId: publicFork.branch.id,
+      operationId: randomUUID(),
+      expectedRevision: 1,
+      expectedHeadId: appended.headEventId,
+      events: [{
+        key: "pub-fork",
+        title: "公开推演后续",
+        body: "公开推演分支独立记录。",
+        sources: [],
+      }],
+      causality: [{
+        source: { eventId: appended.headEventId },
+        targetKey: "pub-fork",
+        explanation: "公开起点影响推演后续。",
+      }],
     });
 
     await page.goto(`${server.origin}/books/${publicCreated.book.id}`, { waitUntil: "domcontentloaded" });
@@ -586,26 +670,217 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await page.getByRole("button", { name: "保存史书", exact: true }).click();
     await expect(page.getByText("史书信息已保存。")).toBeVisible();
 
-    // 3. Owner logs out; anonymous sees only the public book and read-only reader/graph/compare.
     await page.getByRole("button", { name: "退出登录", exact: true }).click();
     await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await expect(page.getByText("P4 公开史书")).toBeVisible();
     await expect(page.getByText("P4 私密史书")).toHaveCount(0);
+    matrix.publicShelf = await captureViewportMatrix(
+      page,
+      "p4-anonymous-public-shelf",
+    );
 
     await page.getByRole("link", { name: /打开《P4 公开史书》/ }).click();
     await expect(page.getByRole("heading", { name: "公开起点", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "维护史书", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "修订事件", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "从此事件分叉", exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "从此事件分叉", exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "保存事件", exact: true })).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("p4-anonymous-public-reader.png") });
+    matrix.publicReader = await captureViewportMatrix(
+      page,
+      "p4-anonymous-public-reader",
+    );
 
     await page.getByRole("link", { name: "关系图", exact: true }).click();
     await expect(page.locator(".graph-viewport")).toBeVisible();
+    await expect(page.getByRole("button", { name: "交给 Agent 续写", exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "从此事件分叉", exact: true }),
+    ).toHaveCount(0);
+    matrix.publicGraph = await captureViewportMatrix(
+      page,
+      "p4-anonymous-public-graph",
+      async (browserPage) => {
+        await browserPage.getByRole("button", {
+          name: "适配全图",
+          exact: true,
+        }).click();
+      },
+    );
+
+    const compareURL = new URL(
+      `/books/${publicCreated.book.id}/compare`,
+      server.origin,
+    );
+    compareURL.searchParams.set("anchor", appended.headEventId);
+    compareURL.searchParams.set("left", publicCreated.book.baselineBranchId);
+    compareURL.searchParams.set("right", publicFork.branch.id);
+    await page.goto(compareURL.toString(), { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "P4 公开史书", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "《公开起点》", exact: true })).toBeVisible();
+    await expect(page.getByText("公开基线后续", { exact: true })).toBeVisible();
+    await expect(page.getByText("公开推演后续", { exact: true })).toBeVisible();
+    matrix.publicCompare = await captureViewportMatrix(
+      page,
+      "p4-anonymous-public-compare",
+    );
+
+    const publicBooks = await server.gatewayRequest("/api/books");
+    expect(publicBooks.status).toBe(200);
+    expect(parseJSON(publicBooks).books.map(({ id }) => id)).toEqual([
+      publicCreated.book.id,
+    ]);
+
+    for (const path of [
+      `/api/books/${publicCreated.book.id}`,
+      `/api/books/${publicCreated.book.id}/graph`,
+      `/api/books/${publicCreated.book.id}/branches`,
+      `/api/books/${publicCreated.book.id}/branches/${publicCreated.book.baselineBranchId}/context`,
+    ]) {
+      const response = await server.gatewayRequest(path);
+      expect(response.status, path).toBe(200);
+    }
+
+    for (const path of [
+      `/api/books/${privateCreated.book.id}`,
+      `/api/books/${privateCreated.book.id}/graph`,
+      `/api/books/${privateCreated.book.id}/branches`,
+      `/api/books/${privateCreated.book.id}/branches/${privateCreated.book.baselineBranchId}/context`,
+    ]) {
+      const response = await server.gatewayRequest(path);
+      expect(response.status, path).toBe(404);
+      expect(parseJSON(response)).toMatchObject({ code: "not_found" });
+    }
+
+    const anonymousWrite = await server.gatewayRequest("/api/books", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: server.publicOrigin,
+      },
+      body: JSON.stringify({ title: "匿名写入", description: "" }),
+    });
+    expect(anonymousWrite.status).toBe(401);
+    const anonymousExport = await server.gatewayRequest(
+      `/api/books/${publicCreated.book.id}/export`,
+    );
+    expect(anonymousExport.status).toBe(401);
+
+    const anonymousGateway = await server.startGateway({ client: undefined });
+    try {
+      const anonymousMCP = await request.post(`${anonymousGateway.origin}/mcp`, {
+        headers: { "Content-Type": "application/json" },
+        data: "{}",
+      });
+      expect(anonymousMCP.status()).toBe(403);
+    } finally {
+      await anonymousGateway.stop();
+    }
+
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
+    await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await page.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await page.getByRole("dialog").getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+    await page.goto(`${server.origin}/books/${publicCreated.book.id}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护史书", exact: true }).click();
+    await page.getByLabel("可见性", { exact: true }).selectOption("private");
+    await page.getByRole("button", { name: "保存史书", exact: true }).click();
+    await expect(page.getByText("史书信息已保存。")).toBeVisible();
+    await page.getByRole("button", { name: "退出登录", exact: true }).click();
+
+    await page.goto(`${server.origin}/books/${publicCreated.book.id}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await expect(page.getByRole("heading", { name: "无法打开史书" })).toBeVisible();
+    const retracted = await server.gatewayRequest(
+      `/api/books/${publicCreated.book.id}`,
+    );
+    expect(retracted.status).toBe(404);
+
+    await mkdir(evidenceDirectory, { recursive: true });
+    await writeFile(
+      join(evidenceDirectory, "p4-browser-matrix.json"),
+      JSON.stringify({
+        baseCommit: "379dc63",
+        viewportMatrix,
+        screenshots: matrix,
+        anonymous: {
+          publicList: [publicCreated.book.id],
+          privateStatuses: [404, 404, 404, 404],
+          writeStatus: anonymousWrite.status,
+          exportStatus: anonymousExport.status,
+          mcpStatus: 403,
+          retractedStatus: retracted.status,
+        },
+      }, null, 2),
+    );
   } finally {
     if (client) {
       await client.close();
     }
+    if (server) {
+      await server.stop();
+    }
+  }
+});
+
+test("P4 hosted session probe failure exposes retry and recovers", async ({
+  page,
+}) => {
+  let server;
+  let failSessionProbe = true;
+
+  try {
+    server = await startHostedRegyre();
+    await page.route("**/api/session", async (route) => {
+      if (
+        failSessionProbe &&
+        route.request().method() === "GET"
+      ) {
+        failSessionProbe = false;
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ code: "unavailable" }),
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("alert")).toContainText(
+      "无法确认当前会话，请检查服务连接。",
+    );
+    const retry = page.getByRole("button", { name: "重试", exact: true });
+    await expect(retry).toBeVisible();
+    const screenshots = await captureViewportMatrix(
+      page,
+      "p4-session-probe-retry",
+    );
+
+    await retry.click();
+    await expect(
+      page.getByRole("heading", { name: "暂无公开史书", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "维护者登录", exact: true }),
+    ).toBeVisible();
+
+    await mkdir(evidenceDirectory, { recursive: true });
+    await writeFile(
+      join(evidenceDirectory, "p4-session-recovery.json"),
+      JSON.stringify({
+        firstProbeStatus: 500,
+        retryProbeStatus: 401,
+        recoveredMode: "hosted-anonymous",
+        screenshots,
+      }, null, 2),
+    );
+  } finally {
     if (server) {
       await server.stop();
     }

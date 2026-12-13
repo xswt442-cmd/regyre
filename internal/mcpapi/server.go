@@ -162,7 +162,7 @@ func NewServer(service *app.Service, origin string) *mcp.Server {
 		Name:        "regyre",
 		Title:       "regyre",
 		Description: "Local chronicle tools for reading and extending branch histories.",
-		Version:     "0.0.1",
+		Version:     "0.0.2",
 	}, &mcp.ServerOptions{
 		Instructions: "Start with list_books or create_book. Read branch context before appending or changing data. Supply the revision returned by the first read, reuse snapshot cursors for pagination, and retry an append only with the same operationId and exact arguments.",
 	})
