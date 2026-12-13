@@ -14,7 +14,7 @@ race:
 	go test -race -count=1 ./...
 
 build: web
-	go build -o bin/ ./cmd/regyre
+	CGO_ENABLED=0 go build -o bin/ ./cmd/regyre
 
 web:
 	npm --prefix web ci
