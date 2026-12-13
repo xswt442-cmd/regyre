@@ -14,7 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/xswt442-cmd/regyre/internal/app"
 	"github.com/xswt442-cmd/regyre/internal/mcpapi"
-	"github.com/xswt442-cmd/regyre/internal/postgres"
+	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 )
 
 func TestMCPPostgresWorkflow(t *testing.T) {
@@ -36,7 +36,7 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	}
 
 	origin := "http://127.0.0.1:8080"
-	session := connect(t, mcpapi.NewServer(app.New(db), origin))
+	session := connect(t, mcpapi.NewServer(app.New(postgres.NewStore(db)), origin))
 	title := fmt.Sprintf("MCP workflow %d", time.Now().UnixNano())
 
 	created := callTool(t, ctx, session, "create_book", map[string]any{

@@ -2,11 +2,10 @@ package app
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 const BookArchiveFormatVersion = "regyre.book.v1"
@@ -32,67 +31,45 @@ func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, e
 		return BookArchive{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{
-		Isolation: sql.LevelRepeatableRead,
-		ReadOnly:  true,
-	})
-	if err != nil {
-		return BookArchive{}, fmt.Errorf("begin export book: %w", err)
-	}
-	defer tx.Rollback()
-
 	archive := BookArchive{
 		FormatVersion: BookArchiveFormatVersion,
 		Branches:      make([]Branch, 0),
 		Events:        make([]Event, 0),
 		CausalEdges:   make([]CausalEdge, 0),
 	}
-	err = tx.QueryRowContext(ctx, `
-		SELECT
-			book.id,
-			book.title,
-			book.description,
-			book.baseline_branch_id,
-			'private'
-		FROM books AS book
-		WHERE book.id = $1
-	`, bookID).Scan(
-		&archive.Book.ID,
-		&archive.Book.Title,
-		&archive.Book.Description,
-		&archive.Book.BaselineBranchID,
-		&archive.Book.Visibility,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return BookArchive{}, ErrNotFound
-	}
-	if err != nil {
-		return BookArchive{}, fmt.Errorf("read archive book: %w", err)
-	}
-
-	archive.Branches, err = listBookBranches(ctx, tx, bookID)
-	if err != nil {
-		return BookArchive{}, err
-	}
-	archive.Branches, err = orderBranches(archive.Branches)
-	if err != nil {
-		return BookArchive{}, fmt.Errorf("order archive branches: %w", err)
-	}
-	archive.Events, err = readBookEvents(ctx, tx, bookID)
-	if err != nil {
-		return BookArchive{}, err
-	}
-	archive.Events, err = orderEvents(archive.Events)
-	if err != nil {
-		return BookArchive{}, fmt.Errorf("order archive events: %w", err)
-	}
-	archive.CausalEdges, err = readBookCausality(ctx, tx, bookID)
+	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
+		book, err := repo.GetBook(ctx, bookID)
+		if err != nil {
+			return err
+		}
+		archive.Book = ArchiveBook{
+			ID:               book.ID,
+			Title:            book.Title,
+			Description:      book.Description,
+			BaselineBranchID: book.BaselineBranchID,
+			Visibility:       "private",
+		}
+		archive.Branches, err = repo.ListBranches(ctx, bookID)
+		if err != nil {
+			return err
+		}
+		archive.Branches, err = orderBranches(archive.Branches)
+		if err != nil {
+			return fmt.Errorf("order archive branches: %w", err)
+		}
+		archive.Events, err = repo.LoadBookEvents(ctx, bookID)
+		if err != nil {
+			return err
+		}
+		archive.Events, err = orderEvents(archive.Events)
+		if err != nil {
+			return fmt.Errorf("order archive events: %w", err)
+		}
+		archive.CausalEdges, err = repo.LoadBookCausalEdges(ctx, bookID)
+		return err
+	})
 	if err != nil {
 		return BookArchive{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return BookArchive{}, fmt.Errorf("commit export book: %w", err)
 	}
 	return archive, nil
 }
@@ -103,134 +80,92 @@ func (s *Service) ImportBook(ctx context.Context, input BookArchive) (Book, erro
 		return Book{}, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return Book{}, fmt.Errorf("begin import book: %w", err)
-	}
-	defer tx.Rollback()
-
-	ids, err := generateArchiveUUIDs(ctx, tx, 1+len(archive.Branches)+len(archive.Events))
-	if err != nil {
-		return Book{}, err
-	}
-	bookID := ids[0]
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	bookID := newUUID()
 	branchIDs := make(map[string]string, len(archive.Branches))
 	eventIDs := make(map[string]string, len(archive.Events))
-
-	nextID := 1
 	for _, branch := range archive.Branches {
-		branchIDs[branch.ID] = ids[nextID]
-		nextID++
+		branchIDs[branch.ID] = newUUID()
 	}
 	for _, event := range archive.Events {
-		eventIDs[event.ID] = ids[nextID]
-		nextID++
+		eventIDs[event.ID] = newUUID()
 	}
 
 	// Visibility migrations define private as the database default. Import never
 	// copies the source visibility into durable state.
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO books (id, title, description, baseline_branch_id)
-		VALUES ($1, $2, $3, $4)
-	`, bookID, archive.Book.Title, archive.Book.Description, branchIDs[archive.Book.BaselineBranchID]); err != nil {
-		return Book{}, fmt.Errorf("insert imported book: %w", err)
+	importedBook := Book{
+		Revision:         1,
+		ID:               bookID,
+		Title:            archive.Book.Title,
+		Description:      archive.Book.Description,
+		UpdatedAt:        now,
+		BaselineBranchID: branchIDs[archive.Book.BaselineBranchID],
 	}
 
-	branchByID := make(map[string]Branch, len(archive.Branches))
-	for _, branch := range archive.Branches {
-		branchByID[branch.ID] = branch
-	}
-	for _, branch := range archive.Branches {
-		var parentBranchID, forkEventID, headEventID any
+	importedBranches := make([]Branch, len(archive.Branches))
+	for i, branch := range archive.Branches {
+		var parentBranchID, forkEventID, headEventID *string
 		if branch.ParentBranchID != nil {
-			parentBranchID = branchIDs[*branch.ParentBranchID]
+			mapped := branchIDs[*branch.ParentBranchID]
+			parentBranchID = &mapped
 		}
 		if branch.ForkEventID != nil {
-			forkEventID = eventIDs[*branch.ForkEventID]
+			mapped := eventIDs[*branch.ForkEventID]
+			forkEventID = &mapped
 		}
 		if branch.HeadEventID != nil {
-			headEventID = eventIDs[*branch.HeadEventID]
+			mapped := eventIDs[*branch.HeadEventID]
+			headEventID = &mapped
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO branches (
-				id,
-				book_id,
-				name,
-				head_event_id,
-				baseline,
-				parent_branch_id,
-				fork_event_id,
-				hypothesis
-			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		`,
-			branchIDs[branch.ID],
-			bookID,
-			branch.Name,
-			headEventID,
-			branch.Baseline,
-			parentBranchID,
-			forkEventID,
-			branch.Hypothesis,
-		); err != nil {
-			return Book{}, fmt.Errorf("insert imported branch %q: %w", branch.Name, err)
+		importedBranches[i] = Branch{
+			ID:             branchIDs[branch.ID],
+			BookID:         bookID,
+			Name:           branch.Name,
+			HeadEventID:    headEventID,
+			Baseline:       branch.Baseline,
+			ParentBranchID: parentBranchID,
+			ForkEventID:    forkEventID,
+			Hypothesis:     branch.Hypothesis,
 		}
 	}
 
-	for _, event := range archive.Events {
-		var predecessorID any
+	importedEvents := make([]Event, len(archive.Events))
+	for i, event := range archive.Events {
+		var predecessorID *string
 		if event.PredecessorID != nil {
-			predecessorID = eventIDs[*event.PredecessorID]
+			mapped := eventIDs[*event.PredecessorID]
+			predecessorID = &mapped
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO events (
-				id,
-				branch_id,
-				predecessor_id,
-				title,
-				body,
-				display_time,
-				event_kind
-			)
-			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7)
-		`,
-			eventIDs[event.ID],
-			branchIDs[event.BranchID],
-			predecessorID,
-			event.Title,
-			event.Body,
-			event.DisplayTime,
-			event.Kind,
-		); err != nil {
-			return Book{}, fmt.Errorf("insert imported event %q: %w", event.Title, err)
-		}
-		for position, source := range event.Sources {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO event_sources (event_id, position, label, url)
-				VALUES ($1, $2, $3, NULLIF($4, ''))
-			`, eventIDs[event.ID], position, source.Label, source.URL); err != nil {
-				return Book{}, fmt.Errorf("insert imported source for %q: %w", event.Title, err)
-			}
+		sources := make([]Source, len(event.Sources))
+		copy(sources, event.Sources)
+		importedEvents[i] = Event{
+			ID:            eventIDs[event.ID],
+			BranchID:      branchIDs[event.BranchID],
+			PredecessorID: predecessorID,
+			Title:         event.Title,
+			Body:          event.Body,
+			DisplayTime:   event.DisplayTime,
+			Sources:       sources,
+			Kind:          event.Kind,
 		}
 	}
 
-	for _, edge := range archive.CausalEdges {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO causal_edges (source_event_id, target_event_id, explanation)
-			VALUES ($1, $2, $3)
-		`, eventIDs[edge.SourceEventID], eventIDs[edge.TargetEventID], edge.Explanation); err != nil {
-			return Book{}, fmt.Errorf("insert imported causal edge: %w", err)
+	importedEdges := make([]CausalEdge, len(archive.CausalEdges))
+	for i, edge := range archive.CausalEdges {
+		importedEdges[i] = CausalEdge{
+			SourceEventID: eventIDs[edge.SourceEventID],
+			TargetEventID: eventIDs[edge.TargetEventID],
+			Explanation:   edge.Explanation,
 		}
 	}
 
-	book, err := loadBookRecord(ctx, tx, bookID)
-	if err != nil {
-		return Book{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return Book{}, fmt.Errorf("commit import book: %w", err)
-	}
-	return book, nil
+	var created Book
+	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
+		var err error
+		created, err = repo.ImportBook(ctx, importedBook, importedBranches, importedEvents, importedEdges)
+		return err
+	})
+	return created, err
 }
 
 func normalizeBookArchive(input BookArchive) (BookArchive, error) {
@@ -703,33 +638,6 @@ func archiveEventVisible(ancestorID, descendantID string, predecessors map[strin
 		currentID = *predecessorID
 	}
 	return false
-}
-
-func generateArchiveUUIDs(ctx context.Context, tx *sql.Tx, count int) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT gen_random_uuid()::text
-		FROM generate_series(1, $1)
-	`, count)
-	if err != nil {
-		return nil, fmt.Errorf("generate import IDs: %w", err)
-	}
-	defer rows.Close()
-
-	ids := make([]string, 0, count)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("read import ID: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("generate import IDs: %w", err)
-	}
-	if len(ids) != count {
-		return nil, fmt.Errorf("generate import IDs: got %d IDs, want %d", len(ids), count)
-	}
-	return ids, nil
 }
 
 func (archive BookArchive) Markdown() string {

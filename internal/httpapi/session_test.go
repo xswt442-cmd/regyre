@@ -21,7 +21,7 @@ const (
 
 func TestHostedOwnerSessionLifecycle(t *testing.T) {
 	gateway := testGateway()
-	handler := Handler(nil, nil, "", nil, gateway)
+	handler := Handler(nil, nil, nil, nil, gateway)
 
 	login := hostedRequest(handler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
 	if login.Code != http.StatusNoContent {
@@ -78,7 +78,7 @@ func TestHostedOwnerSessionLifecycle(t *testing.T) {
 }
 
 func TestHostedOwnerLoginRejectsInvalidCredentials(t *testing.T) {
-	handler := Handler(nil, nil, "", nil, testGateway())
+	handler := Handler(nil, nil, nil, nil, testGateway())
 	for _, body := range []string{
 		`{"email":"wrong@example.test","password":"synthetic-owner-password"}`,
 		`{"email":"owner@example.test","password":"wrong-owner-password"}`,
@@ -95,7 +95,7 @@ func TestHostedOwnerLoginRejectsInvalidCredentials(t *testing.T) {
 
 func TestHostedOwnerSessionRejectsInvalidTokens(t *testing.T) {
 	gateway := testGateway()
-	handler := Handler(nil, nil, "", nil, gateway)
+	handler := Handler(nil, nil, nil, nil, gateway)
 	expired := gateway.newOwnerSessionToken(time.Now().Add(-time.Second))
 	for name, value := range map[string]string{
 		"missing":   "",
@@ -198,7 +198,7 @@ func TestHostedReadyAndMCPDoNotRequireOwnerSession(t *testing.T) {
 	mcpHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := Handler(nil, sql.OpenDB(failingConnector{}), "", mcpHandler, gateway)
+	handler := Handler(nil, sql.OpenDB(failingConnector{}).PingContext, nil, mcpHandler, gateway)
 
 	ready := hostedRequest(handler, http.MethodGet, "/readyz", "")
 	if ready.Code != http.StatusServiceUnavailable {

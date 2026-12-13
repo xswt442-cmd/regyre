@@ -2,27 +2,34 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
-func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Handler, gateway *Gateway) http.Handler {
+func Handler(
+	service *app.Service,
+	ping func(context.Context) error,
+	webFS fs.FS,
+	mcpHandler http.Handler,
+	gateway *Gateway,
+) http.Handler {
 	mux := http.NewServeMux()
 	api := booksAPI(service)
 	ready := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := db.PingContext(ctx); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]bool{"ready": false})
-			return
+		if ping != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if err := ping(ctx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]bool{"ready": false})
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ready": true})
 	})
@@ -36,15 +43,17 @@ func Handler(service *app.Service, db *sql.DB, webDir string, mcpHandler http.Ha
 	mux.Handle("/api/", sameOrigin(api))
 	mux.Handle("/mcp", sameOrigin(mcpHandler))
 	mux.Handle("GET /readyz", ready)
-	mux.Handle("GET /assets/", http.FileServer(http.Dir(webDir)))
-	index := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFile(w, r, filepath.Join(webDir, "index.html"))
+	if webFS != nil {
+		mux.Handle("GET /assets/", http.FileServer(http.FS(webFS)))
+		index := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			http.ServeFileFS(w, r, webFS, "index.html")
+		}
+		mux.HandleFunc("GET /{$}", index)
+		mux.HandleFunc("GET /books/{book}", index)
+		mux.HandleFunc("GET /books/{book}/graph", index)
+		mux.HandleFunc("GET /books/{book}/compare", index)
 	}
-	mux.HandleFunc("GET /{$}", index)
-	mux.HandleFunc("GET /books/{book}", index)
-	mux.HandleFunc("GET /books/{book}/graph", index)
-	mux.HandleFunc("GET /books/{book}/compare", index)
 	return localHostOnly(mux)
 }
 

@@ -1,13 +1,16 @@
 package app
 
 import (
-	"database/sql"
 	"fmt"
 	"net/url"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 )
+
+func newUUID() string {
+	return uuid.NewString()
+}
 
 func validateUUID(field, value string) error {
 	_, err := canonicalUUID(value)
@@ -18,11 +21,11 @@ func validateUUID(field, value string) error {
 }
 
 func canonicalUUID(value string) (string, error) {
-	var id pgtype.UUID
-	if err := id.Scan(value); err != nil || !id.Valid {
+	parsed, err := uuid.Parse(value)
+	if err != nil {
 		return "", ErrInvalid
 	}
-	return id.String(), nil
+	return parsed.String(), nil
 }
 
 func normalizeAppendInput(input AppendInput) (AppendInput, error) {
@@ -146,14 +149,6 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 		normalized.Sources[index] = source
 	}
 	return normalized, nil
-}
-
-func nullableString(value sql.NullString) *string {
-	if !value.Valid {
-		return nil
-	}
-	result := value.String
-	return &result
 }
 
 func optionalStringsEqual(left, right *string) bool {

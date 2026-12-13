@@ -14,7 +14,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/xswt442-cmd/regyre/internal/app"
-	"github.com/xswt442-cmd/regyre/internal/postgres"
+	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 )
 
 func TestBookArchivePostgresRoundTrip(t *testing.T) {
@@ -35,7 +35,7 @@ func TestBookArchivePostgresRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service := app.New(db)
+	service := app.New(postgres.NewStore(db))
 	book, err := service.CreateBook(ctx, "Archive source", "Multi-branch archive")
 	if err != nil {
 		t.Fatal(err)

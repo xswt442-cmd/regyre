@@ -12,7 +12,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/xswt442-cmd/regyre/internal/app"
-	"github.com/xswt442-cmd/regyre/internal/postgres"
+	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 )
 
 func TestMaintenancePostgresRevisionsAndSharedEventConfirmation(t *testing.T) {
@@ -610,7 +610,7 @@ func openMaintenancePostgres(t *testing.T) (context.Context, *sql.DB, *app.Servi
 	if err := postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	return ctx, db, app.New(db)
+	return ctx, db, app.New(postgres.NewStore(db))
 }
 
 func createMaintenanceBook(

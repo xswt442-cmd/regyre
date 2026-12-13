@@ -12,7 +12,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/xswt442-cmd/regyre/internal/app"
-	"github.com/xswt442-cmd/regyre/internal/postgres"
+	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 )
 
 func TestAppendBatchPostgresLifecycle(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	service := app.New(db)
+	service := app.New(postgres.NewStore(db))
 	book, err := service.CreateBook(ctx, "P3 append batch", "")
 	if err != nil {
 		t.Fatal(err)

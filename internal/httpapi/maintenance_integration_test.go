@@ -15,7 +15,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/xswt442-cmd/regyre/internal/app"
-	"github.com/xswt442-cmd/regyre/internal/postgres"
+	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 )
 
 func TestP2MaintenanceHTTP(t *testing.T) {
@@ -404,7 +404,7 @@ func TestP2HostedGatewayReadWriteProtection(t *testing.T) {
 	mcpHandler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := Handler(service, db, "", mcpHandler, gateway)
+	handler := Handler(service, db.PingContext, nil, mcpHandler, gateway)
 	login := hostedRequest(
 		handler,
 		http.MethodPost,
@@ -481,7 +481,7 @@ func p2TestService(t *testing.T) (*app.Service, *sql.DB) {
 	if err := postgres.Migrate(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	return app.New(db), db
+	return app.New(postgres.NewStore(db)), db
 }
 
 func p2JSONRequest(

@@ -2,10 +2,9 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"time"
 )
 
 const appendSingleEventKey = "event"
@@ -76,211 +75,150 @@ func (s *Service) appendNormalizedBatch(
 	requestPayload []byte,
 	single bool,
 ) (BatchResult, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return BatchResult{}, fmt.Errorf("begin append: %w", err)
-	}
-	defer tx.Rollback()
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var finalResult BatchResult
 
-	revision, err := lockBook(ctx, tx, bookID)
-	if err != nil {
-		return BatchResult{}, err
-	}
-	var currentHeadID sql.NullString
-	var baseline bool
-	err = tx.QueryRowContext(ctx, `
-		SELECT head_event_id, baseline
-		FROM branches
-		WHERE id = $1 AND book_id = $2
-		FOR UPDATE
-	`, branchID, bookID).Scan(&currentHeadID, &baseline)
-	if errors.Is(err, sql.ErrNoRows) {
-		return BatchResult{}, ErrNotFound
-	}
-	if err != nil {
-		return BatchResult{}, fmt.Errorf("lock branch: %w", err)
-	}
-
-	var existingEventID string
-	var payloadMatches bool
-	var storedResult sql.NullString
-	err = tx.QueryRowContext(ctx, `
-		SELECT event_id, request_payload = $3::jsonb, result::text
-		FROM append_operations
-		WHERE branch_id = $1 AND operation_id = $2
-	`, branchID, input.OperationID, string(requestPayload)).Scan(
-		&existingEventID,
-		&payloadMatches,
-		&storedResult,
-	)
-	switch {
-	case err == nil && payloadMatches:
-		result, err := replayAppendResult(single, storedResult, revision, nullableString(currentHeadID))
+	err := s.store.WriteTx(ctx, func(repo WriteRepo) error {
+		revision, err := repo.LockBook(ctx, bookID)
 		if err != nil {
-			return BatchResult{}, err
+			return err
 		}
-		if err := tx.Commit(); err != nil {
-			return BatchResult{}, fmt.Errorf("commit append replay: %w", err)
-		}
-		return result, nil
-	case err == nil:
-		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID)}
-	case !errors.Is(err, sql.ErrNoRows):
-		return BatchResult{}, fmt.Errorf("read append operation: %w", err)
-	}
-
-	if input.ExpectedRevision < 1 {
-		return BatchResult{}, fmt.Errorf("%w: read the branch again and supply expectedRevision", ErrInvalid)
-	}
-	if revision != input.ExpectedRevision {
-		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID), Message: "history changed; read the branch again"}
-	}
-	if !optionalStringsEqual(input.ExpectedHeadID, nullableString(currentHeadID)) {
-		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID)}
-	}
-
-	visible := make(map[string]struct{})
-	if len(input.Causality) > 0 && currentHeadID.Valid {
-		visible, err = loadVisibleEventIDs(ctx, tx, currentHeadID.String)
+		branch, err := repo.LockBranch(ctx, bookID, branchID)
 		if err != nil {
-			return BatchResult{}, err
+			return err
 		}
-	}
-	causalityPlan, err := planCausalEdges(input.Events, input.Causality, visible)
-	if err != nil {
-		return BatchResult{}, err
-	}
 
-	eventKind := "speculation"
-	if baseline {
-		eventKind = "baseline"
-	}
-	events := make([]Event, 0, len(input.Events))
-	eventIDs := make(map[string]string, len(input.Events))
-	var predecessorID any
-	if currentHeadID.Valid {
-		predecessorID = currentHeadID.String
-	}
-	for _, inputEvent := range input.Events {
-		var event Event
-		var returnedPredecessorID sql.NullString
-		var displayTime sql.NullString
-		err = tx.QueryRowContext(ctx, `
-			INSERT INTO events (
-				branch_id,
-				predecessor_id,
-				title,
-				body,
-				display_time,
-				event_kind
-			)
-			VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6)
-			RETURNING id, branch_id, predecessor_id, title, body, display_time, event_kind
-		`, branchID, predecessorID, inputEvent.Title, inputEvent.Body, inputEvent.DisplayTime, eventKind).Scan(
-			&event.ID,
-			&event.BranchID,
-			&returnedPredecessorID,
-			&event.Title,
-			&event.Body,
-			&displayTime,
-			&event.Kind,
+		found, payloadMatches, storedResult, hasStoredResult, err := repo.LookupAppendOperation(
+			ctx, branchID, input.OperationID, requestPayload,
 		)
 		if err != nil {
-			return BatchResult{}, fmt.Errorf("insert event: %w", err)
+			return err
 		}
-		event.PredecessorID = nullableString(returnedPredecessorID)
-		event.DisplayTime = displayTime.String
-		event.Sources = make([]Source, len(inputEvent.Sources))
-		copy(event.Sources, inputEvent.Sources)
+		if found {
+			if payloadMatches {
+				finalResult, err = replayAppendResult(single, storedResult, hasStoredResult, revision, branch.HeadEventID)
+				return err
+			}
+			return &ConflictError{CurrentRevision: revision, CurrentHeadID: branch.HeadEventID}
+		}
 
-		for position, source := range inputEvent.Sources {
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO event_sources (event_id, position, label, url)
-				VALUES ($1, $2, $3, NULLIF($4, ''))
-			`, event.ID, position, source.Label, source.URL); err != nil {
-				return BatchResult{}, fmt.Errorf("insert event source: %w", err)
+		if input.ExpectedRevision < 1 {
+			return fmt.Errorf("%w: read the branch again and supply expectedRevision", ErrInvalid)
+		}
+		if revision != input.ExpectedRevision {
+			return &ConflictError{
+				CurrentRevision: revision,
+				CurrentHeadID:   branch.HeadEventID,
+				Message:         "history changed; read the branch again",
 			}
 		}
-
-		events = append(events, event)
-		eventIDs[inputEvent.Key] = event.ID
-		predecessorID = event.ID
-	}
-
-	causality := make([]CausalEdge, 0, len(causalityPlan))
-	for _, planned := range causalityPlan {
-		sourceEventID := planned.sourceEventID
-		if sourceEventID == "" {
-			sourceEventID = eventIDs[planned.sourceKey]
+		if !optionalStringsEqual(input.ExpectedHeadID, branch.HeadEventID) {
+			return &ConflictError{CurrentRevision: revision, CurrentHeadID: branch.HeadEventID}
 		}
-		targetEventID := eventIDs[planned.targetKey]
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO causal_edges (source_event_id, target_event_id, explanation)
-			VALUES ($1, $2, $3)
-		`, sourceEventID, targetEventID, planned.explanation); err != nil {
-			return BatchResult{}, fmt.Errorf("insert causal edge: %w", err)
+
+		visible := make(map[string]struct{})
+		if len(input.Causality) > 0 && branch.HeadEventID != nil {
+			visible, err = repo.LoadVisibleEventIDs(ctx, *branch.HeadEventID)
+			if err != nil {
+				return err
+			}
 		}
-		causality = append(causality, CausalEdge{
-			SourceEventID: sourceEventID,
-			TargetEventID: targetEventID,
-			Explanation:   planned.explanation,
-		})
-	}
+		causalityPlan, err := planCausalEdges(input.Events, input.Causality, visible)
+		if err != nil {
+			return err
+		}
 
-	headEventID := events[len(events)-1].ID
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE branches SET head_event_id = $1 WHERE id = $2
-	`, headEventID, branchID); err != nil {
-		return BatchResult{}, fmt.Errorf("advance branch: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE books
-		SET
-			updated_at = GREATEST(updated_at, clock_timestamp()),
-			latest_append_branch_id = $2,
-			latest_append_event_id = $3
-		WHERE id = $1
-	`, bookID, branchID, headEventID); err != nil {
-		return BatchResult{}, fmt.Errorf("touch book: %w", err)
-	}
+		eventKind := "speculation"
+		if branch.Baseline {
+			eventKind = "baseline"
+		}
+		events := make([]Event, 0, len(input.Events))
+		eventIDs := make(map[string]string, len(input.Events))
+		var predecessorID *string
+		if branch.HeadEventID != nil {
+			head := *branch.HeadEventID
+			predecessorID = &head
+		}
+		for _, inputEvent := range input.Events {
+			sources := make([]Source, len(inputEvent.Sources))
+			copy(sources, inputEvent.Sources)
+			event := Event{
+				ID:            newUUID(),
+				BranchID:      branchID,
+				PredecessorID: predecessorID,
+				Title:         inputEvent.Title,
+				Body:          inputEvent.Body,
+				DisplayTime:   inputEvent.DisplayTime,
+				Sources:       sources,
+				Kind:          eventKind,
+			}
+			if err := repo.InsertEvent(ctx, event, now); err != nil {
+				return err
+			}
+			events = append(events, event)
+			eventIDs[inputEvent.Key] = event.ID
+			idCopy := event.ID
+			predecessorID = &idCopy
+		}
 
-	result := BatchResult{
-		Events:      events,
-		EventIDs:    eventIDs,
-		HeadEventID: headEventID,
-		Causality:   causality,
-	}
-	var storedResponse any = result
-	if single {
-		storedResponse = AppendResult{
-			Event:       events[0],
+		causality := make([]CausalEdge, 0, len(causalityPlan))
+		for _, planned := range causalityPlan {
+			sourceEventID := planned.sourceEventID
+			if sourceEventID == "" {
+				sourceEventID = eventIDs[planned.sourceKey]
+			}
+			edge := CausalEdge{
+				SourceEventID: sourceEventID,
+				TargetEventID: eventIDs[planned.targetKey],
+				Explanation:   planned.explanation,
+			}
+			if err := repo.InsertCausalEdge(ctx, edge); err != nil {
+				return err
+			}
+			causality = append(causality, edge)
+		}
+
+		headEventID := events[len(events)-1].ID
+		if err := repo.UpdateBranchHead(ctx, bookID, branchID, headEventID, now); err != nil {
+			return err
+		}
+
+		result := BatchResult{
+			Events:      events,
+			EventIDs:    eventIDs,
 			HeadEventID: headEventID,
+			Causality:   causality,
 		}
-	}
-	resultPayload, err := json.Marshal(storedResponse)
-	if err != nil {
-		return BatchResult{}, fmt.Errorf("encode append result: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO append_operations (branch_id, operation_id, request_payload, event_id, result)
-		VALUES ($1, $2, $3::jsonb, $4, $5::jsonb)
-	`, branchID, input.OperationID, string(requestPayload), headEventID, string(resultPayload)); err != nil {
-		return BatchResult{}, fmt.Errorf("record append operation: %w", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return BatchResult{}, fmt.Errorf("commit append: %w", err)
-	}
-	return result, nil
+		var storedResponse any = result
+		if single {
+			storedResponse = AppendResult{
+				Event:       events[0],
+				HeadEventID: headEventID,
+			}
+		}
+		resultPayload, err := json.Marshal(storedResponse)
+		if err != nil {
+			return fmt.Errorf("encode append result: %w", err)
+		}
+		if err := repo.RecordAppendOperation(
+			ctx, branchID, input.OperationID, requestPayload, headEventID, resultPayload, now,
+		); err != nil {
+			return err
+		}
+		finalResult = result
+		return nil
+	})
+	return finalResult, err
 }
 
 func replayAppendResult(
 	single bool,
-	storedResult sql.NullString,
+	storedResult []byte,
+	hasStoredResult bool,
 	currentRevision int64,
 	currentHeadID *string,
 ) (BatchResult, error) {
-	if !storedResult.Valid {
+	if !hasStoredResult {
 		return BatchResult{}, &ConflictError{
 			CurrentRevision: currentRevision,
 			CurrentHeadID:   currentHeadID,
@@ -289,7 +227,7 @@ func replayAppendResult(
 	}
 	if single {
 		var result AppendResult
-		if err := json.Unmarshal([]byte(storedResult.String), &result); err != nil {
+		if err := json.Unmarshal(storedResult, &result); err != nil {
 			return BatchResult{}, fmt.Errorf("decode append result: %w", err)
 		}
 		return BatchResult{
@@ -300,45 +238,10 @@ func replayAppendResult(
 		}, nil
 	}
 	var result BatchResult
-	if err := json.Unmarshal([]byte(storedResult.String), &result); err != nil {
+	if err := json.Unmarshal(storedResult, &result); err != nil {
 		return BatchResult{}, fmt.Errorf("decode append result: %w", err)
 	}
 	return result, nil
-}
-
-func loadVisibleEventIDs(ctx context.Context, tx *sql.Tx, headEventID string) (map[string]struct{}, error) {
-	rows, err := tx.QueryContext(ctx, `
-		WITH RECURSIVE history AS (
-			SELECT id, predecessor_id
-			FROM events
-			WHERE id = $1
-
-			UNION
-
-			SELECT event.id, event.predecessor_id
-			FROM events AS event
-			JOIN history ON event.id = history.predecessor_id
-		)
-		SELECT id
-		FROM history
-	`, headEventID)
-	if err != nil {
-		return nil, fmt.Errorf("read visible branch history: %w", err)
-	}
-	defer rows.Close()
-
-	visible := make(map[string]struct{})
-	for rows.Next() {
-		var eventID string
-		if err := rows.Scan(&eventID); err != nil {
-			return nil, fmt.Errorf("read visible event: %w", err)
-		}
-		visible[eventID] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read visible branch history: %w", err)
-	}
-	return visible, nil
 }
 
 type causalPlan struct {
@@ -415,51 +318,4 @@ func planCausalEdges(
 		plans = append(plans, planned)
 	}
 	return plans, nil
-}
-
-func loadEvent(ctx context.Context, tx *sql.Tx, eventID string) (Event, error) {
-	var event Event
-	var predecessorID sql.NullString
-	var displayTime sql.NullString
-	err := tx.QueryRowContext(ctx, `
-		SELECT id, branch_id, predecessor_id, title, body, display_time, event_kind
-		FROM events
-		WHERE id = $1
-	`, eventID).Scan(
-		&event.ID,
-		&event.BranchID,
-		&predecessorID,
-		&event.Title,
-		&event.Body,
-		&displayTime,
-		&event.Kind,
-	)
-	if err != nil {
-		return Event{}, fmt.Errorf("read event: %w", err)
-	}
-	event.PredecessorID = nullableString(predecessorID)
-	event.DisplayTime = displayTime.String
-	event.Sources = make([]Source, 0)
-
-	rows, err := tx.QueryContext(ctx, `
-		SELECT label, COALESCE(url, '')
-		FROM event_sources
-		WHERE event_id = $1
-		ORDER BY position
-	`, eventID)
-	if err != nil {
-		return Event{}, fmt.Errorf("read event sources: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var source Source
-		if err := rows.Scan(&source.Label, &source.URL); err != nil {
-			return Event{}, fmt.Errorf("read event source: %w", err)
-		}
-		event.Sources = append(event.Sources, source)
-	}
-	if err := rows.Err(); err != nil {
-		return Event{}, fmt.Errorf("read event sources: %w", err)
-	}
-	return event, nil
 }
