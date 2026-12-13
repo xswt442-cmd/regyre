@@ -26,60 +26,65 @@ Go back to the day the surveyors finished their work in 1908. Start a new branch
 
 ## Features
 
-- **Chronicles** — Build a baseline of events with dates, source notes and links.
+- **Chronicles and revisions** — Build a baseline of events with dates, source notes and links. Edit books, branches and events safely, or delete childless branches.
 - **Branches and comparisons** — Fork at any event and record what changed. Both branches share the history up to that point. Read their continuations side by side.
-- **Event graph** — Solid lines show sequence and dashed lines show causality. Select an event to inspect its sources and explanations or open it in the reader.
-- **Agent handoffs** — External agents can use MCP to read the assumptions and history of a branch and resume it in a new session. You can also read and write without a model.
+- **Event graph and appearance** — Solid lines show sequence and dashed lines show causality. Select an event to focus connected history and explanations, with 4 color schemes, 3 surface styles and 3 motion levels.
+- **Agent handoffs and portability** — External agents use MCP to read assumptions and inherited history, while daily reading and writing need no model. Export/import lossless JSON or Markdown archives, and publish selected books read-only in hosted mode.
 
 ## Quick start
 
-[Download a release](https://github.com/xswt442-cmd/regyre/releases/latest) for Linux amd64 (tar.gz) or Windows amd64 (ZIP). Both packages include the web interface. PostgreSQL is the only runtime dependency.
-
-Start with a dedicated empty database. regyre creates the tables on first launch. The examples use the local database address from [Docker Compose](compose.yaml). Replace `DATABASE_URL` if you have your own database.
+[Download a release](https://github.com/xswt442-cmd/regyre/releases/latest) for Linux amd64 or Windows amd64. Each download is a single zero-dependency executable with the web interface and SQLite built in.
 
 <details>
-<summary>Linux · Run the downloaded package</summary>
+<summary>Linux · Run the single executable (zero-config SQLite)</summary>
 
 ```sh
-tar -xzf regyre-v0.0.1-linux-amd64.tar.gz
-cd regyre-v0.0.1-linux-amd64
-export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
-./regyre
+chmod +x ./regyre-v0.0.2-linux-amd64
+./regyre-v0.0.2-linux-amd64 --open
 ```
 
 </details>
 
 <details>
-<summary>Windows · Run the downloaded package (PowerShell)</summary>
+<summary>Windows · Run the single executable (PowerShell)</summary>
 
 ```powershell
-Expand-Archive .\regyre-v0.0.1-windows-amd64.zip -DestinationPath .
-Set-Location .\regyre-v0.0.1-windows-amd64
-$env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
-.\regyre.exe
+.\regyre-v0.0.2-windows-amd64.exe --open
 ```
 
 </details>
 
 <details>
-<summary>Build from source · Go 1.26+, Node.js 24, Docker Compose</summary>
+<summary>Docker self-hosting · App + PostgreSQL 17</summary>
 
-Start PostgreSQL 17 and build the web interface from the repository root.
+Start the self-hosted stack from the repository root (published only on host `127.0.0.1:8080`, with PostgreSQL kept inside the Compose network):
+
+```sh
+docker compose -f deploy/selfhost/compose.yaml up --build -d
+```
+
+</details>
+
+<details>
+<summary>Build from source · Go 1.26+, Node.js 24</summary>
+
+Build the web bundle (embedded into Go) and launch locally (uses embedded SQLite by default):
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+go run ./cmd/regyre --open
+```
+
+To connect to local development PostgreSQL 17 instead, start [Docker Compose](compose.yaml) and set `DATABASE_URL`:
 
 ```sh
 docker compose up -d --wait
-npm --prefix web ci
-npm --prefix web run build
-```
-
-Set the environment variable in your terminal. The service reads its process environment. See [.env.example](.env.example) for the available settings.
-
-```sh
 export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 go run ./cmd/regyre
 ```
 
-In PowerShell, replace `export DATABASE_URL=` with `$env:DATABASE_URL=`. Press Ctrl+C to stop regyre. Run `docker compose stop` to stop PostgreSQL and keep the data.
+In PowerShell, replace `export DATABASE_URL=` with `$env:DATABASE_URL=`. Press Ctrl+C to stop regyre. Run `docker compose stop` to stop PostgreSQL and keep the data. See [deployment docs](docs/development/DEPLOYMENT.en.md) for all flags and options.
 
 </details>
 
@@ -93,7 +98,7 @@ Add `http://127.0.0.1:8080/mcp` to a client that supports Streamable HTTP. For e
 claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 ```
 
-Choose **生成交接** (Generate handoff) in the reader, graph or comparison view. Send the copied instructions to your agent with a question.
+Choose **生成交接** (Generate handoff) in the reader or comparison view (or **交给 Agent 续写** in the graph toolbar). Send the copied instructions to your agent with a question.
 
 > Continue the North Bay branch. Once the night ferry starts running, will merchants move from the old port to North Bay? Write two events, explain the causal link between them and send me the reading link.
 

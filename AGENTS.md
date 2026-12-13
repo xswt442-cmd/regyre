@@ -5,7 +5,7 @@ Work on the requested scope and verify the current worktree before editing. The 
 ## Product boundaries
 
 - Keep branch ancestry and event causality distinct. Forking at an event shares history through that event. Each branch can then advance independently.
-- Keep append and fork rules in the Go application layer shared by HTTP and MCP. PostgreSQL owns durable state. The React/TypeScript reader and DAG use the same stable event and branch IDs.
+- Keep append, edit, cleanup, import/export, and fork rules in the Go application layer shared by HTTP and MCP. SQLite (default local mode) or PostgreSQL owns durable state via `internal/store`. The React/TypeScript reader and DAG use the same stable event and branch IDs.
 - External agents supply continuations through MCP. Opening a book or reading its history must work without a model provider.
 
 ## Local skills
@@ -20,7 +20,7 @@ With GNU Make, use `make run`, `make migrate`, `make test`, `make race`, `make b
 
 - Run `git diff --check` for tracked changes and `gofmt -l cmd internal` for Go formatting. The formatter should list no files.
 - Run `go vet ./...`, `go test -count=1 ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend. Set `REGYRE_TEST_DATABASE_URL` to a dedicated test database to include PostgreSQL integration tests, which migrate it and write test records.
-- Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend.
+- Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend before running Go vet/test/build (`web/embed.go` embeds `web/dist`).
 - Check documentation with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict`.
 
 For end-to-end verification, build the frontend and install Chromium with `npm --prefix web exec -- playwright install chromium`. With Compose running, create an empty test database and run the suite. This PowerShell example uses a separate database from the main application.
@@ -39,4 +39,4 @@ Set `REGYRE_E2E_HOSTED_DATABASE_URL` to a separate empty database for the hosted
 
 Run `npm --prefix deploy/worker ci`, `npm --prefix deploy/worker run typecheck` and `npm --prefix deploy/worker test`. After the web build, use the non-production bindings in [CI](.github/workflows/ci.yml) for `npm --prefix deploy/worker run build:worker`. Compare its static assets with `web/dist`.
 
-Update both README files together. Keep API, ARCHITECTURE, DEPLOYMENT and GLOSSARY in `docs/development` paired by `.zh-CN.md` and `.en.md`. Run `python -X utf8 scripts/release.py v0.0.1` with Python 3.12 or newer to check the version, links and bilingual release sections. Follow the [release runbook](docs/development/RELEASE.md) for package smoke tests and publication. A GitHub release does not deploy the hosted service.
+Update both README files together. Keep API, ARCHITECTURE, DEPLOYMENT and GLOSSARY in `docs/development` paired by `.zh-CN.md` and `.en.md`. Run `node scripts/release.mjs "v$(node -p "require('./web/package.json').version")" --preview` to check the version, links and bilingual release sections, `node scripts/package.mjs` to cross-compile zero-CGO single binaries, and `node scripts/smoke.mjs <binary>` to verify embedded SQLite operation. Follow the [release runbook](docs/development/RELEASE.md) for package smoke tests and publication. A GitHub release does not deploy the hosted service.

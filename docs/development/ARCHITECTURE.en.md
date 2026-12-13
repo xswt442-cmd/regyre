@@ -2,113 +2,113 @@
 
 [简体中文](ARCHITECTURE.zh-CN.md)
 
-regyre is a single-user chronicle workspace that can run locally or in private hosting. The browser reads and writes chronicle text, external agents continue work through MCP, the Go service applies domain rules, and PostgreSQL stores durable state. See the [README](../../README.en.md) for startup and usage.
+regyre is a single-maintainer chronicle workspace. Browsers read, maintain, and inspect the graph. External agents read context and submit continuations through MCP. The Go application layer applies domain rules, and SQLite or PostgreSQL stores durable state.
 
-## Scope
+## Runtime modes
 
-The current implementation provides a bookshelf, baseline events, named branches, explicit causal links, chronicle reading, a book graph, and Streamable HTTP MCP. One Go application service handles reads, writes, and forks.
+Local mode is the default. One CGO-free Go binary embeds the React production build. When `DATABASE_URL` is unset, it creates a SQLite file in the user configuration directory and listens on `127.0.0.1:8080`. Local mode requires no Docker, PostgreSQL, or model provider.
 
-The application can start, open a book, and read history without a model provider. External agents generate continuations, while the application validates and stores their events and relationships.
+Local mode can also use `deploy/selfhost/compose.yaml` to start the application and PostgreSQL. This template still runs with local write access, publishes the application only on the host loopback address, and keeps PostgreSQL visible only on the Compose network.
 
-## Components
+Hosted mode uses a Cloudflare Worker for static pages, the maintainer session gate, MCP machine identity verification, and origin proxying. The Go service runs on a private network, listens only on loopback, and connects to PostgreSQL. Anonymous visitors can read public books. After signing in, the maintainer can read and modify every book.
 
 ```mermaid
 flowchart LR
-    Browser["React reader and graph"]
+    Browser["React reader"]
     Agent["External MCP client"]
-    Worker["Hosted Worker (auth and assets)"]
-    App["Go service (HTTP and MCP)"]
+    Worker["Cloudflare Worker"]
+    App["Go application (HTTP and MCP)"]
+    SQLite[("SQLite")]
+    Postgres[("PostgreSQL")]
 
     Browser -->|Local mode| App
     Agent -->|Local mode| App
-    Browser -->|Hosted pages and API| Worker
+    Browser -->|Hosted pages| Worker
     Agent -->|Hosted MCP| Worker
-    Worker -->|Authenticated requests| App
-    App --> DB[("PostgreSQL")]
+    Worker -->|Authenticated API| App
+    App -->|Local default| SQLite
+    App -->|Hosted or explicit configuration| Postgres
 ```
+
+## Component responsibilities
 
 | Component | Responsibility |
 | --- | --- |
-| `cmd/regyre` | Reads environment configuration, runs migrations, listens on a loopback address, and wires the HTTP and MCP handlers. |
-| `internal/app` | Implements book, branch, event, causality, pagination, transaction, idempotency, and visibility rules. |
-| `internal/httpapi` | Provides the JSON HTTP API, static frontend, Host and Origin checks, and readiness checks. |
-| `internal/mcpapi` | Registers MCP tools, converts application errors, and creates absolute reader links. |
-| `internal/postgres` | Stores migrations and applies them through Goose when the service starts. |
-| `web` | Provides the bookshelf, reader, and graph with React and TypeScript. |
-| `deploy/worker` | Serves assets, gates the maintainer session, verifies MCP machine identity, and proxies origin requests in hosted mode. |
+| `cmd/regyre` | Parses startup arguments and environment variables, selects a storage backend, runs migrations, and wires HTTP and MCP. |
+| `internal/app` | Applies book, branch, event, visibility, revision, archive, pagination, concurrency, and idempotency rules. |
+| `internal/store/sqlite` | Implements SQLite transactions and migrations with a pure Go driver. |
+| `internal/store/postgres` | Implements the same storage interface and migrations with PostgreSQL. |
+| `internal/httpapi` | Provides the JSON API, local static assets, hosted gateway checks, maintainer sessions, and readiness checks. |
+| `internal/mcpapi` | Registers MCP tools, converts errors, and creates reader links. |
+| `web` | Provides the bookshelf, reader, graph, comparison page, maintenance forms, and appearance settings. |
+| `deploy/worker` | Serves static assets, verifies Access machine identity, and proxies API and MCP traffic in hosted mode. |
+| `deploy/selfhost` | Provides the multi-stage image and Compose template for the local application and PostgreSQL. |
 
-## Request paths
-
-In local mode, Go serves the frontend plus `/api/` and `/mcp` directly. In hosted mode, the Worker serves frontend assets, checks the browser session or MCP machine identity, and forwards `/api/` and `/mcp` to Go on the private network. HTTP and MCP call the same `app.Service`.
-
-The HTTP API and MCP do not duplicate domain rules. The application layer enforces fork visibility, expected heads, batch atomicity, causal sources, and idempotent replay.
+HTTP and MCP share one `app.Service`. The application layer enforces append, fork, revision, deletion, import, visibility, and conflict rules. Adapters only translate protocols.
 
 ## Data model
 
-| Object | Durable fields and relationships |
-| --- | --- |
-| Book | `id`, title, description, update time, and `baselineBranchId`. |
-| Branch | `id`, owning book, name, current head, baseline flag, parent branch, fork event, and hypothesis. |
-| Event | `id`, branch that first wrote it, predecessor, title, body, display time, sources, and kind. |
-| Causal link | Source event, target event, and explanation. |
-| Append operation | Branch-local operation ID, original request, final event, and batch response. |
+A book contains a title, description, stable ID, visibility, book-wide revision, and baseline branch ID. Visibility is `private` or `public`. New and imported books are private by default.
 
-Branch ancestry uses `parentBranchId` and `forkEventId`. Event order follows `predecessorId`. Causal links are stored in the `causal_edges` table.
+A branch stores its book, name, current head, baseline flag, parent branch, fork event, and hypothesis. An event stores its first-writing branch, predecessor, title, body, display time, sources, and kind. An explicit causal edge stores a source event, target event, and explanation. Append operation records store the branch-local operation ID, original payload, and first result.
 
-An event's `branchId` identifies the branch that first wrote it. When another branch reads the event, the shared ancestor keeps its original writing branch and event kind.
+Branch ancestry uses `parentBranchId` and `forkEventId`. Event order uses `predecessorId`. Explicit causality is independent of predecessor order, and the graph renders both edge types.
 
-## Branches and causality
+## Branches and reading
 
-After a child branch forks at event B, its head starts at B. The child inherits the chronicle from the root through B, and events appended to the parent after B do not enter the child.
+After a child branch forks at parent event B, B is the child's initial head. The child inherits the chronicle from the root through B. Events appended to the parent after B do not enter the child.
 
-A causal source can be an event visible from the expected head or an earlier event in the same batch. A target must be a new event in that batch. The application rejects cross-book sources, sibling-only sources, self-links, reverse dependencies, and duplicate causal links.
+The reader follows predecessors from the head to the root and returns events in root-to-head order. A context read can pin a `snapshotHeadId` and paginate with `nextAfterEventId`. A head or event outside that snapshot cannot be used for an append.
 
-Predecessor edges define reading order. Causal edges describe explained influence. The book graph returns both edge types and de-duplicates events by stable event ID.
+`activeHypotheses` lists, in branch creation order, hypotheses whose fork points are visible in the current snapshot. A hypothesis whose fork point is outside the snapshot does not apply.
 
-## Transactions and idempotency
+## Revisions and concurrency
 
-An append locks the branch row, compares the expected head, writes all events and sources, writes causal edges, advances the head, and records the operation result in one transaction. Any failure rolls back the entire batch.
+The book-wide revision starts at 1. Editing a book, branch, or event and deleting a branch advance the revision. Appending and forking do not.
 
-`operationId` identifies one append within a branch. Retrying the same operation ID with the same request payload returns the first stored result. Reusing the operation ID with a different payload returns a conflict.
+Editing a shared event affects every visible history that contains it. The first edit returns the affected branches and requires confirmation of the exact set before writing. A changed set requires another confirmation.
 
-When two clients submit different operations from the same head, the transaction lock lets one operation succeed and returns the current head to the other. The caller can read the latest context before appending or forking.
+An append transaction locks the book and branch, compares the expected revision and head, and writes events, sources, causal edges, the new head, and the operation result. The same operation ID with the same payload returns the first result. The same operation ID with a different payload returns a conflict.
 
-## Reads and pagination
+SQLite enables WAL, foreign keys, a 5-second `busy_timeout`, and immediate write transactions. PostgreSQL uses row locks. Both backends apply the same application checks and return the same domain error classes.
 
-Chronicle reads run in a repeatable-read transaction. The application follows predecessors from the current head to the root, returns events in root-to-head order, and reads related causal links from the same snapshot.
+## Access and visibility
 
-Context reads default to the current branch head. When a request supplies `snapshotHeadId`, that event must belong to the branch's visible history. Pages advance from root to head, and `afterEventId` must belong to the same snapshot.
+Local mode trusts users on the same machine. Every API and MCP tool has full read and write access. The service still checks the loopback Host and request Origin.
 
-Each context page contains 50 events by default and at most 200. When another page exists, `nextAfterEventId` provides its cursor. The returned branch head and final lineage entry are pinned to the snapshot so an agent does not append to a newer head it has not read.
+In hosted mode, the Worker verifies Access machine credentials for `/mcp` and sets trusted gateway headers on origin requests. Go checks the origin Host, gateway secret, and client type again.
 
-## IDs and reader links
+Anonymous browsers can list and read only `public` books. Private books, missing books, and private deep links return the same not-found response. The server rejects anonymous writes, exports, imports, and maintenance operations.
 
-Books, branches, and events use PostgreSQL UUIDs. IDs returned by the API remain stable, and the reader, graph, and MCP use the same IDs.
+The maintainer signs in through `/api/session` with one email and password. Successful login sets a 30-day `__Host-regyre` cookie. The session token is bound to the maintainer email, password, and gateway secret, so changing any of them invalidates existing sessions.
 
-Reader links use `/books/{book}?branch={branch}&event={event}`. Graph links use `/books/{book}/graph?branch={branch}&event={event}`. `branch` and `event` are query parameters, so a shared ancestor can be addressed directly.
+MCP accepts only agents that pass machine identity verification. `update_book` has no `visibility` field. Publication and retraction require an HTTP revision from the maintainer interface. Every import creates a private book, and the maintainer must publish it separately.
 
-MCP returns absolute links using the listening address in local mode and the configured public HTTPS origin in hosted mode. Book and fork results include `readerUrl`, and batch append results also include `eventUrls` indexed by event ID.
+## Frontend and appearance
 
-## Access boundary
+The local Go service serves `/`, the reader, graph, and comparison pages with an embedded `index.html`. In hosted mode, the Worker serves the same static pages and checks whether a book deep link is visible to the current visitor.
 
-The service binds to loopback. Local mode accepts `localhost` or a loopback IP in the Host header. Hosted mode checks gateway authentication, internal client type, origin Host, and browser Origin. See [private hosting](DEPLOYMENT.en.md) for configuration and forwarding rules.
+The frontend determines the current mode and write permission from `/api/session`. Anonymous reading of a public book keeps the reader, graph, comparison, and appearance settings. The server rejects every write attempt.
 
-Local mode trusts users on the same machine. In hosted mode, Go authenticates the maintainer and validates browser sessions. The trusted gateway checks agent identity.
+Appearance has three independent axes: color scheme, surface treatment, and motion feedback. Choices are stored in the current browser's `localStorage`. A synchronous first-paint script writes root classes and `theme-color` before React loads. `prefers-reduced-motion` overrides the motion setting.
 
-Archive imports and MCP requests accept up to 64 MiB. Other JSON API requests accept up to 1 MiB. HTTP API requests and MCP tool calls use a 5-second application timeout. Source URLs accept only http or https.
+## Archives and storage backends
 
-## MCP sessions
+JSON export uses `regyre.book.v1` and contains the book, topologically ordered branches and events, and explicit causal edges. Import validates the version, references, branch heads, predecessor topology, and causal topology before assigning new IDs in one transaction. Any failure rolls back the entire book.
 
-MCP uses Streamable HTTP with JSON responses. Server sessions are temporary and time out after 15 minutes. After a disconnect, a new session discovers the tools again.
+Markdown export produces a readable archive organized by book metadata, baseline events, child branches, explicit causality, and sources.
 
-Books, branches, events, and append results remain in PostgreSQL. Losing a temporary session does not affect durable IDs, reader links, or later reads.
+SQLite supports the local single binary. PostgreSQL supports hosted mode and deployments that require an external database. Migrations run when the application starts. `regyre migrate` runs them without opening a listener.
 
 ## Current limits
 
-The current version serves one maintainer and their agents using a single Go instance. Database migrations run automatically when the service starts.
+This version serves one maintainer, one Go instance, and external agents. Hosted mode requires PostgreSQL. Anonymous access is book-level read-only access, with no teams, multiple users, or branch-level authorization.
+
+The local container template uses `--container` to require local mode, `DATABASE_URL`, and a fixed port before changing the process listener to `0.0.0.0` inside the container. Compose still publishes the application only on `127.0.0.1:${REGYRE_PORT:-8080}` and publishes no database port. The template does not provide a Cloudflare Worker, maintainer sessions, or Access machine identity, so it does not replace hosted deployment.
 
 ## Related documentation
 
 - [HTTP and MCP API](API.en.md)
+- [Deployment](DEPLOYMENT.en.md)
 - [Glossary](GLOSSARY.en.md)
 - [Usage guide](../../README.en.md)

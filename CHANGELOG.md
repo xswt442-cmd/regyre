@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.0.2]
+
+### 简体中文
+
+**新增**
+
+- Linux 和 Windows 可直接运行单个程序，内置网页和 SQLite，也可连接 PostgreSQL。
+- 支持修订史书、分支和事件。修改共享记录前可查看受影响的分支，删除操作会检查分支依赖。
+- 支持导出单书 JSON 和 Markdown。导入 JSON 会生成独立的私密副本。
+- 维护者可公开整本史书，访客可只读浏览正文、关系图和分支比较。
+- 配色、画面氛围与动效可分别设置。关系图将 Agent 交接移入工具栏。
+
+**兼容性**
+
+- 续写和修订需要提供读取时的内容版本。分页读取遇到修订时需重新读取第一页。
+
+### English
+
+**Added**
+
+- Run a single executable on Linux or Windows with an embedded web interface and SQLite, or connect to PostgreSQL.
+- Edit books, branches and events. Review the branches affected by a shared edit before confirming it. Deletion checks branch dependencies.
+- Export a book as JSON or Markdown. Importing JSON creates an independent private copy.
+- Owners can make a book public so visitors can read its events, explore its graph and compare branches.
+- Set the color scheme, surface and motion independently. The graph toolbar now opens the agent handoff panel.
+
+**Compatibility**
+
+- Appends and edits require the revision returned by the read. Restart pagination from the first page if the history changes.
+
 ## [0.0.1] - 2026-12-13
 
 ### 简体中文

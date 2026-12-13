@@ -26,60 +26,65 @@
 
 ## 功能
 
-- **记录史书**　按顺序写下事件，附上日期、资料说明和来源链接，作为推演的基线。
+- **记录与修订史书**　按顺序写下事件，附上日期、资料说明和来源链接，作为推演的基线；支持安全修订书、分支、事件与删除无依赖分支。
 - **分叉与比较**　从任一事件分叉，写下改变的条件。两条分支共享此前的记录，之后各自发展，可以并排阅读。
-- **关系图**　实线表示事件先后，虚线表示因果。点选事件可查看依据和解释，也可以回到正文的同一位置。
-- **接力续写**　通过 MCP 让外部 Agent 读取当前分支的假设和前史。换一个会话也能接着写，日常读写无需接入模型。
+- **关系图与外观**　实线表示事件先后，虚线表示因果。点选事件可聚焦关联链与解释，支持 4 套配色、3 档画面氛围与 3 档动效反馈。
+- **接力续写与导入导出**　通过 MCP 让外部 Agent 读取当前分支的假设和前史，日常读写无需接入模型；支持单书无损 JSON 导入/导出与 Markdown 导出，托管模式支持按书切换公开只读浏览。
 
 ## 快速开始
 
-[下载发布包](https://github.com/xswt442-cmd/regyre/releases/latest) · Linux amd64（tar.gz）与 Windows amd64（ZIP）。两个包都包含网页界面，只需另备 PostgreSQL。
-
-准备一个专用空库，首次启动时 regyre 会自动建表。下面的命令使用仓库 [Docker Compose](compose.yaml) 的本机连接地址，已有数据库时请替换 `DATABASE_URL`。
+[下载发布程序](https://github.com/xswt442-cmd/regyre/releases/latest) · Linux amd64 与 Windows amd64 零依赖单二进制，内嵌网页界面与 SQLite，下载即可启动。
 
 <details>
-<summary>Linux · 运行下载包</summary>
+<summary>Linux · 直接运行单二进制（零配置 SQLite）</summary>
 
 ```sh
-tar -xzf regyre-v0.0.1-linux-amd64.tar.gz
-cd regyre-v0.0.1-linux-amd64
-export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
-./regyre
+chmod +x ./regyre-v0.0.2-linux-amd64
+./regyre-v0.0.2-linux-amd64 --open
 ```
 
 </details>
 
 <details>
-<summary>Windows · 运行下载包（PowerShell）</summary>
+<summary>Windows · 直接运行单二进制（PowerShell）</summary>
 
 ```powershell
-Expand-Archive .\regyre-v0.0.1-windows-amd64.zip -DestinationPath .
-Set-Location .\regyre-v0.0.1-windows-amd64
-$env:DATABASE_URL = 'postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
-.\regyre.exe
+.\regyre-v0.0.2-windows-amd64.exe --open
 ```
 
 </details>
 
 <details>
-<summary>从源码运行 · Go 1.26+、Node.js 24、Docker Compose</summary>
+<summary>Docker 自托管 · 应用 + PostgreSQL 17</summary>
 
-在仓库根目录启动 PostgreSQL 17 并构建网页界面。
+在仓库根目录启动本地容器栈（应用发布在宿主机 `127.0.0.1:8080`，PostgreSQL 仅在 Compose 网络内访问）：
+
+```sh
+docker compose -f deploy/selfhost/compose.yaml up --build -d
+```
+
+</details>
+
+<details>
+<summary>从源码运行 · Go 1.26+、Node.js 24</summary>
+
+先构建前端静态资源（供 Go 内嵌），再启动本地服务（默认使用嵌入式 SQLite）：
+
+```sh
+npm --prefix web ci
+npm --prefix web run build
+go run ./cmd/regyre --open
+```
+
+如需连接开发用 PostgreSQL 17，可先启动仓库根目录 [Docker Compose](compose.yaml) 并设置 `DATABASE_URL`：
 
 ```sh
 docker compose up -d --wait
-npm --prefix web ci
-npm --prefix web run build
-```
-
-在当前终端设置环境变量。服务从进程环境读取配置，示例见 [.env.example](.env.example)。
-
-```sh
 export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
 go run ./cmd/regyre
 ```
 
-使用 PowerShell 时，将 `export DATABASE_URL=` 换成 `$env:DATABASE_URL=`。按 Ctrl+C 停止服务，运行 `docker compose stop` 停止数据库并保留数据。
+使用 PowerShell 时，将 `export DATABASE_URL=` 换成 `$env:DATABASE_URL=`。按 Ctrl+C 停止服务，运行 `docker compose stop` 停止数据库并保留数据。更多参数见[部署文档](docs/development/DEPLOYMENT.zh-CN.md)。
 
 </details>
 
@@ -93,7 +98,7 @@ go run ./cmd/regyre
 claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 ```
 
-在正文、关系图或比较页点击「生成交接」，把复制的指令和想推演的问题一起发给 Agent。
+在正文或比较页点击「生成交接」（关系图页在工具栏点击「交给 Agent 续写」），把复制的指令和想推演的问题一起发给 Agent。
 
 > 接着写「铁路改走北湾」这条分支。夜班渡船开通后，旧港的商户会搬去北湾吗？写两个事件，说明它们之间的因果关系，并把阅读链接发给我。
 

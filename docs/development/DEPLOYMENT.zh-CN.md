@@ -1,53 +1,153 @@
-# 私人托管部署与回源配置
+# regyre 部署
 
 [English](DEPLOYMENT.en.md)
 
-Go 默认使用 `REGYRE_MODE=local`，在回环地址接收浏览器和 MCP 请求。托管时，Cloudflare Worker 提供 Web 构建产物，完成身份门禁并转发 API、MCP。Go 和 PostgreSQL 保持在私有网络内。
+regyre 有本地单二进制和私有托管两种部署形态。两种形态使用同一套 Go 领域服务，区别在存储后端、静态资源来源和访问边界。
+
+## 本地单二进制
+
+本地模式是默认配置。运行 `regyre` 或 `regyre.exe` 即可启动，默认使用 SQLite 并监听 `127.0.0.1:8080`。
+
+```sh
+./regyre
+```
+
+首次启动会创建数据库目录、执行迁移并校验 SQLite 完整性。默认数据库位于用户配置目录下的 `regyre/regyre.db`。以下选项可以改变位置和启动行为。
+
+```sh
+./regyre --db ./data/regyre.db --addr 127.0.0.1:8080 --open
+```
+
+| 配置 | 作用 |
+| --- | --- |
+| `--db <path>` | 指定 SQLite 文件，优先级高于环境变量。 |
+| `REGYRE_SQLITE_PATH` | 指定默认 SQLite 文件位置。 |
+| `--addr <loopback:port>` | 覆盖 `REGYRE_ADDR`。只接受回环 IP 和数字端口。 |
+| `REGYRE_ADDR` | 默认 `127.0.0.1:8080`。 |
+| `--open` 或 `REGYRE_OPEN=true` | 启动后在本地模式打开默认浏览器。 |
+| `REGYRE_WEB_DIR` | 使用外部 Web 构建目录替代内嵌资源，适合前端开发。 |
+
+本地二进制内嵌 Web 产物。构建时先执行 `npm --prefix web run build`，再用 `CGO_ENABLED=0` 构建 Go 程序。启动日志会列出监听地址、MCP 地址和数据库位置。
+
+`regyre migrate` 执行迁移后退出。正常启动也会在监听前执行同一组迁移。
+
+## 本地容器
+
+`deploy/selfhost/compose.yaml` 启动应用与 PostgreSQL 17。镜像在 Node 和 Go 构建阶段生成内嵌前端的无 CGO 二进制，运行时使用非 root 用户。应用通过 Compose 网络连接 PostgreSQL，数据库不发布宿主机端口。
+
+```sh
+docker compose -f deploy/selfhost/compose.yaml up --build -d
+curl http://127.0.0.1:8080/readyz
+```
+
+启动后打开 `http://127.0.0.1:8080/`。应用只发布到宿主机回环地址，局域网不能直接连接。需要改用其他端口时设置 `REGYRE_PORT`，容器内监听和宿主机发布端口会保持一致。
+
+镜像入口使用 `regyre --container`。该参数要求本地模式、`DATABASE_URL` 和固定端口，并把容器内监听地址设为 `0.0.0.0`，使 Compose 端口映射可以到达应用。宿主机绑定仍由 Compose 固定为 `127.0.0.1`。该模板属于本地部署，不包含托管 Worker、维护者会话或 Access 机器身份。
+
+PostgreSQL 数据保存在 Compose 卷中。停止并重新创建应用容器不会删除该卷。查看状态和日志使用 `docker compose -f deploy/selfhost/compose.yaml ps` 与 `docker compose -f deploy/selfhost/compose.yaml logs app`。
+
+## 本地 PostgreSQL
+
+本地模式也可以通过 `DATABASE_URL` 使用 PostgreSQL。仓库根目录的 `compose.yaml` 只启动开发用 PostgreSQL 17，并把数据库端口发布到 `127.0.0.1:55432`。
+
+```sh
+docker compose up -d --wait
+export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+./regyre
+```
+
+这个 Compose 文件不启动 regyre 应用，也不用于托管部署。
+
+## 托管拓扑
+
+托管模式由公开 Worker、私有 Go 服务和私有 PostgreSQL 组成。Worker 提供前端资源并校验浏览器与 Agent 身份。Go 服务只接受 Worker 回源请求，不能直接暴露到公网。
+
+```mermaid
+flowchart LR
+    Browser["浏览器"]
+    Agent["MCP Agent"]
+    Worker["Cloudflare Worker"]
+    Go["Go 服务"]
+    DB[("PostgreSQL")]
+
+    Browser --> Worker
+    Agent --> Worker
+    Worker -->|受信回源头| Go
+    Go --> DB
+```
+
+托管模式要求 `DATABASE_URL`。未配置 PostgreSQL 时，`REGYRE_MODE=hosted` 会拒绝启动。
 
 ## Go 配置
 
-| 环境变量 | 托管模式的取值 |
+| 环境变量 | 托管模式取值 |
 | --- | --- |
 | `REGYRE_MODE` | `hosted` |
-| `REGYRE_OWNER_EMAIL` | 唯一维护者的登录邮箱 |
-| `REGYRE_OWNER_PASSWORD` | 至少 20 个字符的随机密码，仅保存在服务端受限配置中 |
-| `REGYRE_ADDR` | 回环地址和端口，例如 `127.0.0.1:8080` |
-| `REGYRE_PUBLIC_ORIGIN` | 浏览器所用的 HTTPS 来源，用于生成 MCP 深链 |
-| `REGYRE_ORIGIN_HOST` | 网关转发时的 Host，使用独立于公开地址的 DNS 主机名 |
-| `REGYRE_GATEWAY_SECRET` | 32 字节随机值的 64 字符小写十六进制表示 |
 | `DATABASE_URL` | 私有 PostgreSQL 连接地址 |
+| `REGYRE_ADDR` | 回环 IP 和端口，例如 `127.0.0.1:8080` |
+| `REGYRE_PUBLIC_ORIGIN` | 浏览器使用的公开 HTTPS 来源，不含路径、查询、片段或凭据 |
+| `REGYRE_ORIGIN_HOST` | Worker 转发请求时使用的独立 DNS 主机名，不含端口或路径 |
+| `REGYRE_GATEWAY_SECRET` | 32 字节随机值的 64 字符小写十六进制表示 |
+| `REGYRE_OWNER_EMAIL` | 唯一维护者邮箱 |
+| `REGYRE_OWNER_PASSWORD` | 至少 20 个字符的随机密码 |
 
-将回源密钥分别存入网关的 secret 配置和 Go 服务的受限环境配置。轮换单个 Agent 时，只更换它在网关使用的机器凭据。轮换回源密钥时，需要协调更新网关和 Go 服务，两端取值重新一致后再验证连通。
+`REGYRE_PUBLIC_ORIGIN` 与 `REGYRE_ORIGIN_HOST` 必须使用不同主机名。网关密钥由 `openssl rand -hex 32` 一类安全随机源生成，并同时配置到 Worker 和 Go。
+
+Go 不读取 `.env` 文件。服务管理器必须在启动进程前注入环境变量。[regyre.env.example](../../deploy/selfhost/regyre.env.example) 提供托管回源模板。
 
 ## Worker 配置
 
-Worker 包的构建命令和产物路径见 [Worker 说明](../../deploy/worker/README.md)。托管部署需要以下环境绑定。
+Worker 的构建命令和产物说明见 [Worker README](../../deploy/worker/README.md)。
 
-| 绑定 | 托管模式的取值 |
+| 绑定 | 取值 |
 | --- | --- |
-| `ACCESS_TEAM_DOMAIN` | Cloudflare Access 团队域名，例如 `https://<team-name>.cloudflareaccess.com` |
-| `MACHINE_AUD` | `/mcp` 对应 Access 应用的 64 字符小写十六进制 AUD |
-| `CANONICAL_ORIGIN` | 浏览器使用的公开 HTTPS 来源，与 `REGYRE_PUBLIC_ORIGIN` 相同 |
+| `ACCESS_TEAM_DOMAIN` | Cloudflare Access 团队 HTTPS 域名 |
+| `MACHINE_AUD` | 保护 `/mcp` 的 Access 应用 AUD，64 字符小写十六进制 |
+| `CANONICAL_ORIGIN` | 浏览器公开 HTTPS 来源，与 `REGYRE_PUBLIC_ORIGIN` 相同 |
 | `ORIGIN_BASE_URL` | 回源 HTTPS 来源，主机名与 `REGYRE_ORIGIN_HOST` 相同 |
 | `VERSION` | Worker 构建的不可变版本标识 |
 | `ORIGIN_ACCESS_CLIENT_ID` | 访问独立源站的 Access 服务令牌 Client ID |
-| `ORIGIN_ACCESS_CLIENT_SECRET` | 对应服务令牌的 Secret |
+| `ORIGIN_ACCESS_CLIENT_SECRET` | 对应服务令牌 Secret |
 | `GATEWAY_SECRET` | 与 `REGYRE_GATEWAY_SECRET` 相同的 64 字符小写十六进制值 |
 
-`CANONICAL_ORIGIN` 与 `ORIGIN_BASE_URL` 必须使用不同主机名。公开 `/mcp` 使用的 Agent 服务令牌与 Worker 访问源站使用的服务令牌相互独立。
+公开 `/mcp` 使用每个 Agent 独立的 Access 服务令牌。Worker 访问 Go 源站使用另一组服务令牌。浏览器、Agent 和回源凭据分别管理。
 
 ## 网关契约
 
-| 公开路径 | 网关校验的身份 | 转发到 Go 的客户端类型 |
+| 公开路径 | Worker 行为 | 转发到 Go 的客户端类型 |
 | --- | --- | --- |
-| 书架、正文、图和静态资源 | 维护者浏览器登录 | 网关直接提供 |
-| `/api/session` | 登录请求由 Go 验证；现有会话由安全 Cookie 验证 | `owner` |
-| `/api/*`，不含会话端点 | 维护者浏览器登录 | `owner` |
-| `/mcp` | 每个 Agent 的独立机器凭据 | `agent` |
-| `/readyz` | 维护者浏览器登录 | `owner` |
+| `/`、`/books/{book}`、关系图、比较页和静态资源 | 提供静态页面。史书深链先检查可见性。 | 页面不经过业务代理 |
+| `/api/session` | 允许登录请求和现有会话检查 | `owner` |
+| 其他 `/api/*` 读取 | 转发。Go 区分维护者会话与匿名公开只读。 | `owner` |
+| `/api/*` 写入、删除和导出 | 写入与导出要求维护者会话 | `owner` |
+| `/mcp` | 校验 Access 机器身份 | `agent` |
+| `/readyz` | 要求维护者会话 | `owner` |
 
-浏览器页面不使用 Cloudflare Access 身份。Worker 访问页面和 `/readyz` 前先向 Go 查询会话；首次访问时在原网址登录，Go 验证账密后签发安全 Cookie，浏览器重新打开原链接。为 `/mcp` 配置 Access 机器身份策略，为独立源站配置 Access 服务令牌。维护者密码保存在 Go 服务环境文件里，修改后重启服务可使旧会话失效。
+Worker 删除客户端提供的 `X-Regyre-Gateway-Secret` 和 `X-Regyre-Client`，再使用自身受限配置写入这两个头。Go 校验回环源站 Host、网关密钥和客户端类型。浏览器写请求还必须带公开 Origin。
 
-网关删除客户请求中的 `X-Regyre-Gateway-Secret` 和 `X-Regyre-Client`，随后用网关配置的密钥和路由对应的客户端类型设置这两个头。Go 在处理业务 API 前验证浏览器会话。动态请求保留实际 Origin、MCP 协议头和响应状态，禁止缓存业务响应。
+Worker 只向 Go 转发会话 Cookie `__Host-regyre`，并保留 MCP 协议头和流式请求所需字段。动态响应禁用缓存。
 
-Agent 连接公开 `/mcp` 时，在支持自定义请求头的 Streamable HTTP 客户端中配置该地址，从安全配置读入 Agent 服务令牌的 `CF-Access-Client-Id` 和 `CF-Access-Client-Secret`。初始化及后续请求都必须发送这两个头。浏览器、Agent 和回源使用各自的凭据。
+## 会话与可见性
+
+匿名浏览器访问首页和公开史书时不会遇到登录墙。无公开史书时，首页显示“暂无公开史书”的空书架状态。私密史书深链返回 `404`。
+
+维护者点击“维护者登录”，向 `/api/session` 提交邮箱和密码。成功后得到 30 天有效期的安全 Cookie。登录后可见全部史书并恢复写入、修订、删除、导入、导出和交接功能。
+
+修改 `REGYRE_OWNER_EMAIL`、`REGYRE_OWNER_PASSWORD` 或 `REGYRE_GATEWAY_SECRET` 后重启 Go，旧会话全部失效。轮换单个 Agent 时只替换它在 Access 中的机器凭据。轮换回源密钥时同步更新 Worker 与 Go。
+
+史书导入始终以 `private` 落库。维护者须在导入成功后单独打开“维护史书”并确认公开。MCP 工具不能代替这一步。
+
+## 运维检查
+
+本地和托管服务都提供 `GET /readyz`。数据库可用时返回 `{"ready":true}`，检查失败时返回 `503` 和 `{"ready":false}`。托管模式的 `/readyz` 还需要维护者会话和受信网关头。
+
+SQLite 在每次迁移后执行外键和完整性检查。停止应用后备份数据库文件及其同目录中的 WAL 文件即可保留完整状态。PostgreSQL 使用常规数据库备份与恢复流程。
+
+数据库迁移在服务启动时自动执行。部署新版本前应备份数据库，并在独立空库上验证迁移和恢复。
+
+## 相关文档
+
+- [架构](ARCHITECTURE.zh-CN.md)
+- [HTTP 与 MCP API](API.zh-CN.md)
+- [术语表](GLOSSARY.zh-CN.md)
+- [使用说明](../../README.md)

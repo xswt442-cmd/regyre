@@ -1,55 +1,153 @@
-# Private hosting deployment and origin configuration
+# regyre deployment
 
 [简体中文](DEPLOYMENT.zh-CN.md)
 
-Go defaults to `REGYRE_MODE=local` and handles browser and MCP requests on loopback. With private hosting, a Cloudflare Worker serves the built frontend, enforces identity gates, and forwards API and MCP traffic. Go and PostgreSQL stay on private networks.
+regyre has two deployment forms: a local single binary and private hosting. Both use the same Go domain service. They differ in storage backend, static asset source, and access boundary.
+
+## Local single binary
+
+Local mode is the default configuration. Run `regyre` or `regyre.exe` to start with SQLite on `127.0.0.1:8080`.
+
+```sh
+./regyre
+```
+
+The first start creates the database directory, runs migrations, and checks SQLite integrity. The default database is `regyre/regyre.db` under the user configuration directory. The following options change its location and startup behavior.
+
+```sh
+./regyre --db ./data/regyre.db --addr 127.0.0.1:8080 --open
+```
+
+| Setting | Effect |
+| --- | --- |
+| `--db <path>` | Sets the SQLite file and takes precedence over the environment variable. |
+| `REGYRE_SQLITE_PATH` | Sets the default SQLite file location. |
+| `--addr <loopback:port>` | Overrides `REGYRE_ADDR`. Accepts only a loopback IP and numeric port. |
+| `REGYRE_ADDR` | Defaults to `127.0.0.1:8080`. |
+| `--open` or `REGYRE_OPEN=true` | Opens the default browser after local startup. |
+| `REGYRE_WEB_DIR` | Uses an external Web build instead of embedded assets for frontend development. |
+
+The local binary embeds the Web build. Build with `npm --prefix web run build`, then build Go with `CGO_ENABLED=0`. Startup logs report the listening address, MCP address, and database location.
+
+`regyre migrate` runs migrations and exits. Normal startup runs the same migrations before listening.
+
+## Local container
+
+`deploy/selfhost/compose.yaml` starts the application and PostgreSQL 17. The image produces a CGO-free binary with embedded frontend assets in Node and Go build stages, then runs as a non-root user. The application reaches PostgreSQL over the Compose network, and the database publishes no host port.
+
+```sh
+docker compose -f deploy/selfhost/compose.yaml up --build -d
+curl http://127.0.0.1:8080/readyz
+```
+
+Open `http://127.0.0.1:8080/` after startup. The application is published only on the host loopback address, so other machines on the LAN cannot connect directly. Set `REGYRE_PORT` to change the port. The container listener and host publication use the same port.
+
+The image entry point runs `regyre --container`. This option requires local mode, `DATABASE_URL`, and a fixed port, then sets the container listener to `0.0.0.0` so the Compose port mapping can reach the application. Compose keeps the host binding fixed to `127.0.0.1`. This template is a local deployment and does not include the hosted Worker, maintainer sessions, or Access machine identity.
+
+PostgreSQL data is stored in a Compose volume. Stopping and recreating the application container does not delete that volume. Inspect status and logs with `docker compose -f deploy/selfhost/compose.yaml ps` and `docker compose -f deploy/selfhost/compose.yaml logs app`.
+
+## Local PostgreSQL
+
+Local mode can also use PostgreSQL through `DATABASE_URL`. The root `compose.yaml` starts development PostgreSQL 17 only and publishes the database on `127.0.0.1:55432`.
+
+```sh
+docker compose up -d --wait
+export DATABASE_URL='postgres://regyre:regyre@127.0.0.1:55432/regyre?sslmode=disable'
+./regyre
+```
+
+This Compose file does not start the regyre application and is not a hosting deployment.
+
+## Hosted topology
+
+Hosted mode has a public Worker, a private Go service, and private PostgreSQL. The Worker serves frontend assets and verifies browser and agent identity. The Go service accepts only Worker origin requests and must not be exposed directly to the public internet.
+
+```mermaid
+flowchart LR
+    Browser["Browser"]
+    Agent["MCP agent"]
+    Worker["Cloudflare Worker"]
+    Go["Go service"]
+    DB[("PostgreSQL")]
+
+    Browser --> Worker
+    Agent --> Worker
+    Worker -->|Trusted origin headers| Go
+    Go --> DB
+```
+
+Hosted mode requires `DATABASE_URL`. `REGYRE_MODE=hosted` refuses to start without PostgreSQL.
 
 ## Go configuration
 
-| Environment variable | Value in hosted mode |
+| Environment variable | Hosted value |
 | --- | --- |
 | `REGYRE_MODE` | `hosted` |
-| `REGYRE_OWNER_EMAIL` | Login email for the sole maintainer |
-| `REGYRE_OWNER_PASSWORD` | Random password of at least 20 characters stored in restricted server configuration |
-| `REGYRE_ADDR` | A loopback address and port such as `127.0.0.1:8080` |
-| `REGYRE_PUBLIC_ORIGIN` | Browser HTTPS origin, used for MCP deep links |
-| `REGYRE_ORIGIN_HOST` | Forwarded Host, a separate DNS hostname from the public address |
-| `REGYRE_GATEWAY_SECRET` | 32 random bytes encoded as 64 lowercase hexadecimal characters |
 | `DATABASE_URL` | Private PostgreSQL connection address |
+| `REGYRE_ADDR` | Loopback IP and port such as `127.0.0.1:8080` |
+| `REGYRE_PUBLIC_ORIGIN` | Public HTTPS origin used by browsers, without path, query, fragment, or credentials |
+| `REGYRE_ORIGIN_HOST` | Separate DNS hostname used for Worker origin requests, without port or path |
+| `REGYRE_GATEWAY_SECRET` | 32 random bytes encoded as 64 lowercase hexadecimal characters |
+| `REGYRE_OWNER_EMAIL` | Sole maintainer email |
+| `REGYRE_OWNER_PASSWORD` | Random password of at least 20 characters |
 
-Store the origin secret in the gateway's secret configuration and the Go service's restricted environment. For an individual agent rotation, replace only its gateway credential. Coordinate gateway and Go updates when rotating the origin secret. Verify connectivity once both use the new value.
+`REGYRE_PUBLIC_ORIGIN` and `REGYRE_ORIGIN_HOST` must use different hostnames. Generate the gateway secret with a secure random source such as `openssl rand -hex 32`, and configure it in both the Worker and Go.
+
+Go does not read `.env` files. The service manager must inject environment variables before starting the process. [regyre.env.example](../../deploy/selfhost/regyre.env.example) provides the hosted origin template.
 
 ## Worker configuration
 
-See the [Worker documentation](../../deploy/worker/README.md) for package build
-commands and artifact paths. Hosted deployment requires the following
-environment bindings.
+See the [Worker README](../../deploy/worker/README.md) for build commands and artifacts.
 
-| Binding | Value in hosted mode |
+| Binding | Value |
 | --- | --- |
-| `ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain, such as `https://<team-name>.cloudflareaccess.com` |
+| `ACCESS_TEAM_DOMAIN` | Cloudflare Access team HTTPS domain |
 | `MACHINE_AUD` | 64-character lowercase hexadecimal AUD for the Access application guarding `/mcp` |
-| `CANONICAL_ORIGIN` | Public HTTPS origin used by browsers, equal to `REGYRE_PUBLIC_ORIGIN` |
-| `ORIGIN_BASE_URL` | HTTPS origin URL whose hostname equals `REGYRE_ORIGIN_HOST` |
+| `CANONICAL_ORIGIN` | Public browser HTTPS origin, equal to `REGYRE_PUBLIC_ORIGIN` |
+| `ORIGIN_BASE_URL` | HTTPS origin whose hostname equals `REGYRE_ORIGIN_HOST` |
 | `VERSION` | Immutable Worker build identifier |
 | `ORIGIN_ACCESS_CLIENT_ID` | Client ID of the Access service token for the independent origin |
 | `ORIGIN_ACCESS_CLIENT_SECRET` | Secret for that service token |
 | `GATEWAY_SECRET` | 64-character lowercase hexadecimal value equal to `REGYRE_GATEWAY_SECRET` |
 
-`CANONICAL_ORIGIN` and `ORIGIN_BASE_URL` must use different hostnames. The agent service token for public `/mcp` and the Worker's service token for the origin are separate credentials.
+Public `/mcp` uses a separate Access service token for each agent. The Worker uses another service token to reach the Go origin. Browser, agent, and origin credentials are managed separately.
 
 ## Gateway contract
 
-| Public path | Identity checked by the gateway | Client type forwarded to Go |
+| Public path | Worker behavior | Client type forwarded to Go |
 | --- | --- | --- |
-| Bookshelf, reader, graph, and static assets | Maintainer browser sign-in | Served by the gateway |
-| `/api/session` | Go verifies login input; a secure cookie verifies an existing session | `owner` |
-| `/api/*`, excluding the session endpoint | Maintainer browser sign-in | `owner` |
-| `/mcp` | Individual agent machine credential | `agent` |
-| `/readyz` | Maintainer browser sign-in | `owner` |
+| `/`, `/books/{book}`, graph, comparison, and static assets | Serves static pages. Checks visibility before a book deep link. | Pages do not use the business proxy |
+| `/api/session` | Allows login requests and existing-session checks | `owner` |
+| Other `/api/*` reads | Proxies. Go distinguishes a maintainer session from anonymous public reads. | `owner` |
+| `/api/*` writes, deletions, and exports | Writes and exports require a maintainer session | `owner` |
+| `/mcp` | Verifies Access machine identity | `agent` |
+| `/readyz` | Requires a maintainer session | `owner` |
 
-Browser pages do not use a Cloudflare Access identity. Before serving pages or `/readyz`, the Worker checks the session with Go. Sign in at the original URL to receive a secure cookie and reopen the requested page. Use an Access machine identity policy for `/mcp` and an Access service token for the independent origin. Rotate the maintainer password in the Go environment file and restart the service to invalidate previous sessions.
+The Worker removes client-provided `X-Regyre-Gateway-Secret` and `X-Regyre-Client`, then writes both from its restricted configuration. Go checks the loopback origin Host, gateway secret, and client type. Browser writes must also carry the public Origin.
 
-Delete incoming `X-Regyre-Gateway-Secret` and `X-Regyre-Client` headers, then set them from the configured origin secret and the route's client type. Go validates the browser session before handling business API requests. Preserve the actual Origin, MCP protocol headers, and response status for dynamic traffic. Disable caching for business responses.
+The Worker forwards only the `__Host-regyre` session cookie to Go and preserves MCP protocol headers and fields needed for streaming requests. Dynamic responses disable caching.
 
-For an agent connecting to public `/mcp`, configure that address in a Streamable HTTP client with custom headers. Load the agent service token's `CF-Access-Client-Id` and `CF-Access-Client-Secret` from secure configuration and send both on initialization and subsequent requests. Browser, agent, and origin credentials are separate.
+## Sessions and visibility
+
+Anonymous browsers reach the home page and public books without a login wall. When no public book exists, the home page shows the empty bookshelf state “暂无公开史书” (No public books). Private book deep links return `404`.
+
+The maintainer selects “维护者登录” (Maintainer sign-in) and submits an email and password to `/api/session`. Success sets a 30-day secure cookie. After sign-in, every book is visible and writes, revisions, deletions, imports, exports, and handoffs are available.
+
+Changing `REGYRE_OWNER_EMAIL`, `REGYRE_OWNER_PASSWORD`, or `REGYRE_GATEWAY_SECRET` and restarting Go invalidates every existing session. To rotate one agent, replace only its Access machine credential. To rotate the origin secret, update the Worker and Go together.
+
+Every imported book is stored as `private`. After a successful import, the maintainer must open “维护史书” (Maintain book) and confirm publication separately. An MCP tool cannot replace this step.
+
+## Operations
+
+Both local and hosted services expose `GET /readyz`. A reachable database returns `{"ready":true}`, and a failed check returns `503` with `{"ready":false}`. Hosted `/readyz` also requires a maintainer session and trusted gateway headers.
+
+SQLite runs foreign-key and integrity checks after each migration. To back up SQLite, stop the application and preserve the database file and any WAL files in the same directory. PostgreSQL uses its normal backup and restore process.
+
+Database migrations run automatically at service startup. Back up the database and verify migration and restore against a separate empty database before deploying a new version.
+
+## Related documentation
+
+- [Architecture](ARCHITECTURE.en.md)
+- [HTTP and MCP API](API.en.md)
+- [Glossary](GLOSSARY.en.md)
+- [Usage guide](../../README.en.md)

@@ -2,90 +2,82 @@
 
 [English](API.en.md)
 
-本文定义当前 HTTP 与 MCP 契约。默认服务地址为 `http://127.0.0.1:8080`，实际地址取自监听配置。安装、启动和 MCP 客户端连接示例见 [README](../../README.md)。
+本文定义当前 HTTP 与 MCP 契约。本地默认地址为 `http://127.0.0.1:8080`，托管模式使用配置的公开 HTTPS 地址。安装与启动见 [README](../../README.md)。
 
-## 范围
+## 访问模式与认证
 
-HTTP API 提供书架、正文、关系图、分叉、续写和上下文读取。MCP 工具提供史书发现与创建、分支发现、分叉、上下文读取和续写，并返回可直接打开的阅读链接。
+| 调用方 | 读取范围 | 写入范围 | 认证 |
+| --- | --- | --- | --- |
+| 本地用户 | 全部史书 | 全部操作 | 回环 Host，可选同源 Origin |
+| 托管匿名访客 | 公开史书列表、正文、分支、关系图和比较 | 无 | 无 |
+| 托管维护者 | 全部史书 | 全部操作，包括公开与撤回 | `__Host-regyre` 会话 Cookie |
+| MCP Agent | 全部史书 | 工具允许的读写操作，不能切换可见性 | 托管 Worker 的机器身份和 Go 网关校验 |
 
-书、分支和事件 ID 为 UUID 字符串。调用方生成的操作 ID 和批次临时键是非空字符串。JSON 时间采用 RFC 3339，空列表返回空数组。
-
-## 本地访问与安全
-
-服务只监听回环 IP。请求的 Host 使用 `localhost` 或回环 IP。`/api/` 与 `/mcp` 的 Origin 可省略。提供时只允许单个请求头，值为 `http://` 加当前 Host。
-
-上述 Host 和 Origin 规则适用于本机模式。托管模式要求已认证的网关和对应路由的客户端类型。浏览器写入须带配置中的公开 HTTPS Origin，MCP 可省略 Origin。见 [私人托管配置](DEPLOYMENT.zh-CN.md)。
-
-POST 请求必须使用 `Content-Type: application/json`。JSON 解码拒绝未知字段和多余值。归档导入和 MCP 请求体上限为 64 MiB，其他 JSON 请求体上限为 1 MiB，应用处理超时为 5 秒。
-
-## ID 与阅读链接
-
-书、分支和事件 ID 持久稳定。正文链接采用以下形式。
-
-```text
-/books/{book}?branch={branch}&event={event}
-```
-
-关系图链接采用以下形式。
-
-```text
-/books/{book}/graph?branch={branch}&event={event}
-```
-
-比较页使用 `/books/{book}/compare?anchor={event}&left={branch}&right={branch}`。两条分支必须属于同一部书，共同前史以指定事件结束。
-
-`event` 可以指向当前分支的共享祖先。正文页遇到无效分支时会提示并打开基线，遇到不属于当前分支的事件时会提示并定位当前末尾。关系图会根据事件所属分支调整选择。
-
-MCP 的 `readerUrl` 和 `eventUrls` 指向阅读器。本机链接使用实际监听地址，托管链接使用配置的公开 HTTPS 地址。
+本地模式信任同机用户。托管模式的浏览器写请求必须来自配置的公开 HTTPS Origin。MCP 请求可以省略 Origin，提供时同样必须等于公开 Origin。
 
 ## HTTP 约定
 
-除 Markdown 下载外，API 成功响应使用 JSON。创建书、分叉和续写返回 `201 Created`。读取返回 `200 OK`。
+书、分支和事件 ID 为 UUID 字符串。操作 ID、批次键和分支名去除首尾空白后不能为空。时间为 RFC 3339，展示时间可以保存资料中的自由文本。空集合返回 `[]`。
 
-API 响应设置 `Cache-Control: no-store`。未知 JSON 字段、缺失必填字段和非法 UUID 返回 `invalid`。
+带 JSON 请求体的 `POST`、`PATCH` 和 `DELETE` 必须使用 `Content-Type: application/json`。JSON 解码拒绝未知字段、缺失必填字段和尾随值。导入与 MCP 请求体上限为 64 MiB，其他 JSON 请求上限为 1 MiB。
+
+业务 API 使用 5 秒处理超时，响应设置 `Cache-Control: no-store`。就绪检查在 2 秒内检查数据库连接。
+
+## 会话
+
+托管模式下，向 `/api/session` 发送包含 `email` 和 `password` 的 JSON `POST`。成功返回 `204 No Content`，并设置有效期为 30 天的 `__Host-regyre` Cookie。Cookie 使用 `Path=/`、`Secure`、`HttpOnly` 和 `SameSite=Lax`，不设置 Domain。
+
+`GET /api/session` 在托管模式返回 `204` 或 `401`。`DELETE /api/session` 清除当前浏览器的 Cookie 并返回 `204`。登录和退出要求浏览器写入场景所需的同源 Origin。读取会话可以省略 Origin，提供时必须与公开 Origin 相同。
+
+本地模式的 `GET /api/session` 返回 `200` 和以下对象。其他会话方法在本地模式没有登录用途。
+
+```json
+{ "mode": "local", "authenticated": true }
+```
 
 ## HTTP 路由
 
 | 方法 | 路径 | 请求 | 成功响应 |
 | --- | --- | --- | --- |
+| `GET` | `/api/session` | 无 | 本地会话对象，或托管模式 `204` |
+| `POST` | `/api/session` | `email, password` | 托管模式 `204` 并设置 Cookie |
+| `DELETE` | `/api/session` | 无 | 托管模式 `204` 并清除 Cookie |
 | `GET` | `/api/books` | 无 | `{ "books": Book[] }` |
-| `POST` | `/api/books` | `CreateBookInput` | `Book` |
+| `POST` | `/api/books` | `CreateBookInput` | `201 Book` |
 | `GET` | `/api/books/{book}` | 无 | `Book` |
 | `GET` | `/api/books/{book}/graph` | 无 | `BookGraph` |
 | `GET` | `/api/books/{book}/branches` | 无 | `{ "branches": Branch[] }` |
 | `GET` | `/api/books/{book}/branches/{branch}` | 无 | `History` |
-| `POST` | `/api/books/{book}/branches/{branch}/events` | `AppendRequest` | `AppendResult` 或 `BatchResult` |
-| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `Branch` |
 | `GET` | `/api/books/{book}/branches/{branch}/context` | 查询参数 | `BranchContext` |
-| `PATCH` | `/api/books/{book}` | `title, description, expectedRevision` | `MutationResult` |
-| `PATCH` | `/api/books/{book}/branches/{branch}` | `name, hypothesis, expectedRevision, expectedHeadId` | `MutationResult` |
-| `PATCH` | `/api/books/{book}/branches/{branch}/events/{event}` | `event: EventInput, expectedRevision, expectedHeadId, confirmedBranchIds?: string[]` | `MutationResult` |
-| `DELETE` | `/api/books/{book}/branches/{branch}` | `confirm: true, expectedRevision, expectedHeadId` | `MutationResult` |
-| `DELETE` | `/api/books/{book}` | `confirm: true, expectedRevision` | `MutationResult` |
-| `GET` | `/api/books/{book}/export` | `?format=json` / `?format=markdown` | `BookArchive` / `text/markdown` |
+| `POST` | `/api/books/{book}/branches/{branch}/events` | `AppendRequest` | `201 AppendResult` 或 `BatchResult` |
+| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `201 Branch` |
+| `PATCH` | `/api/books/{book}` | `BookEdit` | `MutationResult` |
+| `PATCH` | `/api/books/{book}/branches/{branch}` | `BranchEdit` | `MutationResult` |
+| `PATCH` | `/api/books/{book}/branches/{branch}/events/{event}` | `EventEdit` | `MutationResult` |
+| `DELETE` | `/api/books/{book}/branches/{branch}` | `DeleteBranchInput` | `MutationResult` |
+| `DELETE` | `/api/books/{book}` | `DeleteBookInput` | `MutationResult` |
+| `GET` | `/api/books/{book}/export` | `?format=json` 或 `markdown` | `BookArchive` 或 `text/markdown` |
 | `POST` | `/api/books/import` | `BookArchive` | `201 { book, readerUrl }` |
 | `GET` | `/readyz` | 无 | `{ "ready": true }` |
-| `GET` | `/`, `/books/{book}`, `/books/{book}/graph`, `/books/{book}/compare` | 无 | 前端页面 |
 
-`GET /readyz` 在 2 秒内检查数据库连接。检查失败时返回 `503` 和 `{ "ready": false }`。
+本地模式还提供 `/`、`/books/{book}`、`/books/{book}/graph` 和 `/books/{book}/compare` 的静态页面。托管模式由 Worker 提供这些页面。
 
 ## 类型
 
 ```text
-MutationResult { revision: number, confirmationRequired: boolean, affectedBranches: Branch[] }
-
-BookArchive {
-  formatVersion: "regyre.book.v1"
-  book: { id, title, description, baselineBranchId: string, visibility?: "private" | "public" }
-  branches: Branch[]
-  events: Event[]
-  causalEdges: CausalEdge[]
+MutationResult {
+  revision: number
+  confirmationRequired: boolean
+  affectedBranches: Branch[]
 }
 
 Book {
   revision: number
   id, title, description, updatedAt, baselineBranchId: string
-  latestAppend: { branchId, branchName, eventId, eventTitle: string } | null
+  visibility: "private" | "public"
+  latestAppend: {
+    branchId, branchName, eventId, eventTitle: string
+  } | null
 }
 
 Branch {
@@ -108,7 +100,9 @@ CausalEdge {
   sourceEventId, targetEventId, explanation: string
 }
 
-BranchHypothesis { branchId, branchName, forkEventId, hypothesis: string }
+BranchHypothesis {
+  branchId, branchName, forkEventId, hypothesis: string
+}
 
 History {
   revision: number
@@ -131,20 +125,18 @@ BranchContext {
   selectedEvent?: Event
 }
 
-GraphEdge { sourceEventId, targetEventId: string }
-
 BookGraph {
   book: Book
   branches: Branch[]
   events: Event[]
-  predecessors: GraphEdge[]
+  predecessors: { sourceEventId, targetEventId: string }[]
   causality: CausalEdge[]
 }
 ```
 
-当前事件 `kind` 取值为 `baseline` 或 `speculation`。基线上写入的事件使用 `baseline`，分叉分支上写入的事件使用 `speculation`。
+`event.kind` 取值为 `baseline` 或 `speculation`。基线分支写入的事件使用 `baseline`，子分支写入的事件使用 `speculation`。共享事件保留首次写入分支和原类型。
 
-输入和写入结果类型如下。
+输入与写入结果如下。
 
 ```text
 CreateBookInput { title: string, description?: string }
@@ -173,113 +165,176 @@ AppendRequest {
   causality?: CausalInput[]
 }
 
-AppendResult { event: Event, headEventId: string }
+BookEdit {
+  title, description: string
+  visibility?: "private" | "public"
+  expectedRevision: number
+}
 
-BatchResult {
+BranchEdit {
+  name, hypothesis: string
+  expectedRevision: number
+  expectedHeadId: string | null
+}
+
+EventEdit {
+  event: EventInput
+  expectedRevision: number
+  expectedHeadId: string | null
+  confirmedBranchIds?: string[]
+}
+
+DeleteBranchInput {
+  confirm: true
+  expectedRevision: number
+  expectedHeadId: string | null
+}
+
+DeleteBookInput { confirm: true, expectedRevision: number }
+
+BookArchive {
+  formatVersion: "regyre.book.v1"
+  book: {
+    id, title, description, baselineBranchId: string
+    visibility?: "private" | "public"
+  }
+  branches: Branch[]
   events: Event[]
-  eventIds: { [key: string]: string }
-  headEventId: string
-  causality: CausalEdge[]
+  causalEdges: CausalEdge[]
 }
 ```
 
-单条续写发送 `event`，`events` 必须缺省，`causality` 必须为空。批量续写发送 `events`，并可附 `causality`。`expectedHeadId` 必须存在，空分支使用 `null`。
+单条续写提供 `event`，省略 `events`，且不提供因果边。批量续写提供 1 至 100 个 `events`，可以附带 `causality`。空分支的 `expectedHeadId` 为 `null`。
+
+## 修订与冲突
+
+全书修订版本从 1 开始。修改史书、分支或事件以及删除分支会推进版本。追加和分叉不推进版本。
+
+修改共享事件时，首次请求返回 `confirmationRequired: true`、当前 `revision` 和完整 `affectedBranches`，此时不写入。调用方核对后，将同一集合的分支 ID 作为 `confirmedBranchIds` 重提。集合变化时服务端再次返回确认结果。
+
+冲突响应包含当前修订版本和当前末尾。客户端应保留草稿，重新读取后再提交。相同操作 ID 和相同载荷的重试返回首次结果，相同操作 ID 搭配不同载荷返回 `409 conflict`。
+
+基线分支不能设置假设或删除。子分支必须保留非空假设。存在子分支或其他依赖时不能删除父分支。删除史书会级联清理分支、事件、来源、因果边和操作记录。
+
+## 可见性与匿名只读
+
+史书 `visibility` 默认为 `private`。维护者通过 `PATCH /api/books/{book}` 切换为 `public` 或撤回为 `private`。
+
+托管匿名访客的 `GET /api/books` 只返回公开史书。匿名访客可以读取公开史书的详情、分支、正文、上下文、关系图和比较数据。
+
+匿名访客访问私密史书、缺失史书或对应深链时得到相同的 `404 not_found`。匿名写请求、修订、删除、分叉、导入和导出得到 `401 unauthorized`。网关 Host、Origin 或客户端类型不匹配时得到 `403 forbidden`。
+
+本地模式没有匿名只读边界，所有史书都可见且可写。
 
 ## 续写语义
 
-续写时将读取结果的 `revision` 作为 `expectedRevision`，并传入同一次读取的分支末尾。整本书共用修订版本，修改史书、分支或事件以及删除分支都会推进版本。追加事件只改变目标分支的末尾，不推进修订版本。冲突时按 `currentRevision` 和 `currentHeadId` 重新读取，核对变化后再决定是否提交。
+续写使用同一次读取返回的 `revision` 和分支末尾。应用在同一事务内比较这两个值，然后写入全部事件、来源、因果边、新末尾和操作结果。
 
-`operationId` 在分支内唯一。相同操作 ID 与相同载荷的重试返回首次结果。相同操作 ID 搭配不同载荷返回冲突。
+来源 URL 可以省略。提供时必须使用带主机名的 `http` 或 `https` URL。标题、正文、来源标签、操作 ID 和因果解释去除首尾空白后不能为空。
 
-批量续写接受 1 至 100 个事件，事件 `key` 在批次内唯一。标题、正文、来源标签、操作 ID 和因果解释去除首尾空白后不得为空。
+批次 `key` 在批次内唯一。因果来源使用快照中可见的 `eventId` 或本批更早的 `key`。`targetKey` 必须指向本批事件。应用拒绝跨书来源、快照外来源、自环、反向依赖和重复因果边。
 
-来源 URL 可以省略。提供时必须使用带主机名的 `http` 或 `https` URL。
-
-因果来源使用可见事件 `eventId` 或更早的批次 `key`。`targetKey` 必须指向本批事件。应用拒绝跨书、兄弟分支独有来源、自环、反向依赖和重复因果。
-
-整批写入、因果边、末尾推进和操作记录在同一事务中完成。失败时全部回滚。
+整批失败时全部回滚。成功结果包含稳定事件 ID、新末尾和实际写入的因果边。
 
 ## 上下文分页
 
-`GET /api/books/{book}/branches/{branch}/context` 支持以下查询参数。
+`GET /api/books/{book}/branches/{branch}/context` 接受以下查询参数。
 
 | 参数 | 规则 |
 | --- | --- |
 | `snapshotHeadId` | 可选。必须是当前分支可见历史中的事件。省略时固定到当前末尾。 |
-| `expectedRevision` | 续页必填，使用第一页的 `revision`。修订后需从第一页重读。 |
-| `afterEventId` | 可选。必须是快照中的事件。提供该参数时必须同时提供 `snapshotHeadId`。 |
+| `expectedRevision` | 使用游标时必填。值为第一页返回的 `revision`。 |
+| `afterEventId` | 可选。必须是快照中的事件，并与 `snapshotHeadId` 同时提供。 |
 | `eventId` | 可选。返回可见事件详情到 `selectedEvent`。 |
-| `limit` | 可选。取值为 1 至 200，省略时为 50。 |
+| `limit` | 可选。取值为 1 至 200，默认 50。 |
 
-分页从根向末尾返回事件。响应中的 `nextAfterEventId` 是下一页游标。没有下一页时该字段为 `null`。
+事件按根到末尾返回。`nextAfterEventId` 是下一页游标，没有下一页时为 `null`。响应中的分支末尾和谱系末端固定到 `snapshotHeadId`。
 
-响应中的 `branch.headEventId` 和 `lineage` 末端固定到 `snapshotHeadId`。分页因果边只包含本页或 `selectedEvent` 的目标，来源可以是快照中任一可见事件。
+`lineage` 记录从基线到当前分支的谱系。`activeHypotheses` 列出分叉点位于快照内的假设。正文接口返回同一组生效假设，并以当前末尾为准。
 
-`lineage` 记录分支的创建来源。`activeHypotheses` 按分支创建顺序列出分叉点在可见历史中的假设，覆盖整个快照。分叉点在快照之外时，`branch` 和 `lineage` 中对应的 `hypothesis` 为空字符串。正文接口也返回 `activeHypotheses`，以当前末尾为准。
+## 导入与导出
 
-## 修订与归档
+`GET /api/books/{book}/export?format=json` 返回原始 `BookArchive`。`format=markdown` 返回 UTF-8 `text/markdown`。
 
-MCP 的 `update_book`、`update_branch`、`update_event`、`delete_branch` 和 `delete_book` 使用对应 HTTP 请求体的字段，并用 `bookId`、`branchId` 和 `eventId` 表示路径中的标识。基线不能设置假设或删除，有子分支的分支必须保留。
+`POST /api/books/import` 接受原始 `BookArchive`。导入校验格式版本、字段、UUID、引用、唯一基线、前驱无环、因果无环、分支末尾和可见性。任一错误都会回滚整次导入。
 
-共享事件的首次修订返回 `confirmationRequired: true`，此时没有写入。核对 `affectedBranches`，确认后把全部受影响分支 ID 作为 `confirmedBranchIds` 随原请求重提。范围变化时需再次确认。
+导入会为书、分支和事件分配新 ID，并重映射全部引用。响应返回新书和相对阅读链接。归档中的 `visibility` 可以是 `private` 或 `public`，导入后的新书始终为 `private`。
 
-`export_book` 接受 `bookId` 和 `format`，返回 `{ archive }` 或 `{ markdown }`。`import_book` 接受 `{ archive }`，返回 `{ book, readerUrl }`。导入会重新分配书、分支和事件 ID，并重映射全部引用。新书始终私密，非法引用和环会导致整次导入失败。
+## 阅读链接
 
-## HTTP 错误
+正文链接使用 `/books/{book}?branch={branch}&event={event}`。关系图使用 `/books/{book}/graph?branch={branch}&event={event}`。比较页使用 `/books/{book}/compare?anchor={event}&left={branch}&right={branch}`。
 
-错误响应采用以下结构。
+正文页遇到不存在的分支时打开基线，并显示提示。事件不属于当前分支时定位当前末尾。关系图根据事件所属分支调整选择。
+
+托管 Worker 在返回史书页面之前检查该书对当前访问者是否可见。私密书或缺失书的深链返回 `404` 页面响应，前端随后显示未找到状态。
+
+## 错误
+
+HTTP 错误采用以下结构。
 
 ```json
 {
   "code": "conflict",
   "error": "branch head conflict",
-  "currentHeadId": "uuid-or-null",
-  "currentRevision": 2
+  "currentRevision": 2,
+  "currentHeadId": "uuid-or-null"
 }
 ```
 
 | 状态 | `code` | 条件 |
 | --- | --- | --- |
-| `400` | `invalid` | JSON、字段、UUID、数量或分页参数无效。 |
-| `401` | `unauthorized` | 回源认证、维护者账密或浏览器会话无效。 |
-| `403` | `forbidden` | Host、Origin 或托管客户端类型不符合要求。本机模式的无效 Host 返回纯文本。 |
-| `404` | `not_found` | 书、分支或事件不存在。 |
-| `409` | `conflict` | 预期末尾或操作载荷冲突。`currentHeadId` 给出当前末尾。 |
-| `415` | `invalid` | POST 未使用 `application/json`。 |
+| `400` | `invalid` | JSON、字段、UUID、数量、归档或分页参数无效。 |
+| `401` | `unauthorized` | 维护者会话、账密或回源认证无效，或匿名请求尝试写入。 |
+| `403` | `forbidden` | Host、Origin、网关客户端类型或访问来源不允许。 |
+| `404` | `not_found` | 史书、分支或事件不存在，或匿名请求读取私密史书。 |
+| `409` | `conflict` | 修订版本、分支末尾、操作载荷或删除依赖冲突。 |
+| `415` | `invalid` | JSON 请求体未使用 `application/json`。 |
 | `422` | `outside_history` | 引用不在请求可见的历史或快照中。 |
 | `503` | `unavailable` | 服务或数据库暂时不可用。 |
 
-## 托管浏览器会话
+## MCP 传输
 
-向 `/api/session` 发送含 `email` 和 `password` 的 JSON POST 请求。验证成功返回 204 并设置有效期为 30 天的 `__Host-regyre` Cookie。GET 检查当前会话，成功返回 204。DELETE 清除当前浏览器的 Cookie。写入请求需要同源 Origin。
+MCP 使用 Streamable HTTP 和 JSON 响应，路径为 `/mcp`。请求体上限为 64 MiB，工具调用超时为 5 秒，服务端会话超时为 15 分钟。
 
-## MCP 传输与会话
+MCP 会话是临时的。客户端断开或会话超时后，新会话重新发现工具。书、分支、事件和追加操作保存在 SQLite 或 PostgreSQL。
 
-MCP 端点使用 Streamable HTTP 和 JSON 响应，路径为 `/mcp`。请求体上限为 64 MiB，工具调用超时为 5 秒，会话超时为 15 分钟。
-
-MCP 会话是临时的。客户端断开或会话超时后，新会话重新发现工具。书、分支和事件状态保存在 PostgreSQL。
+MCP 返回绝对阅读链接。本地链接使用实际监听地址，托管链接使用 `REGYRE_PUBLIC_ORIGIN`。
 
 ## MCP 工具
 
 | 工具 | 输入 | 输出 |
 | --- | --- | --- |
 | `list_books` | 无 | `{ books: Array<Book & { readerUrl }> }` |
-| `create_book` | `title`、可选 `description` | `{ book: Book, readerUrl }` |
+| `create_book` | `title`、可选 `description` | `{ book, readerUrl }` |
 | `list_branches` | `bookId` | `{ branches: Branch[] }` |
-| `fork_branch` | `bookId`、`parentBranchId`、`eventId`、`name`、`hypothesis` | `{ branch: Branch, readerUrl }` |
-| `read_context` | `bookId`、`branchId` 及上下文分页参数 | `BranchContext & { readerUrl }` |
-| `append_events` | `bookId`、`branchId`、`operationId`、`expectedRevision`、`expectedHeadId`、`events`、可选 `causality` | `BatchResult & { readerUrl, eventUrls }` |
+| `fork_branch` | `bookId, parentBranchId, eventId, name, hypothesis` | `{ branch, readerUrl }` |
+| `read_context` | `bookId, branchId` 及分页参数 | `BranchContext & { readerUrl }` |
+| `append_events` | `bookId, branchId, operationId, expectedRevision, expectedHeadId, events, causality?` | `BatchResult & { readerUrl, eventUrls }` |
+| `update_book` | `bookId, title, description, expectedRevision` | `MutationResult` |
+| `update_branch` | `bookId, branchId, name, hypothesis, expectedRevision, expectedHeadId` | `MutationResult` |
+| `update_event` | `bookId, branchId, eventId, event, expectedRevision, expectedHeadId, confirmedBranchIds?` | `MutationResult` |
+| `delete_branch` | `bookId, branchId, confirm, expectedRevision, expectedHeadId` | `MutationResult` |
+| `delete_book` | `bookId, confirm, expectedRevision` | `MutationResult` |
+| `export_book` | `bookId, format` | `{ archive }` 或 `{ markdown }` |
+| `import_book` | `archive` | `{ book, readerUrl }` |
 
-`read_context` 的 `readerUrl` 指向 `selectedEvent`。未选择事件时指向快照末尾。`append_events` 的 `readerUrl` 指向新末尾，`eventUrls` 以事件 ID 为键。
+`read_context` 的 `readerUrl` 指向 `selectedEvent`，未选择事件时指向快照末尾。`append_events` 的 `readerUrl` 指向新末尾，`eventUrls` 以事件 ID 为键。
+
+## MCP 可见性约束
+
+`update_book` 的输入 schema 不包含 `visibility`。Agent 可以修改标题和介绍，但不能公开或撤回史书。传入未声明的 `visibility` 字段会得到 `invalid`。
+
+`import_book` 可以读取归档中的 `visibility`，但新书始终以 `private` 创建。Agent 不能通过导入代替维护者确认公开。
 
 ## MCP 错误
 
-应用错误作为工具结果返回，并设置 `isError: true`。文本内容和结构化内容都包含 `{ code, error }`。冲突结果还包含 `currentHeadId`，空分支冲突时为 `null`。
+应用错误作为工具结果返回，并设置 `isError: true`。文本内容和结构化内容都包含 `{ code, error }`。冲突还包含 `currentRevision` 和 `currentHeadId`。
 
-MCP 错误代码与 HTTP 应用错误一致，包括 `invalid`、`not_found`、`outside_history`、`conflict` 和 `unavailable`。工具参数结构校验失败也返回 `invalid`。
+错误代码包括 `invalid`、`not_found`、`outside_history`、`conflict` 和 `unavailable`。工具参数结构校验失败也返回 `invalid`。
 
 ## 相关文档
 
 - [架构](ARCHITECTURE.zh-CN.md)
+- [部署](DEPLOYMENT.zh-CN.md)
 - [术语表](GLOSSARY.zh-CN.md)
 - [使用说明](../../README.md)
