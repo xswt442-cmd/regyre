@@ -33,13 +33,11 @@
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--graph-line-strong);
-  background:
-    linear-gradient(
-      90deg,
-      var(--graph-wash, transparent),
-      transparent 32%
-    ),
-    var(--graph-paper);
+  background: linear-gradient(
+    90deg,
+    var(--graph-wash, transparent),
+    transparent 32%
+  );
   cursor: grab;
   scrollbar-color: var(--graph-line-strong) var(--graph-paper);
   touch-action: pan-x pan-y;
@@ -193,8 +191,7 @@ html.motion-flow .graph-edge--causal-focused:not(.graph-edge--dimmed) {
   transition:
     transform var(--motion-duration) var(--motion-ease),
     opacity var(--motion-duration) var(--motion-ease),
-    border-color var(--motion-duration) var(--motion-ease),
-    background-color var(--motion-duration) var(--motion-ease);
+    border-color var(--motion-duration) var(--motion-ease);
 }
 
 .graph-node--dimmed {
@@ -224,7 +221,8 @@ html.motion-flow .graph-edge--causal-focused:not(.graph-edge--dimmed) {
     0 3px 0 color-mix(in srgb, var(--accent-primary-deep) 10%, transparent);
 }
 
-.graph-node--selected {
+.graph-node--selected,
+html.surface-halo .graph-node--selected {
   z-index: 3;
   border-color: var(--graph-brass-deep);
   background: var(--bg-tint);
@@ -239,7 +237,7 @@ html.motion-flow .graph-edge--causal-focused:not(.graph-edge--dimmed) {
   border-top-width: 4px;
 }
 
-html.surface-halo .graph-node--fork-anchor {
+html.surface-halo .graph-node--fork-anchor:not(.graph-node--selected) {
   box-shadow:
     0 0 0 2px color-mix(in srgb, var(--accent-secondary) 18%, transparent),
     0 0 18px color-mix(in srgb, var(--accent-secondary) 16%, transparent);

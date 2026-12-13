@@ -14,10 +14,10 @@ func (s *Service) Append(
 	bookID, branchID string,
 	input AppendInput,
 ) (AppendResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return AppendResult{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return AppendResult{}, err
 	}
 	payload, err := json.Marshal(input)
@@ -51,10 +51,10 @@ func (s *Service) AppendBatch(
 	bookID, branchID string,
 	input BatchInput,
 ) (BatchResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return BatchResult{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return BatchResult{}, err
 	}
 	payload, err := json.Marshal(input)

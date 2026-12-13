@@ -38,11 +38,11 @@ reviews:
         append and fork ordering, idempotency, concurrency, transaction
         boundaries, conflict behavior, and pagination. HTTP and MCP must use
         the same application-layer rules.
-    - path: "internal/postgres/**"
+    - path: "internal/store/**"
       instructions: >-
         Check migrations for fresh-database and upgrade paths, constraints,
-        unique indexes, concurrent access, transaction isolation, and
-        preservation of stable event and branch IDs.
+        unique indexes, concurrent access, transaction isolation, SQLite and
+        PostgreSQL parity, and preservation of stable event and branch IDs.
     - path: "internal/httpapi/**"
       instructions: >-
         Check HTTP behavior against the shared application rules, including

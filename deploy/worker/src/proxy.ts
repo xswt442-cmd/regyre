@@ -76,6 +76,7 @@ export async function proxyRequest(
   config: RuntimeConfig,
   identity: AccessIdentity,
   fetchOrigin: OriginFetcher,
+  authorizeRedirect?: (nextUrl: URL, nextMethod: string) => Promise<Response | null>,
 ): Promise<Response> {
   const publicUrl = new URL(request.url);
   const target = new URL(config.originBaseUrl);
@@ -135,6 +136,14 @@ export async function proxyRequest(
           config.originBaseUrl,
           config.version,
         );
+      }
+
+      if (authorizeRedirect !== undefined) {
+        const denied = await authorizeRedirect(next, nextMethod);
+        if (denied !== null) {
+          await upstream.body?.cancel();
+          return denied;
+        }
       }
 
       await upstream.body?.cancel();

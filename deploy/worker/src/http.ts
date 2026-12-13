@@ -70,6 +70,22 @@ export function emptyResponse(status: number, version?: string): Response {
   return new Response(null, { status, headers });
 }
 
+export const spaCspScriptHash =
+  "'sha256-XUyItx0yfeGtO8CjiyjfhrPlvTbJs2x0wG0zaibrM+0='";
+
+export const spaContentSecurityPolicy = [
+  "default-src 'self'",
+  `script-src 'self' ${spaCspScriptHash}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "form-action 'self'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join("; ");
+
 export function sanitizeResponse(
   upstream: Response,
   currentUrl: URL,
@@ -111,6 +127,16 @@ export function sanitizeResponse(
     headers.append("Set-Cookie", cookie);
   }
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set(
+    "Permissions-Policy",
+    "camera=(), geolocation=(), microphone=()",
+  );
+  const contentType = headers.get("Content-Type")?.toLowerCase() ?? "";
+  if (contentType.startsWith("text/html") || contentType.includes("text/html;")) {
+    headers.set("Content-Security-Policy", spaContentSecurityPolicy);
+  }
   headers.set("X-Regyre-Worker-Version", version);
 
   return new Response(upstream.body, {
@@ -175,5 +201,12 @@ function noStoreHeaders(): Headers {
   const headers = new Headers();
   headers.set("Cache-Control", "no-store");
   headers.set("Pragma", "no-cache");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "no-referrer");
+  headers.set(
+    "Permissions-Policy",
+    "camera=(), geolocation=(), microphone=()",
+  );
   return headers;
 }

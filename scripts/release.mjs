@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { checksums, targets, version } from "./assets.mjs";
@@ -13,7 +14,12 @@ for (const dir of ["web", "deploy/worker"]) {
   assert.equal(lock.version, version);
   assert.equal(lock.packages[""].version, version);
 }
-assert.ok(read("internal/mcpapi/server.go").includes(`"${version}"`), "MCP version mismatch");
+const mcpVersionPattern = new RegExp(`Version:\\s*"${version.replaceAll(".", "\\.")}"`);
+assert.match(read("internal/mcpapi/server.go"), mcpVersionPattern, "MCP version mismatch");
+const inlineScriptMatch = read("web/index.html").match(/<script>([\s\S]*?)<\/script>/);
+assert.ok(inlineScriptMatch, "Missing inline FOUC script in web/index.html");
+const inlineScriptHash = createHash("sha256").update(inlineScriptMatch[1], "utf8").digest("base64");
+assert.ok(read("deploy/worker/src/http.ts").includes(`'sha256-${inlineScriptHash}'`), "Worker CSP inline script SHA-256 mismatch");
 const files = ["README.md", "README.en.md", "AGENTS.md"];
 for (const dir of ["docs/development", ".github", "deploy/selfhost", "deploy/worker"]) {
   for (const file of readdirSync(dir).filter(file => file.endsWith(".md"))) {

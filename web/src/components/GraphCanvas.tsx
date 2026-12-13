@@ -23,7 +23,7 @@ const MIN_ZOOM = 0.005;
 const MAX_ZOOM = 2.5;
 const ZOOM_STEP = 1.2;
 const VIEWPORT_MARGIN = 48;
-const LANE_LABEL_HEIGHT = 18;
+const LANE_LABEL_HEIGHT = 22;
 
 export interface GraphCanvasHandle {
   zoomBy(factor: number): void;

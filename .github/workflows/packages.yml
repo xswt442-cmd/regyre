@@ -27,7 +27,12 @@ jobs:
         shell: bash
         run: |
           (cd dist && sha256sum --check SHA256SUMS)
-          node scripts/smoke.mjs dist/regyre-v*-${{ matrix.target }}-amd64*
+          ext=""
+          if [ "${{ matrix.target }}" = "windows" ]; then ext=".exe"; fi
+          shopt -s nullglob
+          bins=(dist/regyre-v*-${{ matrix.target }}-amd64${ext})
+          test "${#bins[@]}" -eq 1
+          node scripts/smoke.mjs "${bins[0]}"
       - uses: actions/upload-artifact@v7
         with:
           name: regyre-${{ matrix.target }}

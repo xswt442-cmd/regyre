@@ -878,6 +878,7 @@ export default function GraphPage({
               </button>
             </div>
             <AgentHandoff
+              defaultOpen
               bookId={bookId}
               bookTitle={graphTitle}
               branch={activeBranch}
@@ -929,7 +930,7 @@ export default function GraphPage({
                 className="text-button"
                 href={bookPath(bookId, activeBranch?.id)}
               >
-                返回正文开始记录
+                {canWrite ? "返回正文开始记录" : "返回正文"}
               </AppLink>
             </div>
           )}
@@ -1100,14 +1101,7 @@ export default function GraphPage({
                   </section>
                 )}
 
-                <div
-                  className="graph-detail__actions"
-                  style={{
-                    flexDirection: "row",
-                    flexWrap: "nowrap",
-                    overflowX: "auto",
-                  }}
-                >
+                <div className="graph-detail__actions">
                   {canWrite && (
                     <button
                       ref={forkButtonRef}
@@ -1116,7 +1110,6 @@ export default function GraphPage({
                       onClick={() => setForkOpen((current) => !current)}
                       aria-expanded={forkOpen}
                       aria-controls={`graph-fork-${selectedEvent.id}`}
-                      style={{ flex: "0 0 auto" }}
                     >
                       从此事件分叉
                     </button>
@@ -1131,7 +1124,6 @@ export default function GraphPage({
                         compareBranches[1],
                       )}
                       aria-label={`比较《${eventTitle(selectedEvent)}》之后的两个分支`}
-                      style={{ flex: "0 0 auto" }}
                     >
                       比较后续
                     </AppLink>
@@ -1143,7 +1135,6 @@ export default function GraphPage({
                       activeBranch?.id,
                       selectedEvent.id,
                     )}
-                    style={{ flex: "0 0 auto" }}
                   >
                     在正文中阅读
                   </AppLink>

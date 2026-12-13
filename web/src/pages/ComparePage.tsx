@@ -508,6 +508,7 @@ export default function ComparePage({
   leftId,
   rightId,
 }: ComparePageProps) {
+  const { canWrite } = useSession();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [requestKey, setRequestKey] = useState(0);
   const [state, setState] = useState<GraphState>({ status: "loading" });
@@ -631,7 +632,9 @@ export default function ComparePage({
               : `起点 ${anchorId} 之后目前只有一个可比分支。`}
           </p>
           <p className="state-panel__hint">
-            先到起点创建另一条分支，再回到这里比较两侧。
+            {canWrite
+              ? "先到起点创建另一条分支，再回到这里比较两侧。"
+              : "这条记录之后还没有可比较的第二条分支。"}
           </p>
           <div className="state-panel__actions">
             <AppLink
@@ -642,7 +645,7 @@ export default function ComparePage({
                 anchorId,
               )}
             >
-              到起点创建分支
+              {canWrite ? "到起点创建分支" : "回到起点"}
             </AppLink>
             <AppLink
               className="button button--secondary"

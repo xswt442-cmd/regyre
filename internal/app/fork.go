@@ -37,10 +37,10 @@ func (s *Service) Fork(
 	bookID, parentBranchID string,
 	input ForkInput,
 ) (Branch, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return Branch{}, err
 	}
-	if err := validateUUID("parentBranchId", parentBranchID); err != nil {
+	if err := canonicalizeUUID("parentBranchId", &parentBranchID); err != nil {
 		return Branch{}, err
 	}
 	input, err := normalizeForkInput(input)

@@ -24,7 +24,7 @@ func scopeHypotheses(lineage []Branch, visible map[string]struct{}) []BranchHypo
 }
 
 func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return nil, err
 	}
 
@@ -44,10 +44,10 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 }
 
 func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (History, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return History{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return History{}, err
 	}
 

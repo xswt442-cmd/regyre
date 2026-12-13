@@ -41,6 +41,23 @@ The service applies pending database migrations before it starts listening.
 The Go process does not parse the environment file, so a service manager must
 inject the values when it starts the process.
 
+## Local container stack
+
+[`Dockerfile`](Dockerfile) and [`compose.yaml`](compose.yaml) run the local
+PostgreSQL 17 stack in containers:
+
+```sh
+docker compose -f deploy/selfhost/compose.yaml up --build
+```
+
+- `REGYRE_PORT` (default `8080`) controls the host port published on
+  `127.0.0.1:${REGYRE_PORT:-8080}`.
+- Inside the app container, `Dockerfile` passes `--container` so Go listens on
+  `0.0.0.0:${REGYRE_PORT:-8080}` on the private Compose network while keeping
+  the published host port restricted to loopback (`127.0.0.1`). `--container` is
+  valid only in local mode with `DATABASE_URL` and must not be exposed directly
+  on public interfaces.
+
 For the Worker, set `CANONICAL_ORIGIN` to the value of
 `REGYRE_PUBLIC_ORIGIN` and `ORIGIN_BASE_URL` to
 `https://<REGYRE_ORIGIN_HOST>`. Its `GATEWAY_SECRET` must match

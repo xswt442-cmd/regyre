@@ -93,7 +93,7 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 }
 
 func (s *Service) GetBook(ctx context.Context, bookID string) (Book, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return Book{}, err
 	}
 	var book Book

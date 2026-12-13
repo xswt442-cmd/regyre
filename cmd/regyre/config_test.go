@@ -235,6 +235,37 @@ func TestLoadServerConfigAcceptsTwentyCharacterOwnerPassword(t *testing.T) {
 	}
 }
 
+func TestLoadServerConfigWithFlagsContainerAndAddrOverride(t *testing.T) {
+	clearServerConfigEnvironment(t)
+	t.Setenv("REGYRE_ADDR", "0.0.0.0:8080")
+	config, err := loadServerConfigWithOptions(true)
+	if err != nil {
+		t.Fatalf("loadServerConfigWithOptions(true) error = %v", err)
+	}
+	if config.Addr != "0.0.0.0:8080" {
+		t.Fatalf("config.Addr = %q, want 0.0.0.0:8080", config.Addr)
+	}
+
+	// --addr must override an invalid REGYRE_ADDR environment value.
+	t.Setenv("REGYRE_ADDR", "invalid-host:8080")
+	config, err = loadServerConfigWithFlags(false, "[::1]:8090")
+	if err != nil {
+		t.Fatalf("loadServerConfigWithFlags override error = %v", err)
+	}
+	if config.Addr != "[::1]:8090" {
+		t.Fatalf("config.Addr = %q, want [::1]:8090", config.Addr)
+	}
+}
+
+func TestRunMigrateDBOverridesDatabaseURL(t *testing.T) {
+	clearServerConfigEnvironment(t)
+	t.Setenv("DATABASE_URL", "postgres://invalid-user@127.0.0.1:1/never_connected?sslmode=disable")
+	dbPath := t.TempDir() + "/cli-override.db"
+	if err := run(t.Context(), []string{"migrate", "--db", dbPath}); err != nil {
+		t.Fatalf("run(migrate --db) failed when DATABASE_URL is set: %v", err)
+	}
+}
+
 func setValidHostedEnvironment(t *testing.T) {
 	t.Helper()
 	clearServerConfigEnvironment(t)

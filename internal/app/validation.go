@@ -20,6 +20,15 @@ func validateUUID(field, value string) error {
 	return nil
 }
 
+func canonicalizeUUID(field string, value *string) error {
+	normalized, err := canonicalUUID(*value)
+	if err != nil {
+		return fmt.Errorf("%w: %s must be a UUID", ErrInvalid, field)
+	}
+	*value = normalized
+	return nil
+}
+
 func canonicalUUID(value string) (string, error) {
 	parsed, err := uuid.Parse(value)
 	if err != nil {
@@ -176,7 +185,7 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 		}
 		if source.URL != "" {
 			parsed, err := url.Parse(source.URL)
-			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 				return EventInput{}, fmt.Errorf("%w: source URL must use http or https", ErrInvalid)
 			}
 		}

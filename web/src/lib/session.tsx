@@ -1,6 +1,7 @@
 import {
   createContext,
   type FormEvent,
+  type MouseEvent,
   type ReactNode,
   useContext,
   useEffect,
@@ -8,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { clearAllLastLocations } from "./routing";
 
 export type AppMode = "local" | "hosted";
 
@@ -83,6 +85,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setError("退出失败，请重新检查会话。");
         return;
       }
+      clearAllLastLocations();
       setState({ mode: "hosted", authenticated: false });
     } catch (cause) {
       if (!(cause instanceof TypeError)) throw cause;
@@ -92,13 +95,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   if (error) {
     return (
-      <main className="state-panel" role="alert">
-        <p>{error}</p>
-        <button type="button" className="button" onClick={refresh}>重试</button>
+      <main className="page" id="main-content">
+        <section className="state-panel state-panel--error" role="alert">
+          <p>{error}</p>
+          <div className="state-panel__actions">
+            <button type="button" className="button button--primary" onClick={refresh}>重试</button>
+          </div>
+        </section>
       </main>
     );
   }
-  if (!state) return <main role="status">正在确认会话…</main>;
+  if (!state) {
+    return (
+      <main className="page" id="main-content">
+        <section className="state-panel" role="status">
+          <p>正在确认会话…</p>
+        </section>
+      </main>
+    );
+  }
   return (
     <SessionContext.Provider
       value={{ ...state, canWrite: state.authenticated, openLogin: () => setLoginOpen(true), logout }}
@@ -124,19 +139,89 @@ interface OwnerLoginDialogProps {
 
 function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
   const baseId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [emailInvalid, setEmailInvalid] = useState(false);
+  const [passwordInvalid, setPasswordInvalid] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     emailRef.current?.focus();
+    return () => {
+      previousFocusRef.current?.focus();
+    };
   }, []);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        if (!submitting) {
+          event.preventDefault();
+          onClose();
+        }
+        return;
+      }
+      if (event.key !== "Tab" || !dialogRef.current) {
+        return;
+      }
+      const focusable = Array.from(
+        dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [href], select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose, submitting]);
+
+  function handleBackdropClick(event: MouseEvent<HTMLDivElement>) {
+    if (event.target === event.currentTarget && !submitting) {
+      onClose();
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) {
+      return;
+    }
+    const trimmedEmail = email.trim();
+    const missingEmail = trimmedEmail.length === 0;
+    const missingPassword = password.length === 0;
+    setEmailInvalid(missingEmail);
+    setPasswordInvalid(missingPassword);
+    if (missingEmail || missingPassword) {
+      setErrorMessage("请输入维护者邮箱和密码。");
+      if (missingEmail) {
+        emailRef.current?.focus();
+      } else {
+        passwordRef.current?.focus();
+      }
       return;
     }
     setSubmitting(true);
@@ -146,7 +231,7 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({ email: trimmedEmail, password }),
       });
       if (response.status === 204) {
         onLoggedIn();
@@ -154,6 +239,10 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
       }
       if (response.status === 401) {
         setErrorMessage("邮箱或密码不正确。");
+        return;
+      }
+      if (response.status === 429) {
+        setErrorMessage("登录尝试过多，请稍后再试。");
         return;
       }
       setErrorMessage(`登录失败（HTTP ${response.status}）。`);
@@ -170,8 +259,15 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={`${baseId}-title`}
+      onClick={handleBackdropClick}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !submitting) {
+          event.preventDefault();
+          onClose();
+        }
+      }}
     >
-      <div className="login-dialog">
+      <div className="login-dialog" ref={dialogRef}>
         <header className="login-dialog__header">
           <h2 id={`${baseId}-title`}>维护者登录</h2>
           <button
@@ -193,7 +289,11 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
               type="email"
               autoComplete="username"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              aria-invalid={emailInvalid || undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (emailInvalid && e.target.value.trim()) setEmailInvalid(false);
+              }}
               disabled={submitting}
               required
             />
@@ -201,12 +301,17 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
           <div className="field">
             <label htmlFor={`${baseId}-password`}>密码</label>
             <input
+              ref={passwordRef}
               className="input"
               id={`${baseId}-password`}
               type="password"
               autoComplete="current-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              aria-invalid={passwordInvalid || undefined}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (passwordInvalid && e.target.value) setPasswordInvalid(false);
+              }}
               disabled={submitting}
               required
             />

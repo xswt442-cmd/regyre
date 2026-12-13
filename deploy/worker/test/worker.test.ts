@@ -13,6 +13,7 @@ import {
   it,
 } from "vitest";
 
+import { spaContentSecurityPolicy, spaCspScriptHash } from "../src/http.js";
 import { createWorker } from "../src/index.js";
 import type { Env } from "../src/types.js";
 
@@ -151,6 +152,11 @@ describe("owner session gate", () => {
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("<html>reader</html>");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.get("Content-Security-Policy")).toContain(
+      "frame-ancestors 'none'",
+    );
     expect(response.headers.get("ETag")).toBeNull();
     expect(response.headers.get("Set-Cookie")).toBeNull();
     expect(harness.originRequests).toHaveLength(1);
@@ -951,3 +957,61 @@ function streamedResponse(): Response {
     },
   });
 }
+
+describe("P7.5 security hardening", () => {
+  it("returns 404 locally without probing origin for encoded slashes in book paths", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>not found shell</html>", {
+        headers: { "Content-Type": "text/html" },
+      }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/anything%2fexport`,
+    );
+    expect(response.status).toBe(404);
+    expect(harness.originRequests).toHaveLength(0);
+  });
+
+  it("enforces strict CSP without unsafe-inline scripts on SPA HTML", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html><body>app</body></html>", {
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/`);
+    const csp = response.headers.get("Content-Security-Policy") ?? "";
+    expect(csp).toBe(spaContentSecurityPolicy);
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain(`script-src 'self' ${spaCspScriptHash}`);
+    expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  });
+
+  it("does not overwrite 500 asset errors with 404 on blocked or missing books", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("asset failure", { status: 500 }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/books/anything%2fexport`,
+    );
+    expect(response.status).toBe(500);
+  });
+
+  it("re-validates session gate when origin redirects to an export endpoint", async () => {
+    const harness = createHarness({
+      originResponses: [
+        new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${originBaseUrl}/api/books/book-1/export?format=json`,
+          },
+        }),
+        new Response(null, { status: 401 }),
+      ],
+    });
+    const response = await harness.fetch(`${canonicalOrigin}/api/books`);
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "session_required" });
+  });
+});

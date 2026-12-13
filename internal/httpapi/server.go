@@ -37,7 +37,7 @@ func Handler(
 		mux.Handle("/api/", gateway.protect("owner", booksAPI(service, true, gateway.hasValidOwnerSession)))
 		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
 		mux.Handle("GET /readyz", gateway.protect("owner", ready))
-		return mux
+		return gateway.protectBoundary(mux)
 	}
 	api := booksAPI(service, false, nil)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) {

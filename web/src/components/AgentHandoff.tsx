@@ -24,6 +24,7 @@ interface AgentHandoffProps {
   revision: number;
   selectedEvent: ChronicleEvent | null;
   headEvent: ChronicleEvent | null;
+  defaultOpen?: boolean;
   onOpenNewHead?: (detail: BranchDetail) => void;
 }
 
@@ -148,17 +149,25 @@ export default function AgentHandoff({
   revision,
   selectedEvent,
   headEvent,
+  defaultOpen = false,
   onOpenNewHead,
 }: AgentHandoffProps) {
   const baseId = useId();
   const manualCopyRef = useRef<HTMLTextAreaElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [preview, setPreview] = useState<(HandoffPreview & {
     source: HandoffState;
     detail: BranchDetail;
   }) | null>(null);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const autoTriggered = useRef(false);
+  useEffect(() => {
+    if (defaultOpen && !autoTriggered.current) {
+      autoTriggered.current = true;
+      void updatePreview();
+    }
+    return () => request.current?.abort();
+  }, [defaultOpen]);
   const [status, setStatus] = useState(
     "打开后按当前选中事件和分支末尾生成预览。",
   );

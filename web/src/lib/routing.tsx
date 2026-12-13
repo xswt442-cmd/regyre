@@ -201,6 +201,25 @@ export function clearLastLocation(bookId: string): void {
   }
 }
 
+export function clearAllLastLocations(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith("regyre:last-location:")) {
+        keys.push(key);
+      }
+    }
+    for (const key of keys) {
+      window.localStorage.removeItem(key);
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException)) {
+      throw error;
+    }
+  }
+}
+
 export function useDocumentTitle(title: string): void {
   useEffect(() => {
     document.title = title;

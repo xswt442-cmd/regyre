@@ -205,7 +205,7 @@ type archiveRequest struct {
 	Book          *struct {
 		ID               *string `json:"id"`
 		Title            *string `json:"title"`
-		Description      *string `json:"description"`
+		Description      string  `json:"description,omitempty"`
 		BaselineBranchID *string `json:"baselineBranchId"`
 		Visibility       string  `json:"visibility,omitempty"`
 	} `json:"book"`
@@ -217,7 +217,7 @@ type archiveRequest struct {
 		Baseline       *bool           `json:"baseline"`
 		ParentBranchID json.RawMessage `json:"parentBranchId"`
 		ForkEventID    json.RawMessage `json:"forkEventId"`
-		Hypothesis     *string         `json:"hypothesis"`
+		Hypothesis     string          `json:"hypothesis,omitempty"`
 	} `json:"branches"`
 	Events []struct {
 		ID            *string         `json:"id"`
@@ -280,14 +280,14 @@ func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
 	if raw.FormatVersion == nil || raw.Book == nil || raw.Branches == nil || raw.Events == nil || raw.CausalEdges == nil {
 		return app.BookArchive{}, "formatVersion, book, branches, events, and causalEdges are required"
 	}
-	if raw.Book.ID == nil || raw.Book.Title == nil || raw.Book.Description == nil || raw.Book.BaselineBranchID == nil {
-		return app.BookArchive{}, "book id, title, description, and baselineBranchId are required"
+	if raw.Book.ID == nil || raw.Book.Title == nil || raw.Book.BaselineBranchID == nil {
+		return app.BookArchive{}, "book id, title, and baselineBranchId are required"
 	}
 
 	branches := make([]app.Branch, len(raw.Branches))
 	for i, b := range raw.Branches {
-		if b.ID == nil || b.BookID == nil || b.Name == nil || b.Baseline == nil || b.Hypothesis == nil {
-			return app.BookArchive{}, "branch id, bookId, name, baseline, and hypothesis are required"
+		if b.ID == nil || b.BookID == nil || b.Name == nil || b.Baseline == nil {
+			return app.BookArchive{}, "branch id, bookId, name, and baseline are required"
 		}
 		headEventID, ok := decodeOptionalStringField(b.HeadEventID)
 		if !ok {
@@ -309,7 +309,7 @@ func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
 			Baseline:       *b.Baseline,
 			ParentBranchID: parentBranchID,
 			ForkEventID:    forkEventID,
-			Hypothesis:     *b.Hypothesis,
+			Hypothesis:     b.Hypothesis,
 		}
 	}
 
@@ -358,7 +358,7 @@ func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
 		Book: app.ArchiveBook{
 			ID:               *raw.Book.ID,
 			Title:            *raw.Book.Title,
-			Description:      *raw.Book.Description,
+			Description:      raw.Book.Description,
 			BaselineBranchID: *raw.Book.BaselineBranchID,
 			Visibility:       raw.Book.Visibility,
 		},

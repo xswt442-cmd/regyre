@@ -1,9 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 )
 
 const (
@@ -11,12 +15,52 @@ const (
 	gatewayClientHeader = "X-Regyre-Client"
 )
 
+type OwnerSessionStore interface {
+	OwnerSessionEpoch(ctx context.Context) (int64, error)
+	RotateOwnerSessionEpoch(ctx context.Context) (int64, error)
+}
+
+type loginAttemptState struct {
+	failures     int
+	windowStart  time.Time
+	blockedUntil time.Time
+}
+
 type Gateway struct {
 	PublicOrigin  string
 	OriginHost    string
 	Secret        string
 	OwnerEmail    string
 	OwnerPassword string
+	SessionStore  OwnerSessionStore
+
+	memEpoch      atomic.Int64
+	loginMu       sync.Mutex
+	loginFailures map[string]loginAttemptState
+	now           func() time.Time
+}
+
+func (g *Gateway) currentTime() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
+}
+
+func (g *Gateway) protectBoundary(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if !strings.EqualFold(r.Host, g.OriginHost) {
+			writeJSON(w, http.StatusForbidden, errorBody{Code: "forbidden", Error: "invalid Host"})
+			return
+		}
+		secrets := r.Header.Values(gatewaySecretHeader)
+		if len(secrets) != 1 || subtle.ConstantTimeCompare([]byte(secrets[0]), []byte(g.Secret)) != 1 {
+			writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "gateway authentication required"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (g *Gateway) protect(client string, next http.Handler) http.Handler {

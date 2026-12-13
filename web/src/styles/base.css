@@ -94,10 +94,13 @@ p {
 }
 
 .site-header {
+  position: relative;
+  z-index: 40;
   border-bottom: 1px solid var(--line);
 }
 
 .site-header__inner {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -145,12 +148,20 @@ p {
 }
 
 .header-link {
-  padding-block: var(--space-1);
+  padding: var(--space-1) 0;
+  border: 0;
   border-bottom: 1px solid var(--brass);
   color: var(--brass-deep);
   font-size: var(--text-ui);
   font-weight: 650;
   text-decoration: none;
+  transition:
+    color var(--motion-duration) var(--motion-ease),
+    border-color var(--motion-duration) var(--motion-ease);
+}
+
+.header-link:hover:not(:disabled) {
+  color: var(--brass);
 }
 
 .page {
@@ -842,6 +853,14 @@ p {
   align-items: start;
   gap: clamp(32px, 5vw, 64px);
   padding-top: var(--space-8);
+}
+
+.reader-layout--readonly {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.reader-layout--readonly .chronicle {
+  max-width: 78ch;
 }
 
 .chronicle {
@@ -1832,4 +1851,16 @@ p {
   background: var(--bg-surface);
   color: var(--text-primary);
   font-weight: 700;
+}
+
+@media (max-width: 720px) {
+  .appearance-menu {
+    position: static;
+  }
+
+  .appearance-popover {
+    top: calc(100% + 4px);
+    right: 0;
+    width: min(280px, 100%);
+  }
 }

@@ -16,7 +16,7 @@ type BookGraph struct {
 }
 
 func (s *Service) ReadGraph(ctx context.Context, bookID string) (BookGraph, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return BookGraph{}, err
 	}
 

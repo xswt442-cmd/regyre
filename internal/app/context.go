@@ -61,10 +61,10 @@ func (s *Service) ReadContext(
 	bookID, branchID string,
 	input ContextInput,
 ) (BranchContext, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return BranchContext{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return BranchContext{}, err
 	}
 	input, err := normalizeContextInput(input)

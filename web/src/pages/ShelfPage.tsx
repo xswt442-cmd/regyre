@@ -138,9 +138,10 @@ function BooksEmpty({ canWrite, onCreate, onImport }: BooksEmptyProps) {
 
 interface BooksListProps {
   books: Book[];
+  canWrite: boolean;
 }
 
-function BooksList({ books }: BooksListProps) {
+function BooksList({ books, canWrite }: BooksListProps) {
   return (
     <ol className="book-list">
       {books.map((book) => {
@@ -181,7 +182,7 @@ function BooksList({ books }: BooksListProps) {
                 </>
               ) : (
                 <AppLink href={bookPath(book.id, book.baselineBranchId)}>
-                  打开基线，查看或录入事件
+                  {canWrite ? "打开基线，查看或录入事件" : "查看基线事件"}
                 </AppLink>
               )}
             </div>
@@ -302,7 +303,7 @@ function CreateBookForm({
 }
 
 export default function ShelfPage() {
-  const { canWrite, authenticated } = useSession();
+  const { mode, canWrite, authenticated } = useSession();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const submitRef = useRef(false);
   const [requestKey, setRequestKey] = useState(0);
@@ -418,7 +419,11 @@ export default function ShelfPage() {
     <main className="page page--shelf" id="main-content">
       <section className="shelf-intro" aria-labelledby="page-title">
         <h1 id="page-title" ref={headingRef} tabIndex={-1}>
-          本地书架
+          {mode === "hosted"
+            ? canWrite
+              ? "托管书架"
+              : "公开书架"
+            : "本地书架"}
         </h1>
         <p>
           把事件、日期与资料来源写在一起。每条记录保留稳定身份，供之后回看与续写。
@@ -505,7 +510,7 @@ export default function ShelfPage() {
           {state.status === "success" &&
             state.books.length > 0 &&
             !createOpen &&
-            !importOpen && <BooksList books={state.books} />}
+            !importOpen && <BooksList books={state.books} canWrite={canWrite} />}
         </div>
       </section>
     </main>

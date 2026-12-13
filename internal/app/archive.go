@@ -1,6 +1,7 @@
 package app
 
 import (
+	"container/heap"
 	"context"
 	"fmt"
 	"sort"
@@ -27,7 +28,7 @@ type BookArchive struct {
 }
 
 func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return BookArchive{}, err
 	}
 
@@ -354,6 +355,17 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		return BookArchive{}, fmt.Errorf("%w: invalid predecessor topology: %v", ErrInvalid, err)
 	}
 
+	childrenByPredecessor := make(map[string][]string, len(events))
+	roots := make([]string, 0, len(branches))
+	for _, event := range events {
+		if event.PredecessorID == nil {
+			roots = append(roots, event.ID)
+		} else {
+			childrenByPredecessor[*event.PredecessorID] = append(childrenByPredecessor[*event.PredecessorID], event.ID)
+		}
+	}
+	tin, tout := computeEventIntervals(roots, childrenByPredecessor, len(events))
+
 	ownedEvents := make(map[string][]string, len(branches))
 	for _, event := range events {
 		ownedEvents[event.BranchID] = append(ownedEvents[event.BranchID], event.ID)
@@ -412,7 +424,7 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 					branch.ID,
 				)
 			}
-			if !archiveEventVisible(*branch.ForkEventID, headEvent.ID, predecessors) {
+			if !archiveEventVisibleInterval(*branch.ForkEventID, headEvent.ID, tin, tout) {
 				return BookArchive{}, fmt.Errorf(
 					"%w: child branch %s head does not include its fork event",
 					ErrInvalid,
@@ -421,7 +433,7 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 			}
 		}
 		for _, eventID := range ownedEvents[branch.ID] {
-			if !archiveEventVisible(eventID, headEvent.ID, predecessors) {
+			if !archiveEventVisibleInterval(eventID, headEvent.ID, tin, tout) {
 				return BookArchive{}, fmt.Errorf(
 					"%w: event %s is not visible from branch %s head",
 					ErrInvalid,
@@ -441,7 +453,7 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		}
 		parent := branches[branchIndexes[*branch.ParentBranchID]]
 		if parent.HeadEventID == nil ||
-			!archiveEventVisible(*branch.ForkEventID, *parent.HeadEventID, predecessors) {
+			!archiveEventVisibleInterval(*branch.ForkEventID, *parent.HeadEventID, tin, tout) {
 			return BookArchive{}, fmt.Errorf(
 				"%w: branch %s fork event is not visible on its parent branch",
 				ErrInvalid,
@@ -483,7 +495,7 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		seenEdges[identity] = struct{}{}
 		targetPredecessorID := events[targetIndex].PredecessorID
 		if targetPredecessorID == nil ||
-			!archiveEventVisible(events[sourceIndex].ID, *targetPredecessorID, predecessors) {
+			!archiveEventVisibleInterval(events[sourceIndex].ID, *targetPredecessorID, tin, tout) {
 			return BookArchive{}, fmt.Errorf(
 				"%w: causal source %s is not visible before target %s",
 				ErrInvalid,
@@ -526,6 +538,47 @@ func normalizeArchiveOptionalUUID(field string, value *string) (*string, error) 
 	return &normalized, nil
 }
 
+type branchHeap struct {
+	ids  []string
+	byID map[string]Branch
+}
+
+func (h branchHeap) Len() int { return len(h.ids) }
+func (h branchHeap) Less(i, j int) bool {
+	left := h.byID[h.ids[i]]
+	right := h.byID[h.ids[j]]
+	if left.Baseline != right.Baseline {
+		return left.Baseline
+	}
+	if left.Name != right.Name {
+		return left.Name < right.Name
+	}
+	return left.ID < right.ID
+}
+func (h branchHeap) Swap(i, j int) { h.ids[i], h.ids[j] = h.ids[j], h.ids[i] }
+func (h *branchHeap) Push(x any)   { h.ids = append(h.ids, x.(string)) }
+func (h *branchHeap) Pop() any {
+	old := h.ids
+	n := len(old)
+	item := old[n-1]
+	h.ids = old[:n-1]
+	return item
+}
+
+type stringMinHeap []string
+
+func (h stringMinHeap) Len() int           { return len(h) }
+func (h stringMinHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h stringMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *stringMinHeap) Push(x any)        { *h = append(*h, x.(string)) }
+func (h *stringMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
 func orderBranches(branches []Branch) ([]Branch, error) {
 	byID := make(map[string]Branch, len(branches))
 	children := make(map[string][]string, len(branches))
@@ -548,44 +601,25 @@ func orderBranches(branches []Branch) ([]Branch, error) {
 		indegree[branch.ID]++
 	}
 
-	ready := make([]string, 0, len(branches))
+	ready := &branchHeap{ids: make([]string, 0, len(branches)), byID: byID}
 	for branchID, degree := range indegree {
 		if degree == 0 {
-			ready = append(ready, branchID)
+			ready.ids = append(ready.ids, branchID)
 		}
 	}
-	sort.Slice(ready, func(left, right int) bool {
-		leftBranch := byID[ready[left]]
-		rightBranch := byID[ready[right]]
-		if leftBranch.Baseline != rightBranch.Baseline {
-			return leftBranch.Baseline
-		}
-		if leftBranch.Name != rightBranch.Name {
-			return leftBranch.Name < rightBranch.Name
-		}
-		return leftBranch.ID < rightBranch.ID
-	})
+	heap.Init(ready)
 
 	ordered := make([]Branch, 0, len(branches))
-	for len(ready) > 0 {
-		branchID := ready[0]
-		ready = ready[1:]
+	for ready.Len() > 0 {
+		branchID := heap.Pop(ready).(string)
 		ordered = append(ordered, byID[branchID])
 
 		for _, childID := range children[branchID] {
 			indegree[childID]--
 			if indegree[childID] == 0 {
-				ready = append(ready, childID)
+				heap.Push(ready, childID)
 			}
 		}
-		sort.Slice(ready, func(left, right int) bool {
-			leftBranch := byID[ready[left]]
-			rightBranch := byID[ready[right]]
-			if leftBranch.Name != rightBranch.Name {
-				return leftBranch.Name < rightBranch.Name
-			}
-			return leftBranch.ID < rightBranch.ID
-		})
 	}
 	if len(ordered) != len(branches) {
 		return nil, fmt.Errorf("branch parent references form a cycle")
@@ -615,26 +649,24 @@ func orderEvents(events []Event) ([]Event, error) {
 		indegree[event.ID]++
 	}
 
-	ready := make([]string, 0, len(events))
+	ready := &stringMinHeap{}
 	for eventID, degree := range indegree {
 		if degree == 0 {
-			ready = append(ready, eventID)
+			*ready = append(*ready, eventID)
 		}
 	}
-	sort.Strings(ready)
+	heap.Init(ready)
 
 	ordered := make([]Event, 0, len(events))
-	for len(ready) > 0 {
-		eventID := ready[0]
-		ready = ready[1:]
+	for ready.Len() > 0 {
+		eventID := heap.Pop(ready).(string)
 		ordered = append(ordered, byID[eventID])
 		for _, childID := range children[eventID] {
 			indegree[childID]--
 			if indegree[childID] == 0 {
-				ready = append(ready, childID)
+				heap.Push(ready, childID)
 			}
 		}
-		sort.Strings(ready)
 	}
 	if len(ordered) != len(events) {
 		return nil, fmt.Errorf("event predecessors form a cycle")
@@ -642,23 +674,80 @@ func orderEvents(events []Event) ([]Event, error) {
 	return ordered, nil
 }
 
-func archiveEventVisible(ancestorID, descendantID string, predecessors map[string]*string) bool {
-	for currentID := descendantID; currentID != ""; {
-		if currentID == ancestorID {
-			return true
-		}
-		predecessorID := predecessors[currentID]
-		if predecessorID == nil {
-			return false
-		}
-		currentID = *predecessorID
+func computeEventIntervals(roots []string, children map[string][]string, capacity int) (map[string]int, map[string]int) {
+	tin := make(map[string]int, capacity)
+	tout := make(map[string]int, capacity)
+	type frame struct {
+		id    string
+		child int
 	}
-	return false
+	stack := make([]frame, 0, 64)
+	timer := 0
+	for _, root := range roots {
+		timer++
+		tin[root] = timer
+		stack = append(stack, frame{id: root, child: 0})
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			list := children[top.id]
+			if top.child < len(list) {
+				nextID := list[top.child]
+				top.child++
+				timer++
+				tin[nextID] = timer
+				stack = append(stack, frame{id: nextID, child: 0})
+				continue
+			}
+			tout[top.id] = timer
+			stack = stack[:len(stack)-1]
+		}
+	}
+	return tin, tout
+}
+
+func archiveEventVisibleInterval(ancestorID, descendantID string, tin, tout map[string]int) bool {
+	ancIn, okAnc := tin[ancestorID]
+	descIn, okDesc := tin[descendantID]
+	if !okAnc || !okDesc {
+		return false
+	}
+	return ancIn <= descIn && tout[descendantID] <= tout[ancestorID]
+}
+
+func sanitizeMarkdownLine(value string) string {
+	replaced := strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(value)
+	return strings.TrimSpace(replaced)
+}
+
+func escapeMarkdownLinkLabel(label string) string {
+	clean := sanitizeMarkdownLine(label)
+	return strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`).Replace(clean)
+}
+
+func formatMarkdownLinkURL(raw string) string {
+	clean := sanitizeMarkdownLine(raw)
+	return strings.NewReplacer(
+		`\`, `%5C`,
+		" ", "%20",
+		"\t", "%09",
+		"<", "%3C",
+		">", "%3E",
+		`"`, "%22",
+		"(", `\(`,
+		")", `\)`,
+	).Replace(clean)
+}
+
+func shortEventID(id string) string {
+	if len(id) <= 8 {
+		return id
+	}
+	return id[:8]
 }
 
 func (archive BookArchive) Markdown() string {
 	var output strings.Builder
-	fmt.Fprintf(&output, "# %s\n\n", archive.Book.Title)
+	fmt.Fprintf(&output, "# %s\n\n", sanitizeMarkdownLine(archive.Book.Title))
 	if archive.Book.Description != "" {
 		fmt.Fprintf(&output, "%s\n\n", archive.Book.Description)
 	}
@@ -700,29 +789,41 @@ func (archive BookArchive) Markdown() string {
 			fmt.Fprintf(
 				&output,
 				"- **%s** (`%s`) → **%s** (`%s`)：%s\n",
-				source.Title,
+				sanitizeMarkdownLine(source.Title),
 				source.ID,
-				target.Title,
+				sanitizeMarkdownLine(target.Title),
 				target.ID,
-				edge.Explanation,
+				sanitizeMarkdownLine(edge.Explanation),
 			)
 		}
 		output.WriteString("\n")
 	}
 
 	output.WriteString("## 资料来源\n\n")
+	sourceTitleCounts := make(map[string]int, len(archive.Events))
+	for _, event := range archive.Events {
+		if len(event.Sources) == 0 {
+			continue
+		}
+		sourceTitleCounts[sanitizeMarkdownLine(event.Title)]++
+	}
 	wroteSources := false
 	for _, event := range archive.Events {
 		if len(event.Sources) == 0 {
 			continue
 		}
 		wroteSources = true
-		fmt.Fprintf(&output, "### %s\n\n", event.Title)
+		headingTitle := sanitizeMarkdownLine(event.Title)
+		if sourceTitleCounts[headingTitle] > 1 {
+			fmt.Fprintf(&output, "### %s (`%s`)\n\n", headingTitle, shortEventID(event.ID))
+		} else {
+			fmt.Fprintf(&output, "### %s\n\n", headingTitle)
+		}
 		for _, source := range event.Sources {
 			if source.URL == "" {
-				fmt.Fprintf(&output, "- %s\n", source.Label)
+				fmt.Fprintf(&output, "- %s\n", sanitizeMarkdownLine(source.Label))
 			} else {
-				fmt.Fprintf(&output, "- [%s](%s)\n", source.Label, source.URL)
+				fmt.Fprintf(&output, "- [%s](%s)\n", escapeMarkdownLinkLabel(source.Label), formatMarkdownLinkURL(source.URL))
 			}
 		}
 		output.WriteString("\n")
@@ -741,20 +842,20 @@ func writeArchiveBranch(
 	events []Event,
 ) {
 	if branch.Baseline {
-		fmt.Fprintf(output, "## 基线分支：%s\n\n", branch.Name)
+		fmt.Fprintf(output, "## 基线分支：%s\n\n", sanitizeMarkdownLine(branch.Name))
 	} else {
-		fmt.Fprintf(output, "## 子分支：%s\n\n", branch.Name)
-		fmt.Fprintf(output, "- 父分支：%s\n", branchByID[*branch.ParentBranchID].Name)
+		fmt.Fprintf(output, "## 子分支：%s\n\n", sanitizeMarkdownLine(branch.Name))
+		fmt.Fprintf(output, "- 父分支：%s\n", sanitizeMarkdownLine(branchByID[*branch.ParentBranchID].Name))
 		forkEvent := eventByID[*branch.ForkEventID]
-		fmt.Fprintf(output, "- 分叉事件：%s (`%s`)\n", forkEvent.Title, forkEvent.ID)
-		fmt.Fprintf(output, "- 假设：%s\n", branch.Hypothesis)
+		fmt.Fprintf(output, "- 分叉事件：%s (`%s`)\n", sanitizeMarkdownLine(forkEvent.Title), forkEvent.ID)
+		fmt.Fprintf(output, "- 假设：%s\n", sanitizeMarkdownLine(branch.Hypothesis))
 	}
 	fmt.Fprintf(output, "- 分支 ID：`%s`\n", branch.ID)
 	if branch.HeadEventID == nil {
 		output.WriteString("- 末尾事件：无\n\n")
 	} else {
 		headEvent := eventByID[*branch.HeadEventID]
-		fmt.Fprintf(output, "- 末尾事件：%s (`%s`)\n\n", headEvent.Title, headEvent.ID)
+		fmt.Fprintf(output, "- 末尾事件：%s (`%s`)\n\n", sanitizeMarkdownLine(headEvent.Title), headEvent.ID)
 	}
 
 	wroteEvent := false
@@ -763,11 +864,11 @@ func writeArchiveBranch(
 			continue
 		}
 		wroteEvent = true
-		fmt.Fprintf(output, "### %s\n\n", event.Title)
+		fmt.Fprintf(output, "### %s\n\n", sanitizeMarkdownLine(event.Title))
 		fmt.Fprintf(output, "- 事件 ID：`%s`\n", event.ID)
 		fmt.Fprintf(output, "- 类型：`%s`\n", event.Kind)
 		if event.DisplayTime != "" {
-			fmt.Fprintf(output, "- 展示时间：%s\n", event.DisplayTime)
+			fmt.Fprintf(output, "- 展示时间：%s\n", sanitizeMarkdownLine(event.DisplayTime))
 		}
 		output.WriteString("\n")
 		output.WriteString(event.Body)

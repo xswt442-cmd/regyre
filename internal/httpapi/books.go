@@ -73,7 +73,11 @@ func booksAPI(service *app.Service, hosted bool, isOwner func(*http.Request) boo
 	mux.HandleFunc("GET /api/books/{book}/export", exportBook(service))
 	mux.HandleFunc("POST /api/books/import", importBook(service))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		timeout := 5 * time.Second
+		if r.URL.Path == "/api/books/import" || strings.HasSuffix(r.URL.Path, "/export") {
+			timeout = 60 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		r = r.WithContext(ctx)
 		if !owner(r) {
@@ -187,7 +191,22 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, value any, maxBytes int6
 	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(value); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+	if err := decoder.Decode(value); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{Code: "payload_too_large", Error: "request body exceeds size limit"})
+			return false
+		}
+		writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "invalid JSON request"})
+		return false
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, errorBody{Code: "payload_too_large", Error: "request body exceeds size limit"})
+			return false
+		}
 		writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "invalid JSON request"})
 		return false
 	}

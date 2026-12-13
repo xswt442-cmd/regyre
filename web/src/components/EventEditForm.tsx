@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
 } from "react";
+import "../styles/maintenance.css";
 import {
   ApiError,
   getRequestErrorMessage,

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -18,6 +19,8 @@ import (
 
 //go:embed migrations/*.sql
 var files embed.FS
+
+var nextMemoryDBID atomic.Uint64
 
 func Open(path string) (*sql.DB, error) {
 	if path != ":memory:" {
@@ -38,7 +41,7 @@ func Open(path string) (*sql.DB, error) {
 
 	var dsn string
 	if path == ":memory:" {
-		dsn = "file:regyre_mem?mode=memory&cache=shared&" + params.Encode()
+		dsn = fmt.Sprintf("file:regyre_mem_%d?mode=memory&cache=shared&%s", nextMemoryDBID.Add(1), params.Encode())
 	} else {
 		absPath, err := filepath.Abs(path)
 		if err != nil {

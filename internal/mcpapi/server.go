@@ -7,11 +7,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
-const toolTimeout = 5 * time.Second
+const (
+	toolTimeout        = 5 * time.Second
+	archiveToolTimeout = 60 * time.Second
+)
 
 type serverTools struct {
 	service *app.Service
@@ -154,14 +158,22 @@ type exportBookMarkdownOutput struct {
 }
 
 func NewServer(service *app.Service, origin string) *mcp.Server {
+	return NewServerWithMode(service, origin, false)
+}
+
+func NewServerWithMode(service *app.Service, origin string, hosted bool) *mcp.Server {
 	tools := &serverTools{
 		service: service,
 		origin:  strings.TrimRight(origin, "/"),
 	}
+	description := "Local chronicle tools for reading and extending branch histories."
+	if hosted {
+		description = "Hosted chronicle tools for reading and extending branch histories."
+	}
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:        "regyre",
 		Title:       "regyre",
-		Description: "Local chronicle tools for reading and extending branch histories.",
+		Description: description,
 		Version:     "0.0.2",
 	}, &mcp.ServerOptions{
 		Instructions: "Start with list_books or create_book. Read branch context before appending or changing data. Supply the revision returned by the first read, reuse snapshot cursors for pagination, and retry an append only with the same operationId and exact arguments.",
@@ -212,11 +224,11 @@ func NewServer(service *app.Service, origin string) *mcp.Server {
 		Name:        "delete_book",
 		Description: "Delete an entire book only when confirm is true and expectedRevision is current. Branches, events, sources, causal edges, and operation records are removed with the book.",
 	}, tools.deleteBook)
-	addTool(server, &mcp.Tool{
+	addToolWithTimeout(server, archiveToolTimeout, &mcp.Tool{
 		Name:        "export_book",
 		Description: "Export one book as format json for a lossless regyre.book.v1 archive or format markdown for readable text.",
 	}, tools.exportBook)
-	addTool(server, &mcp.Tool{
+	addToolWithTimeout(server, archiveToolTimeout, &mcp.Tool{
 		Name:        "import_book",
 		Description: "Run atomic validation and import for one regyre.book.v1 archive. Missing or unsupported formatVersion, broken references, invalid branch heads, or cyclic causality reject the whole archive. Every import creates a new private book with new IDs and returns its reader URL.",
 	}, tools.importBook)
@@ -229,12 +241,21 @@ func addTool[In any](
 	tool *mcp.Tool,
 	handler func(context.Context, In) (any, error),
 ) {
+	addToolWithTimeout(server, toolTimeout, tool, handler)
+}
+
+func addToolWithTimeout[In any](
+	server *mcp.Server,
+	timeout time.Duration,
+	tool *mcp.Tool,
+	handler func(context.Context, In) (any, error),
+) {
 	mcp.AddTool[In, any](server, tool, func(
 		ctx context.Context,
 		_ *mcp.CallToolRequest,
 		input In,
 	) (*mcp.CallToolResult, any, error) {
-		callCtx, cancel := context.WithTimeout(ctx, toolTimeout)
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
 		output, err := handler(callCtx, input)
@@ -429,6 +450,9 @@ func (s *serverTools) importBook(ctx context.Context, input importBookInput) (an
 }
 
 func (s *serverTools) readerURL(bookID, branchID, eventID string) string {
+	bookID = canonicalID(bookID)
+	branchID = canonicalID(branchID)
+	eventID = canonicalID(eventID)
 	target := s.origin + "/books/" + url.PathEscape(bookID)
 	query := url.Values{}
 	if branchID != "" {
@@ -441,6 +465,16 @@ func (s *serverTools) readerURL(bookID, branchID, eventID string) string {
 		target += "?" + encoded
 	}
 	return target
+}
+
+func canonicalID(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if parsed, err := uuid.Parse(strings.TrimSpace(raw)); err == nil {
+		return parsed.String()
+	}
+	return raw
 }
 
 func optionalString(value *string) string {

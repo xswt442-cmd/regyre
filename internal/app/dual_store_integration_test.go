@@ -421,3 +421,265 @@ func TestDualStoreConcurrentAppendConflict(t *testing.T) {
 		})
 	}
 }
+
+func TestDualStoreDeleteBookWithChildren(t *testing.T) {
+	for _, backend := range dualBackends(t) {
+		t.Run(backend.name, func(t *testing.T) {
+			ctx := context.Background()
+			service, closeDB := backend.open(t)
+			defer closeDB()
+
+			book, err := service.CreateBook(ctx, "Branched chronicle", "Must delete cleanly")
+			if err != nil {
+				t.Fatal(err)
+			}
+			branches, err := service.ListBranches(ctx, book.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			baseline := branches[0]
+
+			baseBatch, err := service.AppendBatch(ctx, book.ID, baseline.ID, app.BatchInput{
+				ExpectedRevision: 1,
+				OperationID:      "del-base-batch",
+				ExpectedHeadID:   nil,
+				Events: []app.BatchEvent{
+					{
+						Key: "e1",
+						EventInput: app.EventInput{
+							Title:   "Root event",
+							Body:    "Shared ancestor",
+							Sources: []app.Source{{Label: "Arch", URL: "https://example.test/arch"}},
+						},
+					},
+					{
+						Key: "e2",
+						EventInput: app.EventInput{
+							Title:   "Follow-up event",
+							Body:    "Baseline tip",
+							Sources: []app.Source{},
+						},
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rootEvent := baseBatch.Events[0]
+
+			child, err := service.Fork(ctx, book.ID, baseline.ID, app.ForkInput{
+				Name:       "Child timeline",
+				Hypothesis: "Diverged at root event",
+				EventID:    rootEvent.ID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			childBatch, err := service.AppendBatch(ctx, book.ID, child.ID, app.BatchInput{
+				ExpectedRevision: 1,
+				OperationID:      "del-child-batch",
+				ExpectedHeadID:   child.HeadEventID,
+				Events: []app.BatchEvent{
+					{
+						Key: "c1",
+						EventInput: app.EventInput{
+							Title:   "Child event",
+							Body:    "Diverged chapter",
+							Sources: []app.Source{},
+						},
+					},
+				},
+				Causality: []app.CausalInput{
+					{
+						Source:      app.EventRef{EventID: rootEvent.ID},
+						TargetKey:   "c1",
+						Explanation: "Root triggers child event",
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			grandchild, err := service.Fork(ctx, book.ID, child.ID, app.ForkInput{
+				Name:       "Grandchild timeline",
+				Hypothesis: "Nested second-level divergence",
+				EventID:    childBatch.HeadEventID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := service.Append(ctx, book.ID, grandchild.ID, app.AppendInput{
+				ExpectedRevision: 1,
+				OperationID:      "del-grandchild-op",
+				ExpectedHeadID:   grandchild.HeadEventID,
+				Event: app.EventInput{
+					Title:   "Grandchild leaf",
+					Body:    "Deep nested leaf",
+					Sources: []app.Source{},
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := service.DeleteBook(ctx, book.ID, app.DeleteInput{
+				Confirm:          true,
+				ExpectedRevision: book.Revision,
+			}); err != nil {
+				t.Fatalf("DeleteBook with child/grandchild branches failed: %v", err)
+			}
+			if _, err := service.GetBook(ctx, book.ID); !errors.Is(err, app.ErrNotFound) {
+				t.Fatalf("GetBook after DeleteBook err = %v, want ErrNotFound", err)
+			}
+		})
+	}
+}
+
+func TestSQLiteIsolatedInMemoryAndLargeEdges(t *testing.T) {
+	ctx := context.Background()
+	db1, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db1.Close()
+	if err := sqlite.Migrate(ctx, db1); err != nil {
+		t.Fatal(err)
+	}
+	db2, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db2.Close()
+	if err := sqlite.Migrate(ctx, db2); err != nil {
+		t.Fatal(err)
+	}
+
+	svc1 := app.New(sqlite.NewStore(db1))
+	svc2 := app.New(sqlite.NewStore(db2))
+
+	if _, err := svc1.CreateBook(ctx, "InMem One", ""); err != nil {
+		t.Fatal(err)
+	}
+	books2, err := svc2.ListBooks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(books2) != 0 {
+		t.Fatalf("second :memory: DB leaked books from first: got %d", len(books2))
+	}
+}
+
+func TestCrossStoreBidirectionalArchiveTransfer(t *testing.T) {
+	dsn := os.Getenv("REGYRE_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("REGYRE_TEST_DATABASE_URL not set; skipping PG<->SQLite transfer test")
+	}
+	ctx := context.Background()
+
+	pgDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pgDB.Close()
+	if err := postgres.Migrate(ctx, pgDB); err != nil {
+		t.Fatal(err)
+	}
+	pgSvc := app.New(postgres.NewStore(pgDB))
+
+	sqPath := filepath.Join(t.TempDir(), "roundtrip.db")
+	sqDB, err := sqlite.Open(sqPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqDB.Close()
+	if err := sqlite.Migrate(ctx, sqDB); err != nil {
+		t.Fatal(err)
+	}
+	sqSvc := app.New(sqlite.NewStore(sqDB))
+
+	// 1. Hosted/PG source book set to public.
+	orig, err := pgSvc.CreateBook(ctx, "Public Hosted Original", "Cross-store source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := pgSvc.AppendBatch(ctx, orig.ID, orig.BaselineBranchID, app.BatchInput{
+		ExpectedRevision: orig.Revision,
+		OperationID:      "xfer-base",
+		ExpectedHeadID:   nil,
+		Events: []app.BatchEvent{
+			{
+				Key: "e1",
+				EventInput: app.EventInput{
+					Title:   "Origin Event",
+					Body:    "Recorded in PostgreSQL.",
+					Sources: []app.Source{{Label: "PG Source", URL: "https://example.test/pg"}},
+				},
+			},
+			{
+				Key: "e2",
+				EventInput: app.EventInput{
+					Title:   "Derived Event",
+					Body:    "Caused by Origin Event.",
+					Sources: []app.Source{},
+				},
+			},
+		},
+		Causality: []app.CausalInput{
+			{Source: app.EventRef{Key: "e1"}, TargetKey: "e2", Explanation: "Direct PG causality"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pgSvc.UpdateBook(ctx, orig.ID, app.BookEdit{
+		Title:            orig.Title,
+		Description:      orig.Description,
+		Visibility:       "public",
+		ExpectedRevision: orig.Revision,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Export from PG -> import into SQLite -> verify default private and new IDs.
+	pgArchive, err := pgSvc.ExportBook(ctx, orig.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pgArchive.Book.Visibility != "public" {
+		t.Fatalf("pgArchive visibility = %q, want public", pgArchive.Book.Visibility)
+	}
+	sqImported, err := sqSvc.ImportBook(ctx, pgArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sqImported.Visibility != "private" {
+		t.Fatalf("SQLite imported visibility = %q, want private", sqImported.Visibility)
+	}
+	if sqImported.ID == orig.ID || sqImported.BaselineBranchID == orig.BaselineBranchID {
+		t.Fatalf("SQLite import reused source IDs")
+	}
+
+	// 3. Export from SQLite -> import back into PG -> verify second copy is private & distinct.
+	sqArchive, err := sqSvc.ExportBook(ctx, sqImported.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pgRoundtrip, err := pgSvc.ImportBook(ctx, sqArchive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pgRoundtrip.Visibility != "private" {
+		t.Fatalf("PG roundtrip visibility = %q, want private", pgRoundtrip.Visibility)
+	}
+	if pgRoundtrip.ID == orig.ID || pgRoundtrip.ID == sqImported.ID {
+		t.Fatalf("PG roundtrip reused existing book ID: %s", pgRoundtrip.ID)
+	}
+
+	rtGraph, err := pgSvc.ReadGraph(ctx, pgRoundtrip.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rtGraph.Events) != len(batch.Events) || len(rtGraph.Causality) != 1 {
+		t.Fatalf("roundtrip graph mismatch: events=%d edges=%d", len(rtGraph.Events), len(rtGraph.Causality))
+	}
+}

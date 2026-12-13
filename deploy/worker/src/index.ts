@@ -33,6 +33,7 @@ type Route =
   | {
       kind: "assets";
       bookSegment?: string;
+      bookBlocked?: boolean;
     }
   | {
       kind: "proxy";
@@ -121,7 +122,9 @@ export function createWorker(
         }
 
         let assetStatus: 404 | undefined;
-        if (route.bookSegment !== undefined) {
+        if (route.bookBlocked === true) {
+          assetStatus = 404;
+        } else if (route.bookSegment !== undefined) {
           const access = await fetchBookAccess(
             route.bookSegment,
             config,
@@ -155,7 +158,10 @@ export function createWorker(
             config.version,
           );
           const response =
-            assetStatus === undefined || sanitized.status === assetStatus
+            assetStatus === undefined ||
+            sanitized.status === assetStatus ||
+            sanitized.status < 200 ||
+            sanitized.status >= 300
               ? sanitized
               : new Response(sanitized.body, {
                   status: assetStatus,
@@ -195,6 +201,22 @@ export function createWorker(
         config,
         route.identity,
         fetchOrigin,
+        async (nextUrl, nextMethod) => {
+          const nextRoute = classifyRoute(nextUrl.pathname, nextMethod);
+          if (nextRoute.kind !== "proxy" || nextRoute.identity !== route.identity) {
+            return jsonError(502, "upstream_redirect_disallowed", config.version);
+          }
+          if (nextRoute.sessionGate === true) {
+            const session = await checkOwnerSession(request, config, fetchOrigin);
+            if (session === "required") {
+              return jsonError(401, "session_required", config.version);
+            }
+            if (session === "unavailable") {
+              return jsonError(502, "session_check_failed", config.version);
+            }
+          }
+          return null;
+        },
       );
       logEvent(
         requestLog(route.kind, response.status, identity, config.version),
@@ -221,14 +243,22 @@ function classifyRoute(pathname: string, method: string): Route {
   if (pathname === "/readyz") {
     return { kind: "proxy", identity: "owner", sessionGate: true };
   }
+  const parsedBook = parseBookSegment(pathname);
   return {
     kind: "assets",
-    bookSegment: bookSegment(pathname),
+    bookSegment: parsedBook.segment,
+    bookBlocked: parsedBook.blocked,
   };
 }
 
 function requiresOwnerSession(pathname: string, method: string): boolean {
-  if (pathname === "/api/session") {
+  if (
+    pathname === "/api/session" &&
+    (method === "GET" ||
+      method === "HEAD" ||
+      method === "POST" ||
+      method === "DELETE")
+  ) {
     return false;
   }
   if (method !== "GET" && method !== "HEAD") {
@@ -244,11 +274,25 @@ function isExportPath(pathname: string): boolean {
   } catch {
     return true;
   }
-  return decoded.endsWith("/export") || decoded.endsWith("/export/");
+  const normalized = decoded.replace(/\/+$/, "");
+  return normalized.endsWith("/export");
 }
 
-function bookSegment(pathname: string): string | undefined {
-  return /^\/books\/([^/]+)(?:\/(?:graph|compare))?\/?$/.exec(pathname)?.[1];
+function parseBookSegment(pathname: string): {
+  segment?: string;
+  blocked?: boolean;
+} {
+  const match = /^\/books\/([^/]+)(?:\/(?:graph|compare))?\/?$/.exec(
+    pathname,
+  );
+  if (!match) {
+    return {};
+  }
+  const segment = match[1];
+  if (segment === undefined || !/^[0-9a-zA-Z-]+$/.test(segment)) {
+    return { blocked: true };
+  }
+  return { segment };
 }
 
 async function checkOwnerSession(

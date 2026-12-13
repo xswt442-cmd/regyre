@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 24
       - run: node scripts/scan-secrets.mjs
+      - run: node --test scripts/scan-secrets.test.mjs
       - run: node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict
       - run: node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict
       - run: node scripts/release.mjs "v$(node -p "require('./web/package.json').version")" --preview
@@ -66,7 +67,7 @@ jobs:
         run: |
           test -z "$(gofmt -l cmd internal web)"
           go vet ./...
-          CGO_ENABLED=1 go test -race -count=1 -v ./...
+          CGO_ENABLED=1 go test -race -p 1 -count=1 -v ./...
           CGO_ENABLED=0 go build -o bin/regyre ./cmd/regyre
       - name: Upgrade the previous schema and repeat migration
         env:

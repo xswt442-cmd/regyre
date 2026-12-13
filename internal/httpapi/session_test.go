@@ -75,6 +75,59 @@ func TestHostedOwnerSessionLifecycle(t *testing.T) {
 	if len(cleared) != 1 || cleared[0].Name != ownerSessionCookieName || cleared[0].MaxAge >= 0 || !cleared[0].Expires.Before(time.Now()) {
 		t.Fatalf("logout cookies = %#v", cleared)
 	}
+
+	// Leaked cookie issued before DELETE /api/session is immediately revoked server-side.
+	replayed := hostedRequestWithCookie(handler, http.MethodGet, "/api/session", "", cookie.Name+"="+cookie.Value)
+	if replayed.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed revoked cookie status = %d, want %d", replayed.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestHostedOwnerLoginRateLimitsFailures(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	gateway := testGateway()
+	gateway.now = func() time.Time { return now }
+	handler := Handler(nil, nil, nil, nil, gateway)
+
+	for i := 0; i < maxLoginFailures; i++ {
+		resp := hostedRequest(handler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"wrong-owner-password"}`)
+		if resp.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i+1, resp.Code)
+		}
+	}
+	blocked := hostedRequest(handler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
+	if blocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("blocked attempt status = %d, want 429", blocked.Code)
+	}
+	if blocked.Header().Get("Retry-After") == "" {
+		t.Fatal("expected Retry-After header on rate-limited response")
+	}
+
+	now = now.Add(loginBlockDuration + time.Second)
+	recovered := hostedRequest(handler, http.MethodPost, "/api/session", `{"email":"owner@example.test","password":"synthetic-owner-password"}`)
+	if recovered.Code != http.StatusNoContent {
+		t.Fatalf("post-cooldown login status = %d, want 204", recovered.Code)
+	}
+}
+
+func TestHostedBoundaryBlocksDirectMuxRoutes(t *testing.T) {
+	handler := Handler(nil, nil, nil, nil, testGateway())
+	req := httptest.NewRequest(http.MethodGet, "https://origin.example.test/unknown-path", nil)
+	req.Host = "origin.example.test"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("direct origin hit without secret status = %d, want 401", rec.Code)
+	}
+
+	badHostReq := httptest.NewRequest(http.MethodGet, "https://evil.example.test/unknown-path", nil)
+	badHostReq.Host = "evil.example.test"
+	badHostReq.Header.Set(gatewaySecretHeader, testGatewaySecret)
+	badHostRec := httptest.NewRecorder()
+	handler.ServeHTTP(badHostRec, badHostReq)
+	if badHostRec.Code != http.StatusForbidden {
+		t.Fatalf("wrong Host hit status = %d, want 403", badHostRec.Code)
+	}
 }
 
 func TestHostedOwnerLoginRejectsInvalidCredentials(t *testing.T) {

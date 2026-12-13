@@ -756,7 +756,9 @@ export default function ReaderPage({
             </div>
           ) : (
             <p className="branch-context__baseline-copy">
-              沿已记录事件继续阅读和续写。
+              {canWrite
+                ? "沿已记录事件继续阅读和续写。"
+                : "沿已记录事件顺序浏览基线。"}
             </p>
           )}
 
@@ -784,7 +786,7 @@ export default function ReaderPage({
         </section>
       )}
 
-      <div className="reader-layout">
+      <div className={`reader-layout${canWrite ? "" : " reader-layout--readonly"}`}>
         <section className="chronicle" aria-labelledby="chronicle-title">
           <header className="chronicle__header">
             <div>

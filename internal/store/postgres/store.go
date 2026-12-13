@@ -24,6 +24,27 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
 }
 
+func (s *Store) OwnerSessionEpoch(ctx context.Context) (int64, error) {
+	var epoch int64
+	if err := s.db.QueryRowContext(ctx, `SELECT epoch FROM owner_session_state WHERE id = 1`).Scan(&epoch); err != nil {
+		return 0, fmt.Errorf("read owner session epoch: %w", err)
+	}
+	return epoch, nil
+}
+
+func (s *Store) RotateOwnerSessionEpoch(ctx context.Context) (int64, error) {
+	var epoch int64
+	if err := s.db.QueryRowContext(ctx, `
+		UPDATE owner_session_state
+		SET epoch = epoch + 1, updated_at = now()
+		WHERE id = 1
+		RETURNING epoch
+	`).Scan(&epoch); err != nil {
+		return 0, fmt.Errorf("rotate owner session epoch: %w", err)
+	}
+	return epoch, nil
+}
+
 func (s *Store) ReadTx(ctx context.Context, fn func(app.ReadRepo) error) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{
 		Isolation: sql.LevelRepeatableRead,
@@ -868,27 +889,65 @@ func (r *repo) ImportBook(
 	edges []app.CausalEdge,
 ) (app.Book, error) {
 	if _, err := r.tx.ExecContext(ctx, `
-		INSERT INTO books (id, title, description, baseline_branch_id, updated_at, revision)
-		VALUES ($1, $2, $3, $4, $5, $6)
-	`, book.ID, book.Title, book.Description, book.BaselineBranchID, book.UpdatedAt, book.Revision); err != nil {
+		INSERT INTO books (id, title, description, visibility, baseline_branch_id, updated_at, revision)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, book.ID, book.Title, book.Description, book.Visibility, book.BaselineBranchID, book.UpdatedAt, book.Revision); err != nil {
 		return app.Book{}, fmt.Errorf("insert imported book: %w", err)
 	}
+	branchStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO branches (id, book_id, name, head_event_id, baseline, parent_branch_id, fork_event_id, hypothesis)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported branch insert: %w", err)
+	}
+	defer branchStmt.Close()
 	for _, branch := range branches {
-		if _, err := r.tx.ExecContext(ctx, `
-			INSERT INTO branches (id, book_id, name, head_event_id, baseline, parent_branch_id, fork_event_id, hypothesis)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		`, branch.ID, branch.BookID, branch.Name, branch.HeadEventID, branch.Baseline, branch.ParentBranchID, branch.ForkEventID, branch.Hypothesis); err != nil {
+		if _, err := branchStmt.ExecContext(ctx,
+			branch.ID, branch.BookID, branch.Name, branch.HeadEventID, branch.Baseline, branch.ParentBranchID, branch.ForkEventID, branch.Hypothesis,
+		); err != nil {
 			return app.Book{}, fmt.Errorf("insert imported branch %q: %w", branch.Name, err)
 		}
 	}
+	eventStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO events (id, branch_id, predecessor_id, title, body, display_time, event_kind, created_at)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported event insert: %w", err)
+	}
+	defer eventStmt.Close()
+	sourceStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO event_sources (event_id, position, label, url)
+		VALUES ($1, $2, $3, NULLIF($4, ''))
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported source insert: %w", err)
+	}
+	defer sourceStmt.Close()
 	for _, event := range events {
-		if err := r.InsertEvent(ctx, event, book.UpdatedAt); err != nil {
-			return app.Book{}, err
+		if _, err := eventStmt.ExecContext(ctx,
+			event.ID, event.BranchID, event.PredecessorID, event.Title, event.Body, event.DisplayTime, event.Kind, book.UpdatedAt,
+		); err != nil {
+			return app.Book{}, fmt.Errorf("insert event: %w", err)
+		}
+		for position, source := range event.Sources {
+			if _, err := sourceStmt.ExecContext(ctx, event.ID, position, source.Label, source.URL); err != nil {
+				return app.Book{}, fmt.Errorf("insert event source: %w", err)
+			}
 		}
 	}
+	edgeStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO causal_edges (source_event_id, target_event_id, explanation)
+		VALUES ($1, $2, $3)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported causal edge insert: %w", err)
+	}
+	defer edgeStmt.Close()
 	for _, edge := range edges {
-		if err := r.InsertCausalEdge(ctx, edge); err != nil {
-			return app.Book{}, err
+		if _, err := edgeStmt.ExecContext(ctx, edge.SourceEventID, edge.TargetEventID, edge.Explanation); err != nil {
+			return app.Book{}, fmt.Errorf("insert causal edge: %w", err)
 		}
 	}
 	return r.GetBook(ctx, book.ID)

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xswt442-cmd/regyre/internal/app"
@@ -17,7 +18,8 @@ import (
 const sqliteTimeFormat = "2006-01-02T15:04:05.000000Z"
 
 type Store struct {
-	db *sql.DB
+	db      *sql.DB
+	writeMu sync.Mutex
 }
 
 func NewStore(db *sql.DB) *Store {
@@ -45,6 +47,9 @@ func (s *Store) ReadTx(ctx context.Context, fn func(app.ReadRepo) error) error {
 }
 
 func (s *Store) WriteTx(ctx context.Context, fn func(app.WriteRepo) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin write tx: %w", err)
@@ -468,58 +473,61 @@ func (r *repo) LoadCausalEdgesForEvents(ctx context.Context, eventIDs []string) 
 		return make([]app.CausalEdge, 0), nil
 	}
 	idSet := make(map[string]struct{}, len(eventIDs))
+	uniqueIDs := make([]string, 0, len(eventIDs))
 	for _, id := range eventIDs {
+		if _, exists := idSet[id]; exists {
+			continue
+		}
 		idSet[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
 	}
 
-	var rows *sql.Rows
-	var err error
-	if len(eventIDs) <= 400 {
-		args := make([]any, 0, len(eventIDs)*2)
-		placeholders := make([]string, len(eventIDs))
-		for i, id := range eventIDs {
-			placeholders[i] = "?"
-			args = append(args, id)
-		}
-		for _, id := range eventIDs {
-			args = append(args, id)
-		}
-		inClause := strings.Join(placeholders, ",")
-		rows, err = r.tx.QueryContext(ctx, fmt.Sprintf(`
-			SELECT source_event_id, target_event_id, explanation
-			FROM causal_edges
-			WHERE source_event_id IN (%s) AND target_event_id IN (%s)
-			ORDER BY source_event_id, target_event_id
-		`, inClause, inClause), args...)
-	} else {
-		rows, err = r.tx.QueryContext(ctx, `
-			SELECT source_event_id, target_event_id, explanation
-			FROM causal_edges
-			ORDER BY source_event_id, target_event_id
-		`)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read causal edges: %w", err)
-	}
-	defer rows.Close()
-
+	const chunkSize = 400
 	edges := make([]app.CausalEdge, 0)
-	for rows.Next() {
-		var edge app.CausalEdge
-		if err := rows.Scan(&edge.SourceEventID, &edge.TargetEventID, &edge.Explanation); err != nil {
-			return nil, fmt.Errorf("scan causal edge: %w", err)
+	for start := 0; start < len(uniqueIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(uniqueIDs) {
+			end = len(uniqueIDs)
 		}
-		if _, ok := idSet[edge.SourceEventID]; !ok {
-			continue
+		chunk := uniqueIDs[start:end]
+		args := make([]any, len(chunk))
+		placeholders := make([]string, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
 		}
-		if _, ok := idSet[edge.TargetEventID]; !ok {
-			continue
+		rows, err := r.tx.QueryContext(ctx, fmt.Sprintf(`
+			SELECT source_event_id, target_event_id, explanation
+			FROM causal_edges
+			WHERE source_event_id IN (%s)
+			ORDER BY source_event_id, target_event_id
+		`, strings.Join(placeholders, ",")), args...)
+		if err != nil {
+			return nil, fmt.Errorf("read causal edges: %w", err)
 		}
-		edges = append(edges, edge)
+		for rows.Next() {
+			var edge app.CausalEdge
+			if err := rows.Scan(&edge.SourceEventID, &edge.TargetEventID, &edge.Explanation); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan causal edge: %w", err)
+			}
+			if _, ok := idSet[edge.TargetEventID]; !ok {
+				continue
+			}
+			edges = append(edges, edge)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read causal edges: %w", err)
+		}
+		rows.Close()
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read causal edges: %w", err)
-	}
+	sort.Slice(edges, func(i, j int) bool {
+		if edges[i].SourceEventID != edges[j].SourceEventID {
+			return edges[i].SourceEventID < edges[j].SourceEventID
+		}
+		return edges[i].TargetEventID < edges[j].TargetEventID
+	})
 	return edges, nil
 }
 
@@ -893,9 +901,15 @@ func (r *repo) DeleteBook(ctx context.Context, bookID string) error {
 		return fmt.Errorf("delete book causal edges: %w", err)
 	}
 	if _, err := r.tx.ExecContext(ctx, `
-		UPDATE branches SET head_event_id = NULL, parent_branch_id = NULL, fork_event_id = NULL WHERE book_id = ?
+		UPDATE books SET latest_append_branch_id = NULL, latest_append_event_id = NULL WHERE id = ?
 	`, bookID); err != nil {
-		return fmt.Errorf("detach book branches: %w", err)
+		return fmt.Errorf("clear book latest append: %w", err)
+	}
+	// Preserve parent_branch_id and fork_event_id on non-baseline branches so their CHECK constraints stay valid until deletion.
+	if _, err := r.tx.ExecContext(ctx, `
+		UPDATE branches SET head_event_id = NULL WHERE book_id = ?
+	`, bookID); err != nil {
+		return fmt.Errorf("detach book branch heads: %w", err)
 	}
 	if _, err := r.tx.ExecContext(ctx, `
 		DELETE FROM events WHERE branch_id IN (SELECT id FROM branches WHERE book_id = ?)
@@ -925,26 +939,68 @@ func (r *repo) ImportBook(
 	`, book.ID, book.Title, book.Description, book.Visibility, ts, ts, book.BaselineBranchID, book.Revision); err != nil {
 		return app.Book{}, fmt.Errorf("insert imported book: %w", err)
 	}
+	branchStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO branches (id, book_id, name, head_event_id, baseline, parent_branch_id, fork_event_id, hypothesis)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported branch insert: %w", err)
+	}
+	defer branchStmt.Close()
 	for _, branch := range branches {
 		baselineInt := 0
 		if branch.Baseline {
 			baselineInt = 1
 		}
-		if _, err := r.tx.ExecContext(ctx, `
-			INSERT INTO branches (id, book_id, name, head_event_id, baseline, parent_branch_id, fork_event_id, hypothesis)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		`, branch.ID, branch.BookID, branch.Name, branch.HeadEventID, baselineInt, branch.ParentBranchID, branch.ForkEventID, branch.Hypothesis); err != nil {
+		if _, err := branchStmt.ExecContext(ctx,
+			branch.ID, branch.BookID, branch.Name, branch.HeadEventID, baselineInt, branch.ParentBranchID, branch.ForkEventID, branch.Hypothesis,
+		); err != nil {
 			return app.Book{}, fmt.Errorf("insert imported branch %q: %w", branch.Name, err)
 		}
 	}
+	eventStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO events (id, branch_id, predecessor_id, title, body, display_time, event_kind, created_at)
+		VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported event insert: %w", err)
+	}
+	defer eventStmt.Close()
+	sourceStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO event_sources (event_id, position, label, url)
+		VALUES (?, ?, ?, NULLIF(?, ''))
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported source insert: %w", err)
+	}
+	defer sourceStmt.Close()
 	for _, event := range events {
-		if err := r.InsertEvent(ctx, event, book.UpdatedAt); err != nil {
-			return app.Book{}, err
+		var predecessorID any
+		if event.PredecessorID != nil {
+			predecessorID = *event.PredecessorID
+		}
+		if _, err := eventStmt.ExecContext(ctx,
+			event.ID, event.BranchID, predecessorID, event.Title, event.Body, event.DisplayTime, event.Kind, ts,
+		); err != nil {
+			return app.Book{}, fmt.Errorf("insert event: %w", err)
+		}
+		for position, source := range event.Sources {
+			if _, err := sourceStmt.ExecContext(ctx, event.ID, position, source.Label, source.URL); err != nil {
+				return app.Book{}, fmt.Errorf("insert event source: %w", err)
+			}
 		}
 	}
+	edgeStmt, err := r.tx.PrepareContext(ctx, `
+		INSERT INTO causal_edges (source_event_id, target_event_id, explanation)
+		VALUES (?, ?, ?)
+	`)
+	if err != nil {
+		return app.Book{}, fmt.Errorf("prepare imported causal edge insert: %w", err)
+	}
+	defer edgeStmt.Close()
 	for _, edge := range edges {
-		if err := r.InsertCausalEdge(ctx, edge); err != nil {
-			return app.Book{}, err
+		if _, err := edgeStmt.ExecContext(ctx, edge.SourceEventID, edge.TargetEventID, edge.Explanation); err != nil {
+			return app.Book{}, fmt.Errorf("insert causal edge: %w", err)
 		}
 	}
 	return r.GetBook(ctx, book.ID)

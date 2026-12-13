@@ -512,7 +512,7 @@ function ExportCard({ book }: ExportCardProps) {
   return (
     <section className="maintenance-card" aria-labelledby={`${baseId}-heading`}>
       <header className="maintenance-card__header">
-        <h3 id={`${baseId}-heading`}>导入与导出</h3>
+        <h3 id={`${baseId}-heading`}>导出</h3>
         <span>单书快照</span>
       </header>
       <p className="maintenance-card__copy">

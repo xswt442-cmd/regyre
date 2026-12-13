@@ -1,14 +1,14 @@
 # regyre review context
 
-regyre is a Go and PostgreSQL application with a React and TypeScript reader,
-plus a Cloudflare Worker deployment boundary.
+regyre is a Go application backed by SQLite (default local mode) or PostgreSQL
+with a React and TypeScript reader, plus a Cloudflare Worker deployment boundary.
 
 - Treat branch ancestry and event causality as separate contracts. Forking at
   an event shares history through that event, after which each branch advances
   independently.
 - Keep append and fork rules in the Go application layer shared by HTTP and
-  MCP. PostgreSQL owns durable state, and the reader and DAG consume the same
-  stable event and branch IDs.
+  MCP. SQLite or PostgreSQL owns durable state via `internal/store`, and the
+  reader and DAG consume the same stable event and branch IDs.
 - Review transaction boundaries, concurrent appends, idempotency, retries,
   conflict handling, snapshot pagination, and isolation between comparisons.
 - Reading a book or its history must work without a model provider. External

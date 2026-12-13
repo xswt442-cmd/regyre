@@ -46,7 +46,7 @@ func run(ctx context.Context, args []string) error {
 	}
 
 	fsFlags := flag.NewFlagSet("regyre", flag.ContinueOnError)
-	dbFlag := fsFlags.String("db", "", "SQLite database file path (when DATABASE_URL is unset)")
+	dbFlag := fsFlags.String("db", "", "SQLite database file path (overrides DATABASE_URL and REGYRE_SQLITE_PATH)")
 	addrFlag := fsFlags.String("addr", "", "HTTP listen address (overrides REGYRE_ADDR)")
 	openFlag := fsFlags.Bool("open", false, "Open the local web UI in the default browser")
 	container := fsFlags.Bool("container", false, "Listen inside a private container network with the same port published on host loopback")
@@ -57,26 +57,25 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("usage: regyre [migrate] [--db path] [--addr host:port] [--open] [--container]")
 	}
 
-	config, err := loadServerConfig()
+	config, err := loadServerConfigWithFlags(*container, *addrFlag)
 	if err != nil {
 		return err
-	}
-	if *addrFlag != "" {
-		if err := validateServerAddr(*addrFlag); err != nil {
-			return err
-		}
-		config.Addr = *addrFlag
 	}
 
 	var db *sql.DB
 	var store app.Store
+	var pgStore *postgres.Store
 	var dbDesc string
 
+	sqliteOverride := strings.TrimSpace(*dbFlag)
 	dsn := os.Getenv("DATABASE_URL")
-	if *container && (config.Hosted || dsn == "") {
+	if config.Hosted && sqliteOverride != "" {
+		return errors.New("--db cannot be used in hosted mode")
+	}
+	if *container && (config.Hosted || sqliteOverride != "" || dsn == "") {
 		return errors.New("--container requires local mode and DATABASE_URL")
 	}
-	if dsn != "" {
+	if sqliteOverride == "" && dsn != "" {
 		db, err = sql.Open("pgx", dsn)
 		if err != nil {
 			return errors.New("invalid DATABASE_URL")
@@ -89,13 +88,14 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		store = postgres.NewStore(db)
+		pgStore = postgres.NewStore(db)
+		store = pgStore
 		dbDesc = "PostgreSQL (DATABASE_URL)"
 	} else {
 		if config.Hosted {
 			return errors.New("DATABASE_URL is required in hosted mode")
 		}
-		sqlitePath := strings.TrimSpace(*dbFlag)
+		sqlitePath := sqliteOverride
 		if sqlitePath == "" {
 			sqlitePath = strings.TrimSpace(os.Getenv("REGYRE_SQLITE_PATH"))
 		}
@@ -166,9 +166,10 @@ func run(ctx context.Context, args []string) error {
 			Secret:        config.GatewaySecret,
 			OwnerEmail:    config.OwnerEmail,
 			OwnerPassword: config.OwnerPassword,
+			SessionStore:  pgStore,
 		}
 	}
-	toolServer := mcpapi.NewServer(service, origin)
+	toolServer := mcpapi.NewServerWithMode(service, origin, config.Hosted)
 	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return toolServer
 	}, &mcp.StreamableHTTPOptions{

@@ -486,7 +486,7 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
 
       await page.reload({ waitUntil: "domcontentloaded" });
       await expect(
-        page.getByRole("heading", { name: "本地书架", exact: true }),
+        page.getByRole("heading", { name: "托管书架", exact: true }),
       ).toBeVisible();
       const bookLink = page.getByRole("link", {
         name: `打开《${title}》`,

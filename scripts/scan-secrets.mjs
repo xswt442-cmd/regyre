@@ -85,6 +85,10 @@ function looksLikeSecret(rawValue, { minimumLength, minimumEntropy }) {
     return false;
   }
 
+  if (/^[0-9a-f]{32,}$/i.test(value)) {
+    return shannonEntropy(value) >= 3.2;
+  }
+
   const characterClasses = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((pattern) =>
     pattern.test(value),
   );
@@ -92,8 +96,16 @@ function looksLikeSecret(rawValue, { minimumLength, minimumEntropy }) {
 }
 
 function ruleMatches(line, rule) {
-  const match = line.match(rule.pattern);
-  return Boolean(match && (!rule.validate || rule.validate(match)));
+  const flags = rule.pattern.flags.includes("g")
+    ? rule.pattern.flags
+    : `${rule.pattern.flags}g`;
+  const matcher = new RegExp(rule.pattern.source, flags);
+  for (const match of line.matchAll(matcher)) {
+    if (!rule.validate || rule.validate(match)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function scanText(text, rules = SECRET_RULES) {

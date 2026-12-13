@@ -45,7 +45,7 @@ func (s *Service) UpdateBook(
 	bookID string,
 	input BookEdit,
 ) (MutationResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return MutationResult{}, err
 	}
 	input.Title = strings.TrimSpace(input.Title)
@@ -93,10 +93,10 @@ func (s *Service) UpdateBranch(
 	bookID, branchID string,
 	input BranchEdit,
 ) (MutationResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return MutationResult{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return MutationResult{}, err
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -164,13 +164,13 @@ func (s *Service) UpdateEvent(
 	bookID, branchID, eventID string,
 	input EventEdit,
 ) (MutationResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return MutationResult{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return MutationResult{}, err
 	}
-	if err := validateUUID("eventId", eventID); err != nil {
+	if err := canonicalizeUUID("eventId", &eventID); err != nil {
 		return MutationResult{}, err
 	}
 	eventInput, err := normalizeEventInput(input.Event)
@@ -251,10 +251,10 @@ func (s *Service) DeleteBranch(
 	bookID, branchID string,
 	input DeleteInput,
 ) (MutationResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return MutationResult{}, err
 	}
-	if err := validateUUID("branchId", branchID); err != nil {
+	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return MutationResult{}, err
 	}
 	if !input.Confirm {
@@ -317,7 +317,7 @@ func (s *Service) DeleteBook(
 	bookID string,
 	input DeleteInput,
 ) (MutationResult, error) {
-	if err := validateUUID("bookId", bookID); err != nil {
+	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return MutationResult{}, err
 	}
 	if !input.Confirm {
