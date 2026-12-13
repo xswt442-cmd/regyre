@@ -110,66 +110,8 @@ describe("configuration and request boundaries", () => {
 });
 
 describe("owner session gate", () => {
-  it("shows the Chinese login page at the requested deep link on 401", async () => {
+  it("serves public and deep-link assets directly without forcing a login wall", async () => {
     const harness = createHarness({
-      originResponse: new Response(null, { status: 401 }),
-    });
-    const response = await harness.fetch(
-      `${canonicalOrigin}/books/book-1/graph?branch=branch-1&event=event-2`,
-      {
-        headers: {
-          Accept: "text/html",
-          Authorization: "Bearer user-secret",
-          "CF-Access-Client-Id": "user-client",
-          "CF-Access-Jwt-Assertion": "browser-jwt",
-          Cookie:
-            "CF_Authorization=cloudflare-secret; __Host-regyre=owner-token; theme=dark",
-          "X-Regyre-Client": "spoofed-owner",
-          "X-Regyre-Gateway-Secret": "spoofed-secret",
-        },
-      },
-    );
-
-    expect(response.status).toBe(401);
-    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("Content-Security-Policy")).toContain(
-      "connect-src 'self'",
-    );
-    expect(response.headers.get("Location")).toBeNull();
-    expect(response.headers.get("WWW-Authenticate")).toBeNull();
-
-    const body = await response.text();
-    expect(body).toContain('method="post"');
-    expect(body).toContain('action="/api/session"');
-    expect(body).toContain("登录书库");
-    expect(body).toContain('fetch("/api/session"');
-    expect(body).toContain("window.location.reload()");
-    expect(body).toContain("邮箱或密码不正确");
-    expect(body).not.toContain(gatewaySecret);
-    expect(body).not.toContain("origin-secret");
-    expect(harness.assetRequests).toHaveLength(0);
-
-    const sessionRequest = harness.originRequests[0];
-    expect(sessionRequest?.url).toBe(`${originBaseUrl}/api/session`);
-    expect(sessionRequest?.method).toBe("GET");
-    expect(sessionRequest?.headers.get("Cookie")).toBe(ownerCookie);
-    expect(sessionRequest?.headers.get("Authorization")).toBeNull();
-    expect(sessionRequest?.headers.get("CF-Access-Client-Id")).toBe(
-      "origin-client",
-    );
-    expect(sessionRequest?.headers.get("CF-Access-Client-Secret")).toBe(
-      "origin-secret",
-    );
-    expect(sessionRequest?.headers.get("X-Regyre-Client")).toBe("owner");
-    expect(sessionRequest?.headers.get("X-Regyre-Gateway-Secret")).toBe(
-      gatewaySecret,
-    );
-  });
-
-  it("serves assets only after GET /api/session returns 204", async () => {
-    const harness = createHarness({
-      originResponse: new Response(null, { status: 204 }),
       assetResponse: new Response("<html>reader</html>", {
         headers: {
           "Cache-Control": "public, max-age=3600",
@@ -180,7 +122,7 @@ describe("owner session gate", () => {
       }),
     });
     const response = await harness.fetch(
-      `${canonicalOrigin}/books/book-1?branch=branch-1`,
+      `${canonicalOrigin}/books/book-1/graph?branch=branch-1&event=event-2`,
       {
         headers: {
           Accept: "text/html",
@@ -195,10 +137,7 @@ describe("owner session gate", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("ETag")).toBeNull();
     expect(response.headers.get("Set-Cookie")).toBeNull();
-
-    expect(harness.originRequests[0]?.url).toBe(`${originBaseUrl}/api/session`);
-    expect(harness.originRequests[0]?.method).toBe("GET");
-    expect(harness.originRequests[0]?.headers.get("Cookie")).toBe(ownerCookie);
+    expect(harness.originRequests).toHaveLength(0);
 
     const assetRequest = harness.assetRequests[0];
     expect(assetRequest?.headers.get("Accept")).toBe("text/html");
@@ -206,37 +145,22 @@ describe("owner session gate", () => {
     expect(assetRequest?.headers.get("Cookie")).toBeNull();
   });
 
-  it("returns an empty login response for HEAD requests", async () => {
-    const harness = createHarness({
-      originResponse: new Response(null, { status: 401 }),
-    });
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`, {
-      method: "HEAD",
-    });
-
-    expect(response.status).toBe(401);
-    expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
-    expect(await response.text()).toBe("");
-  });
-
-  it("fails closed for unexpected session probe statuses", async () => {
+  it("fails closed for unexpected readyz session probe statuses", async () => {
     const harness = createHarness({
       originResponse: new Response("origin failure", { status: 503 }),
     });
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`);
+    const response = await harness.fetch(`${canonicalOrigin}/readyz`);
 
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "session_check_failed" });
-    expect(harness.assetRequests).toHaveLength(0);
   });
 
-  it("fails closed when the session probe cannot reach the origin", async () => {
+  it("fails closed when the readyz session probe cannot reach the origin", async () => {
     const harness = createHarness({ fetchError: true });
-    const response = await harness.fetch(`${canonicalOrigin}/books/book-1`);
+    const response = await harness.fetch(`${canonicalOrigin}/readyz`);
 
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({ error: "session_check_failed" });
-    expect(harness.assetRequests).toHaveLength(0);
   });
 
   it("does not probe the session for unsupported asset methods", async () => {

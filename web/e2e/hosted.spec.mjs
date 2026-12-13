@@ -128,8 +128,19 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
       expect(parseJSON(ready)).toEqual({ ready: true });
 
       const anonymousBooks = await server.gatewayRequest("/api/books");
-      expect(anonymousBooks.status).toBe(401);
-      statuses.anonymousAPI = anonymousBooks.status;
+      expect(anonymousBooks.status).toBe(200);
+      expect(parseJSON(anonymousBooks)).toEqual({ books: [] });
+
+      const anonymousWrite = await server.gatewayRequest("/api/books", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: server.publicOrigin,
+        },
+        body: JSON.stringify({ title: "Anon", description: "" }),
+      });
+      expect(anonymousWrite.status).toBe(401);
+      statuses.anonymousAPI = anonymousWrite.status;
 
       const wrongOrigin = await server.request("/api/session", {
         method: "POST",
@@ -455,16 +466,23 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
         const logout = await fetch("/api/session", { method: "DELETE" });
         const session = await fetch("/api/session");
         const books = await fetch("/api/books");
+        const write = await fetch("/api/books", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: "Anon", description: "" }),
+        });
         return {
           logout: logout.status,
           session: session.status,
           books: books.status,
+          write: write.status,
         };
       });
       expect(logoutMatrix).toEqual({
         logout: 204,
         session: 401,
-        books: 401,
+        books: 200,
+        write: 401,
       });
       expect(
         (await context.cookies(server.origin)).some(
@@ -486,6 +504,104 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
         readerUrl: read.readerUrl,
       },
     }, null, 2));
+  } finally {
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});
+
+test("P4 hosted anonymous empty home, public-only read, private 404, and owner login", async ({
+  page,
+}, testInfo) => {
+  let server;
+  let client;
+
+  try {
+    server = await startHostedRegyre();
+    client = await connectMcp(server.endpoint, "p4-hosted-seed");
+
+    // Seed a private book via MCP before anonymous visit.
+    const privateCreated = await callSuccess(client, "create_book", {
+      title: "P4 私密史书",
+      description: "不应暴露给匿名访客",
+    });
+
+    // 1. Anonymous visitor sees clean empty home page (no private book, no create/import buttons).
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "暂无公开史书", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "维护者登录", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "新建史书", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "导入史书（JSON）", exact: true })).toHaveCount(0);
+    await expect(page.getByText("P4 私密史书")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("p4-anonymous-empty-home.png") });
+
+    // Direct private deep link returns 404 / not-found state to anonymous visitor.
+    await page.goto(`${server.origin}/books/${privateCreated.book.id}`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading", { name: "无法打开史书" })).toBeVisible();
+
+    // 2. Owner logs in via UI dialog and creates + publishes a second book.
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
+    await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await page.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await page.getByRole("dialog").getByRole("button", { name: "登录", exact: true }).click();
+
+    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+    await expect(page.getByText("P4 私密史书")).toBeVisible();
+
+    const publicCreated = await callSuccess(client, "create_book", {
+      title: "P4 公开史书",
+      description: "匿名只读可见",
+    });
+    const appended = await callSuccess(client, "append_events", {
+      bookId: publicCreated.book.id,
+      branchId: publicCreated.book.baselineBranchId,
+      operationId: "p4-pub-1",
+      expectedRevision: 1,
+      expectedHeadId: null,
+      events: [
+        {
+          key: "pub-e1",
+          title: "公开起点",
+          body: "公开正文内容。",
+          sources: [],
+        },
+      ],
+    });
+    await callSuccess(client, "fork_branch", {
+      bookId: publicCreated.book.id,
+      parentBranchId: publicCreated.book.baselineBranchId,
+      eventId: appended.headEventId,
+      name: "公开推演",
+      hypothesis: "公开推演假设",
+    });
+
+    await page.goto(`${server.origin}/books/${publicCreated.book.id}`, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护史书", exact: true }).click();
+    await page.getByLabel("可见性", { exact: true }).selectOption("public");
+    await page.getByRole("button", { name: "保存史书", exact: true }).click();
+    await expect(page.getByText("史书信息已保存。")).toBeVisible();
+
+    // 3. Owner logs out; anonymous sees only the public book and read-only reader/graph/compare.
+    await page.getByRole("button", { name: "退出登录", exact: true }).click();
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await expect(page.getByText("P4 公开史书")).toBeVisible();
+    await expect(page.getByText("P4 私密史书")).toHaveCount(0);
+
+    await page.getByRole("link", { name: /打开《P4 公开史书》/ }).click();
+    await expect(page.getByRole("heading", { name: "公开起点", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "维护史书", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "修订事件", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "从此事件分叉", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "保存事件", exact: true })).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("p4-anonymous-public-reader.png") });
+
+    await page.getByRole("link", { name: "关系图", exact: true }).click();
+    await expect(page.locator(".graph-viewport")).toBeVisible();
   } finally {
     if (client) {
       await client.close();

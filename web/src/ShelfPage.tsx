@@ -20,6 +20,7 @@ import {
   readLastLocation,
   useDocumentTitle,
 } from "./routing";
+import { useSession } from "./session";
 
 type BooksState =
   | { status: "loading" }
@@ -91,11 +92,23 @@ function BooksError({ message, onRetry }: BooksErrorProps) {
 }
 
 interface BooksEmptyProps {
+  canWrite: boolean;
   onCreate: () => void;
   onImport: () => void;
 }
 
-function BooksEmpty({ onCreate, onImport }: BooksEmptyProps) {
+function BooksEmpty({ canWrite, onCreate, onImport }: BooksEmptyProps) {
+  if (!canWrite) {
+    return (
+      <section
+        className="state-panel state-panel--empty"
+        aria-labelledby="empty-title"
+      >
+        <h2 id="empty-title">暂无公开史书</h2>
+      </section>
+    );
+  }
+
   return (
     <section
       className="state-panel state-panel--empty"
@@ -289,6 +302,7 @@ function CreateBookForm({
 }
 
 export default function ShelfPage() {
+  const { canWrite, authenticated } = useSession();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const submitRef = useRef(false);
   const [requestKey, setRequestKey] = useState(0);
@@ -329,7 +343,7 @@ export default function ShelfPage() {
     return () => {
       controller.abort();
     };
-  }, [requestKey]);
+  }, [requestKey, authenticated]);
 
   function openCreateForm(): void {
     setImportOpen(false);
@@ -411,7 +425,7 @@ export default function ShelfPage() {
         </p>
       </section>
 
-      {createOpen && (
+      {canWrite && createOpen && (
         <CreateBookForm
           title={title}
           description={description}
@@ -430,19 +444,19 @@ export default function ShelfPage() {
         />
       )}
 
-      {importOpen && <BookImport onCancel={closeImportForm} />}
+      {canWrite && importOpen && <BookImport onCancel={closeImportForm} />}
 
       <section className="shelf" aria-labelledby="shelf-title">
         <header className="shelf-header">
           <div className="shelf-title-group">
-            <h2 id="shelf-title">全部史书</h2>
+            <h2 id="shelf-title">{canWrite ? "全部史书" : "公开史书"}</h2>
             {bookCount !== null && (
               <p className="shelf-count" aria-live="polite">
                 {bookCount} 部
               </p>
             )}
           </div>
-          {!createOpen && !importOpen && !showEmpty && (
+          {canWrite && !createOpen && !importOpen && !showEmpty && (
             <div className="shelf-actions">
               <button
                 className="button button--secondary"
@@ -483,6 +497,7 @@ export default function ShelfPage() {
           )}
           {showEmpty && (
             <BooksEmpty
+              canWrite={canWrite}
               onCreate={openCreateForm}
               onImport={openImportForm}
             />

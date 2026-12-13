@@ -2,6 +2,7 @@ export interface Book {
   id: string;
   title: string;
   description: string;
+  visibility?: "private" | "public";
   updatedAt: string;
   revision: number;
   baselineBranchId?: string;
@@ -134,6 +135,7 @@ export interface ForkInput {
 export interface BookEdit {
   title: string;
   description: string;
+  visibility?: "private" | "public";
   expectedRevision: number;
 }
 

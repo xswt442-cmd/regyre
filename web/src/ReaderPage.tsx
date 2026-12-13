@@ -38,6 +38,7 @@ import {
   useDocumentTitle,
   useLocation,
 } from "./routing";
+import { useSession } from "./session";
 
 interface ReaderPageProps {
   bookId: string;
@@ -127,6 +128,7 @@ export default function ReaderPage({
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const [forkEventId, setForkEventId] = useState<string | null>(null);
   const [editEventId, setEditEventId] = useState<string | null>(null);
+  const { canWrite } = useSession();
   const [maintenanceOpen, setMaintenanceOpen] = useState(false);
 
   const readyBook = bookState.status === "ready" ? bookState.book : null;
@@ -678,15 +680,17 @@ export default function ReaderPage({
           >
             复制当前页链接
           </button>
-          <button
-            className="button button--secondary"
-            type="button"
-            onClick={() => setMaintenanceOpen((current) => !current)}
-            aria-expanded={maintenanceOpen}
-            aria-controls="book-maintenance-panel"
-          >
-            {maintenanceOpen ? "收起维护" : "维护史书"}
-          </button>
+          {canWrite && (
+            <button
+              className="button button--secondary"
+              type="button"
+              onClick={() => setMaintenanceOpen((current) => !current)}
+              aria-expanded={maintenanceOpen}
+              aria-controls="book-maintenance-panel"
+            >
+              {maintenanceOpen ? "收起维护" : "维护史书"}
+            </button>
+          )}
         </div>
       </header>
 
@@ -709,7 +713,7 @@ export default function ReaderPage({
         </p>
       )}
 
-      {maintenanceOpen && currentBranch && (
+      {canWrite && maintenanceOpen && currentBranch && (
         <div id="book-maintenance-panel">
           <BookMaintenance
             book={book}
@@ -1018,44 +1022,48 @@ export default function ReaderPage({
                           >
                             复制链接
                           </button>
-                          <button
-                            className="text-button"
-                            type="button"
-                            onClick={() => {
-                              setEditEventId((current) =>
-                                current === event.id ? null : event.id,
-                              );
-                              setForkEventId(null);
-                            }}
-                            aria-label={`修订《${title}》`}
-                            aria-expanded={editEventId === event.id}
-                            aria-controls={
-                              editEventId === event.id
-                                ? editFormId
-                                : undefined
-                            }
-                          >
-                            修订事件
-                          </button>
-                          <button
-                            className="text-button"
-                            type="button"
-                            onClick={() => {
-                              setForkEventId((current) =>
-                                current === event.id ? null : event.id,
-                              );
-                              setEditEventId(null);
-                            }}
-                            aria-label={`从《${title}》分叉`}
-                            aria-expanded={forkEventId === event.id}
-                            aria-controls={
-                              forkEventId === event.id
-                                ? forkFormId
-                                : undefined
-                            }
-                          >
-                            从此事件分叉
-                          </button>
+                          {canWrite && (
+                            <button
+                              className="text-button"
+                              type="button"
+                              onClick={() => {
+                                setEditEventId((current) =>
+                                  current === event.id ? null : event.id,
+                                );
+                                setForkEventId(null);
+                              }}
+                              aria-label={`修订《${title}》`}
+                              aria-expanded={editEventId === event.id}
+                              aria-controls={
+                                editEventId === event.id
+                                  ? editFormId
+                                  : undefined
+                              }
+                            >
+                              修订事件
+                            </button>
+                          )}
+                          {canWrite && (
+                            <button
+                              className="text-button"
+                              type="button"
+                              onClick={() => {
+                                setForkEventId((current) =>
+                                  current === event.id ? null : event.id,
+                                );
+                                setEditEventId(null);
+                              }}
+                              aria-label={`从《${title}》分叉`}
+                              aria-expanded={forkEventId === event.id}
+                              aria-controls={
+                                forkEventId === event.id
+                                  ? forkFormId
+                                  : undefined
+                              }
+                            >
+                              从此事件分叉
+                            </button>
+                          )}
                           {compareBranches && (
                             <AppLink
                               className="text-button"
@@ -1107,38 +1115,40 @@ export default function ReaderPage({
           )}
         </section>
 
-        <aside className="reader-aside">
-          {readyBranch ? (
-            <>
-              <AgentHandoff
-                bookId={bookId}
-                bookTitle={bookTitle}
-                branch={readyBranch.branch}
-                revision={readyBranch.revision}
-                selectedEvent={selectedEvent}
-                headEvent={headEvent}
-                onOpenNewHead={(detail) => {
-                  setBranchState({ status: "ready", detail });
-                  updateBranchMetadata(detail);
-                  setNotice(null);
-                }}
-              />
-              <EventComposer
-                key={readyBranch.branch.id}
-                branch={readyBranch.branch}
-                visibleEvents={readyBranch.events}
-                expectedRevision={readyBranch.revision}
-                expectedHeadId={readyBranch.branch.headEventId}
-                onAppend={appendToCurrentBranch}
-                onReloadHead={reloadCurrentBranch}
-              />
-            </>
-          ) : (
-            <div className="composer-placeholder">
-              <p>分支正文读取后即可继续写。</p>
-            </div>
-          )}
-        </aside>
+        {canWrite && (
+          <aside className="reader-aside">
+            {readyBranch ? (
+              <>
+                <AgentHandoff
+                  bookId={bookId}
+                  bookTitle={bookTitle}
+                  branch={readyBranch.branch}
+                  revision={readyBranch.revision}
+                  selectedEvent={selectedEvent}
+                  headEvent={headEvent}
+                  onOpenNewHead={(detail) => {
+                    setBranchState({ status: "ready", detail });
+                    updateBranchMetadata(detail);
+                    setNotice(null);
+                  }}
+                />
+                <EventComposer
+                  key={readyBranch.branch.id}
+                  branch={readyBranch.branch}
+                  visibleEvents={readyBranch.events}
+                  expectedRevision={readyBranch.revision}
+                  expectedHeadId={readyBranch.branch.headEventId}
+                  onAppend={appendToCurrentBranch}
+                  onReloadHead={reloadCurrentBranch}
+                />
+              </>
+            ) : (
+              <div className="composer-placeholder">
+                <p>分支正文读取后即可继续写。</p>
+              </div>
+            )}
+          </aside>
+        )}
       </div>
     </main>
   );

@@ -9,6 +9,7 @@ import {
   useDocumentTitle,
   useLocation,
 } from "./routing";
+import { SessionProvider, useSession } from "./session";
 
 function NotFoundPage() {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -46,7 +47,8 @@ function decodePathSegment(value: string): string | null {
   }
 }
 
-export default function App() {
+function AppShell() {
+  const { mode, authenticated, openLogin, logout } = useSession();
   const location = useLocation();
   const queryIndex = location.indexOf("?");
   const pathname =
@@ -108,16 +110,44 @@ export default function App() {
               <span className="brand-subtitle">史书工作台</span>
             </span>
           </AppLink>
-          {bookId && (
-            <nav className="header-nav" aria-label="史书导航">
+          <nav className="header-nav" aria-label="史书导航">
+            {bookId && (
               <AppLink className="header-link" href="/">
                 返回书架
               </AppLink>
-            </nav>
-          )}
+            )}
+            {mode === "hosted" && !authenticated && (
+              <button
+                className="header-link header-session-button"
+                type="button"
+                onClick={openLogin}
+              >
+                维护者登录
+              </button>
+            )}
+            {mode === "hosted" && authenticated && (
+              <button
+                className="header-link header-session-button"
+                type="button"
+                onClick={() => {
+                  void logout();
+                }}
+              >
+                退出登录
+              </button>
+            )}
+          </nav>
         </div>
       </header>
       {content}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <SessionProvider>
+      <AppShell />
+    </SessionProvider>
   );
 }

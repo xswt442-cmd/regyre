@@ -125,6 +125,9 @@ function BookEditForm({
   const submitRef = useRef(false);
   const [title, setTitle] = useState(book.title);
   const [description, setDescription] = useState(book.description);
+  const [visibility, setVisibility] = useState<"private" | "public">(
+    book.visibility === "public" ? "public" : "private",
+  );
   const [titleError, setTitleError] = useState<string | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -134,6 +137,7 @@ function BookEditForm({
 
   const titleId = `${baseId}-book-title`;
   const descriptionId = `${baseId}-book-description`;
+  const visibilityId = `${baseId}-book-visibility`;
   const titleErrorId = `${baseId}-book-title-error`;
 
   async function handleSubmit(
@@ -163,6 +167,7 @@ function BookEditForm({
       const result = await updateBook(book.id, {
         title: title.trim(),
         description: description.trim(),
+        visibility,
         expectedRevision,
       });
       await onSaved(result);
@@ -244,6 +249,25 @@ function BookEditForm({
             rows={4}
             disabled={submitting}
           />
+        </div>
+        <div className="field">
+          <label htmlFor={visibilityId}>可见性</label>
+          <select
+            className="input"
+            id={visibilityId}
+            value={visibility}
+            onChange={(event) => {
+              setVisibility(
+                event.target.value === "public" ? "public" : "private",
+              );
+              setRequestError(null);
+              setStatus(null);
+            }}
+            disabled={submitting}
+          >
+            <option value="private">私密（仅维护者可见）</option>
+            <option value="public">公开（允许匿名只读浏览）</option>
+          </select>
         </div>
         {requestError && (
           <div className="status-message status-message--error" role="alert">

@@ -14,7 +14,6 @@ import {
   sanitizeAssetRequest,
   sanitizeResponse,
 } from "./http.js";
-import { loginResponse } from "./login.js";
 import {
   fetchOwnerSession,
   proxyRequest,
@@ -115,20 +114,6 @@ export function createWorker(
             requestLog(route.kind, 405, identity, config.version, "method_not_allowed"),
           );
           return jsonError(405, "method_not_allowed", config.version);
-        }
-
-        const session = await checkOwnerSession(request, config, fetchOrigin);
-        if (session === "required") {
-          logEvent(
-            requestLog(route.kind, 401, identity, config.version, "session_required"),
-          );
-          return loginResponse(request.method, config.version);
-        }
-        if (session === "unavailable") {
-          logEvent(
-            requestLog(route.kind, 502, identity, config.version, "session_check_failed"),
-          );
-          return jsonError(502, "session_check_failed", config.version);
         }
 
         try {

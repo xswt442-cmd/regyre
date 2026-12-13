@@ -1720,3 +1720,41 @@ p {
     transition-duration: 0.01ms !important;
   }
 }
+
+.header-session-button {
+  background: transparent;
+  cursor: pointer;
+}
+
+.login-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.56);
+}
+
+.login-dialog {
+  width: min(26rem, 100%);
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+
+.login-dialog__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.login-dialog__header h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
