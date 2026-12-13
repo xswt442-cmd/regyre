@@ -902,6 +902,7 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
 
 test("P7 hosted handoff refresh and book maintenance preserve concurrent private visibility and description", async ({
   page,
+  context,
 }) => {
   let server;
   let client;
@@ -931,12 +932,26 @@ test("P7 hosted handoff refresh and book maintenance preserve concurrent private
       }],
     });
 
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
+    await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await page.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await page.getByRole("dialog").getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+
+    const sessionCookie = (await context.cookies(server.origin)).find(
+      ({ name }) => name === "__Host-regyre",
+    );
+    assert.ok(sessionCookie, "owner session cookie must exist after login");
+    const ownerCookieHeader = `${sessionCookie.name}=${sessionCookie.value}`;
+
     const published = await server.gatewayRequest(`/api/books/${bookId}`, {
       method: "PATCH",
       headers: {
         ...gatewayHeaders(server),
         "Content-Type": "application/json",
         Origin: server.publicOrigin,
+        Cookie: ownerCookieHeader,
       },
       body: JSON.stringify({
         title: created.book.title,
@@ -946,13 +961,6 @@ test("P7 hosted handoff refresh and book maintenance preserve concurrent private
       }),
     });
     expect(published.status).toBe(200);
-
-    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
-    await page.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
-    await page.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
-    await page.getByRole("dialog").getByRole("button", { name: "登录", exact: true }).click();
-    await expect(page.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
 
     await page.goto(
       `${server.origin}/books/${bookId}?branch=${baselineId}&event=${firstAppend.headEventId}`,
@@ -966,6 +974,7 @@ test("P7 hosted handoff refresh and book maintenance preserve concurrent private
         ...gatewayHeaders(server),
         "Content-Type": "application/json",
         Origin: server.publicOrigin,
+        Cookie: ownerCookieHeader,
       },
       body: JSON.stringify({
         title: created.book.title,
@@ -1017,6 +1026,7 @@ test("P7 hosted handoff refresh and book maintenance preserve concurrent private
         ...gatewayHeaders(server),
         "Content-Type": "application/json",
         Origin: server.publicOrigin,
+        Cookie: ownerCookieHeader,
       },
       body: JSON.stringify({
         title: "B 外部改名",
