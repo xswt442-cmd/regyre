@@ -60,9 +60,9 @@ The parent chain from the baseline branch to the current branch.
 
 The condition under which a child branch explores what follows its fork point. It applies when the fork point is in the current visible history.
 
-**Revision**
+**Revision and change version**
 
-An integer identifying the current content state of a book. Editing a book, branch, or event and deleting a branch advance it. Appending and forking do not.
+`revision` identifies shared history state (advanced by book, branch, or event edits and branch deletions, not appends or forks). `changeVersion` advances on every book mutation, including appends and forks, and is checked alongside `revision` when deleting a book.
 
 ## Reading and relationships
 
@@ -134,4 +134,4 @@ An MCP continuation brief for an external agent. It includes the book, branch, r
 
 **Appearance**
 
-A browser-local display setting composed of color scheme, surface treatment, and motion feedback.
+A browser-local display setting composed of color scheme, font style, surface treatment, and motion feedback.

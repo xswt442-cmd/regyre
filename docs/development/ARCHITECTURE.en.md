@@ -64,7 +64,7 @@ The reader follows predecessors from the head to the root and returns events in 
 
 ## Revisions and concurrency
 
-The book-wide revision starts at 1. Editing a book, branch, or event and deleting a branch advance the revision. Appending and forking do not.
+The book-wide revision starts at 1. Editing a book, branch, or event and deleting a branch advance the revision. Appending and forking do not, while `changeVersion` advances on every mutation (including appends and forks) so whole-book deletion rejects stale requests.
 
 Editing a shared event affects every visible history that contains it. The first edit returns the affected branches and requires confirmation of the exact set before writing. A changed set requires another confirmation.
 
@@ -90,7 +90,7 @@ The local Go service serves `/`, the reader, graph, and comparison pages with an
 
 The frontend determines the current mode and write permission from `/api/session`. Anonymous reading of a public book keeps the reader, graph, comparison, and appearance settings. The server rejects every write attempt.
 
-Appearance has three independent axes: color scheme, surface treatment, and motion feedback. Choices are stored in the current browser's `localStorage`. A synchronous first-paint script writes root classes and `theme-color` before React loads. `prefers-reduced-motion` overrides the motion setting.
+Appearance has four independent axes: color scheme, font style, surface treatment, and motion feedback. Choices are stored in the current browser's `localStorage`. A synchronous first-paint script writes root classes and `theme-color` before React loads. `prefers-reduced-motion` overrides the motion setting.
 
 ## Archives and storage backends
 
