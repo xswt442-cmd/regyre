@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useSession } from "../lib/session";
 import AgentHandoff from "../components/AgentHandoff";
 import {
   fetchGraph,
@@ -333,6 +334,7 @@ function ComparisonSidePanel({
   active,
   onSelectBranch,
 }: ComparisonSidePanelProps) {
+  const { canWrite } = useSession();
   const sideName = side === "left" ? "左侧" : "右侧";
   const selectId = `compare-${side}-branch`;
   const headingId = `compare-${side}-heading`;
@@ -453,7 +455,7 @@ function ComparisonSidePanel({
             destinationEventId,
           )}
         >
-          继续这一侧
+          {canWrite ? "继续这一侧" : "阅读这一侧"}
         </AppLink>
         <AppLink
           className="button button--secondary"
@@ -467,14 +469,16 @@ function ComparisonSidePanel({
         </AppLink>
       </div>
 
-      <AgentHandoff
-        bookId={bookId}
-        bookTitle={graph.book.title.trim() || "未命名史书"}
-        branch={branch.branch}
-        revision={graph.book.revision}
-        selectedEvent={selectedEvent}
-        headEvent={headEvent}
-      />
+      {canWrite && (
+        <AgentHandoff
+          bookId={bookId}
+          bookTitle={graph.book.title.trim() || "未命名史书"}
+          branch={branch.branch}
+          revision={graph.book.revision}
+          selectedEvent={selectedEvent}
+          headEvent={headEvent}
+        />
+      )}
     </section>
   );
 }

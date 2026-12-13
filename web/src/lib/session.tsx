@@ -2,7 +2,6 @@ import {
   createContext,
   type FormEvent,
   type ReactNode,
-  useCallback,
   useContext,
   useEffect,
   useId,
@@ -15,107 +14,102 @@ export type AppMode = "local" | "hosted";
 interface SessionState {
   mode: AppMode;
   authenticated: boolean;
-  ready: boolean;
 }
 
 interface SessionContextValue extends SessionState {
   canWrite: boolean;
   openLogin: () => void;
   logout: () => Promise<void>;
-  refreshSession: () => Promise<void>;
 }
 
-const SessionContext = createContext<SessionContextValue>({
-  mode: "local",
-  authenticated: true,
-  ready: true,
-  canWrite: true,
-  openLogin: () => {},
-  logout: async () => {},
-  refreshSession: async () => {},
-});
+const SessionContext = createContext<SessionContextValue | null>(null);
 
 export function useSession(): SessionContextValue {
-  return useContext(SessionContext);
+  const session = useContext(SessionContext);
+  if (!session) throw new Error("Missing SessionProvider");
+  return session;
 }
 
-async function probeSession(signal?: AbortSignal): Promise<SessionState> {
+async function probeSession(signal: AbortSignal): Promise<SessionState> {
   const response = await fetch("/api/session", {
-    method: "GET",
     credentials: "same-origin",
-    headers: { Accept: "application/json" },
+    cache: "no-store",
     signal,
   });
-
   if (response.status === 200) {
-    return { mode: "local", authenticated: true, ready: true };
+    const session = await response.json();
+    if (session?.mode === "local" && session.authenticated === true) {
+      return { mode: "local", authenticated: true };
+    }
   }
-  if (response.status === 204) {
-    return { mode: "hosted", authenticated: true, ready: true };
+  if (response.status === 204 || response.status === 401) {
+    return { mode: "hosted", authenticated: response.status === 204 };
   }
-  if (response.status === 401) {
-    return { mode: "hosted", authenticated: false, ready: true };
-  }
-  return { mode: "local", authenticated: true, ready: true };
+  throw new Error("会话接口返回异常");
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<SessionState>({
-    mode: "local",
-    authenticated: true,
-    ready: false,
-  });
+  const [state, setState] = useState<SessionState | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
-
-  const refreshSession = useCallback(async () => {
-    try {
-      const next = await probeSession();
-      setState(next);
-    } catch {
-      setState((current) => ({ ...current, ready: true }));
-    }
-  }, []);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
     probeSession(controller.signal)
-      .then((next) => setState(next))
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return;
-        }
-        setState({ mode: "local", authenticated: true, ready: true });
+      .then((next) => {
+        if (!controller.signal.aborted) setState(next);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("无法确认当前会话，请检查服务连接。");
       });
     return () => controller.abort();
-  }, []);
+  }, [attempt]);
 
-  const logout = useCallback(async () => {
-    await fetch("/api/session", {
-      method: "DELETE",
-      credentials: "same-origin",
-    });
-    setState({ mode: "hosted", authenticated: false, ready: true });
-  }, []);
+  function refresh() {
+    setState(null);
+    setError("");
+    setAttempt((n) => n + 1);
+  }
 
-  const canWrite = state.mode === "local" || state.authenticated;
+  async function logout() {
+    setState(null);
+    try {
+      const response = await fetch("/api/session", {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      if (response.status !== 204) {
+        setError("退出失败，请重新检查会话。");
+        return;
+      }
+      setState({ mode: "hosted", authenticated: false });
+    } catch (cause) {
+      if (!(cause instanceof TypeError)) throw cause;
+      setError("无法连接服务，尚未确认退出。");
+    }
+  }
 
+  if (error) {
+    return (
+      <main className="state-panel" role="alert">
+        <p>{error}</p>
+        <button type="button" className="button" onClick={refresh}>重试</button>
+      </main>
+    );
+  }
+  if (!state) return <main role="status">正在确认会话…</main>;
   return (
     <SessionContext.Provider
-      value={{
-        ...state,
-        canWrite,
-        openLogin: () => setLoginOpen(true),
-        logout,
-        refreshSession,
-      }}
+      value={{ ...state, canWrite: state.authenticated, openLogin: () => setLoginOpen(true), logout }}
     >
       {children}
       {loginOpen && (
         <OwnerLoginDialog
           onClose={() => setLoginOpen(false)}
-          onLoggedIn={async () => {
+          onLoggedIn={() => {
             setLoginOpen(false);
-            await refreshSession();
+            refresh();
           }}
         />
       )}
@@ -125,7 +119,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
 interface OwnerLoginDialogProps {
   onClose: () => void;
-  onLoggedIn: () => Promise<void>;
+  onLoggedIn: () => void;
 }
 
 function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
@@ -155,7 +149,7 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
         body: JSON.stringify({ email: email.trim(), password }),
       });
       if (response.status === 204) {
-        await onLoggedIn();
+        onLoggedIn();
         return;
       }
       if (response.status === 401) {
