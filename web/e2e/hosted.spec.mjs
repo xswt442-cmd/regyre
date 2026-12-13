@@ -328,6 +328,13 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
           "fork_branch",
           "read_context",
           "append_events",
+          "update_book",
+          "update_branch",
+          "update_event",
+          "delete_branch",
+          "delete_book",
+          "export_book",
+          "import_book",
         ]),
       );
 
@@ -342,6 +349,7 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
       appended = await callSuccess(client, "append_events", {
         bookId: book.id,
         branchId,
+        expectedRevision: book.revision,
         expectedHeadId: null,
         operationId: randomUUID(),
         events: [{
@@ -366,6 +374,7 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
       read = await callSuccess(client, "read_context", {
         bookId: book.id,
         branchId,
+        expectedRevision: book.revision,
       });
       expect(read.events.map(({ id }) => id)).toContain(rootId);
       expectPublicReaderURL(read.readerUrl, server, book.id, branchId, rootId);

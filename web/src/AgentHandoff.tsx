@@ -21,6 +21,7 @@ interface AgentHandoffProps {
   bookId: string;
   bookTitle: string;
   branch: Branch;
+  revision: number;
   selectedEvent: ChronicleEvent | null;
   headEvent: ChronicleEvent | null;
   onOpenNewHead?: (detail: BranchDetail) => void;
@@ -30,6 +31,7 @@ interface HandoffState {
   bookId: string;
   branchId: string;
   branchName: string;
+  revision: number;
   headEventId: string | null;
   selectedEventId: string | null;
 }
@@ -49,12 +51,14 @@ function branchName(branch: Branch): string {
 function handoffState(
   bookId: string,
   branch: Branch,
+  revision: number,
   selectedEvent: ChronicleEvent | null,
 ): HandoffState {
   return {
     bookId,
     branchId: branch.id,
     branchName: branchName(branch),
+    revision,
     headEventId: branch.headEventId,
     selectedEventId: selectedEvent?.id ?? null,
   };
@@ -76,6 +80,10 @@ function staleReason(
     return "目标分支名称已变化";
   }
 
+  if (preview.revision !== current.revision) {
+    return "内容版本已变化";
+  }
+
   if (preview.headEventId !== current.headEventId) {
     return "当前分支末尾已变化";
   }
@@ -91,9 +99,10 @@ function buildInstruction(
   bookId: string,
   bookTitle: string,
   branch: Branch,
+  revision: number,
   selectedEvent: ChronicleEvent | null,
 ): HandoffPreview {
-  const state = handoffState(bookId, branch, selectedEvent);
+  const state = handoffState(bookId, branch, revision, selectedEvent);
   const serviceUrl = new URL("/mcp", window.location.origin).toString();
   const selectedEventId = selectedEvent?.id ?? null;
   const readerEventId = selectedEventId ?? branch.headEventId;
@@ -104,23 +113,25 @@ function buildInstruction(
   const expectedHead = branch.headEventId
     ? branch.headEventId
     : "null（空基线）";
+  const expectedRevision = revision;
   const selectedContext = selectedEventId
     ? `${selectedEventId}《${eventTitle(selectedEvent)}》`
     : "未选择（回链指向当前末尾）";
   const readInput = selectedEventId
-    ? `{ bookId, branchId, eventId: ${selectedEventId} }`
-    : "{ bookId, branchId }";
+    ? `{ bookId, branchId, expectedRevision: ${expectedRevision}, eventId: ${selectedEventId} }`
+    : `{ bookId, branchId, expectedRevision: ${expectedRevision} }`;
   const instruction = [
     "使用已配置凭据的 regyre MCP 继续这条史书分支。",
     `服务入口：${serviceUrl}`,
     `史书：${bookTitle.trim() || "未命名史书"}（bookId: ${bookId}）`,
     `目标分支：${branchName(branch)}（branchId: ${branch.id}）`,
+    `生成时内容版本：${expectedRevision}`,
     `生成时预期末尾：${expectedHead}`,
     `用户选中事件：${selectedContext}`,
     `交接回链：${readerUrl}`,
-    `先调用 read_context ${readInput}，核对 activeHypotheses 与 branch.headEventId；需要时用返回的 snapshotHeadId 和 nextAfterEventId 翻页。`,
-    "仅当 branch.headEventId 与生成时预期末尾一致，且用户已给出续写内容后，调用 append_events，并沿用上面的 bookId、branchId、expectedHeadId。网络重试必须复用同一 operationId 和完全相同的事件参数。",
-    "末尾已变时停止追加，返回新增上下文与 currentHeadId，由用户决定是否基于新末尾重新生成交接。",
+    `先调用 read_context ${readInput}，核对 revision、activeHypotheses 与 branch.headEventId；需要时用返回的 snapshotHeadId、nextAfterEventId 和同一 expectedRevision 翻页。`,
+    "仅当返回的 revision 与生成时内容版本一致、branch.headEventId 与生成时预期末尾一致，且用户已给出续写内容后，调用 append_events，并沿用上面的 bookId、branchId、expectedRevision、expectedHeadId。网络重试必须复用同一 operationId 和完全相同的事件参数。",
+    "版本或末尾已变时停止追加，返回新增上下文、currentRevision 与 currentHeadId，由用户决定是否基于最新内容重新生成交接。",
     "选中事件只用于阅读上下文。若要改变该事件之后的历史，先在界面从此事件分叉，再把新分支交给 Agent。",
   ].join("\n");
 
@@ -134,6 +145,7 @@ export default function AgentHandoff({
   bookId,
   bookTitle,
   branch,
+  revision,
   selectedEvent,
   headEvent,
   onOpenNewHead,
@@ -151,7 +163,7 @@ export default function AgentHandoff({
     "打开后按当前选中事件和分支末尾生成预览。",
   );
   const [manualCopy, setManualCopy] = useState(false);
-  const current = handoffState(bookId, branch, selectedEvent);
+  const current = handoffState(bookId, branch, revision, selectedEvent);
   const currentRef = useRef(current);
   currentRef.current = current;
   const stale = preview ? staleReason(preview.source, current) : null;
@@ -189,7 +201,13 @@ export default function AgentHandoff({
     try {
       const detail = await fetchBranch(bookId, branch.id, controller.signal);
       if (controller.signal.aborted) return;
-      const next = buildInstruction(bookId, bookTitle, detail.branch, selectedEvent);
+      const next = buildInstruction(
+        bookId,
+        bookTitle,
+        detail.branch,
+        detail.revision,
+        selectedEvent,
+      );
       setPreview({
         ...next,
         source: current,
@@ -309,6 +327,12 @@ export default function AgentHandoff({
                     <code>null</code>
                   </>
                 )}
+              </dd>
+            </div>
+            <div>
+              <dt>内容版本</dt>
+              <dd>
+                <code>{fresh ? fresh.revision : revision}</code>
               </dd>
             </div>
           </dl>

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import BookImport from "./BookImport";
 import {
   createBook,
   fetchBooks,
@@ -91,9 +92,10 @@ function BooksError({ message, onRetry }: BooksErrorProps) {
 
 interface BooksEmptyProps {
   onCreate: () => void;
+  onImport: () => void;
 }
 
-function BooksEmpty({ onCreate }: BooksEmptyProps) {
+function BooksEmpty({ onCreate, onImport }: BooksEmptyProps) {
   return (
     <section
       className="state-panel state-panel--empty"
@@ -101,9 +103,22 @@ function BooksEmpty({ onCreate }: BooksEmptyProps) {
     >
       <h2 id="empty-title">书架还是空的</h2>
       <p>先建一部史书，再从第一条基线记录开始。</p>
-      <button className="button button--primary" type="button" onClick={onCreate}>
-        新建史书
-      </button>
+      <div className="state-panel__actions">
+        <button
+          className="button button--primary"
+          type="button"
+          onClick={onCreate}
+        >
+          新建史书
+        </button>
+        <button
+          className="button button--secondary"
+          type="button"
+          onClick={onImport}
+        >
+          导入史书（JSON）
+        </button>
+      </div>
     </section>
   );
 }
@@ -279,6 +294,7 @@ export default function ShelfPage() {
   const [requestKey, setRequestKey] = useState(0);
   const [state, setState] = useState<BooksState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [titleError, setTitleError] = useState<string | null>(null);
@@ -316,6 +332,7 @@ export default function ShelfPage() {
   }, [requestKey]);
 
   function openCreateForm(): void {
+    setImportOpen(false);
     setCreateOpen(true);
     setTitleError(null);
     setCreateError(null);
@@ -329,6 +346,15 @@ export default function ShelfPage() {
     setCreateOpen(false);
     setTitleError(null);
     setCreateError(null);
+  }
+
+  function openImportForm(): void {
+    setCreateOpen(false);
+    setImportOpen(true);
+  }
+
+  function closeImportForm(): void {
+    setImportOpen(false);
   }
 
   function handleCreate(event: FormEvent<HTMLFormElement>): void {
@@ -369,7 +395,10 @@ export default function ShelfPage() {
 
   const bookCount = state.status === "success" ? state.books.length : null;
   const showEmpty =
-    state.status === "success" && state.books.length === 0 && !createOpen;
+    state.status === "success" &&
+    state.books.length === 0 &&
+    !createOpen &&
+    !importOpen;
 
   return (
     <main className="page page--shelf" id="main-content">
@@ -401,6 +430,8 @@ export default function ShelfPage() {
         />
       )}
 
+      {importOpen && <BookImport onCancel={closeImportForm} />}
+
       <section className="shelf" aria-labelledby="shelf-title">
         <header className="shelf-header">
           <div className="shelf-title-group">
@@ -411,14 +442,23 @@ export default function ShelfPage() {
               </p>
             )}
           </div>
-          {!createOpen && !showEmpty && (
-            <button
-              className="button button--primary"
-              type="button"
-              onClick={openCreateForm}
-            >
-              新建史书
-            </button>
+          {!createOpen && !importOpen && !showEmpty && (
+            <div className="shelf-actions">
+              <button
+                className="button button--secondary"
+                type="button"
+                onClick={openImportForm}
+              >
+                导入史书（JSON）
+              </button>
+              <button
+                className="button button--primary"
+                type="button"
+                onClick={openCreateForm}
+              >
+                新建史书
+              </button>
+            </div>
           )}
         </header>
 
@@ -441,10 +481,16 @@ export default function ShelfPage() {
               onRetry={() => setRequestKey((value) => value + 1)}
             />
           )}
-          {showEmpty && <BooksEmpty onCreate={openCreateForm} />}
+          {showEmpty && (
+            <BooksEmpty
+              onCreate={openCreateForm}
+              onImport={openImportForm}
+            />
+          )}
           {state.status === "success" &&
             state.books.length > 0 &&
-            !createOpen && <BooksList books={state.books} />}
+            !createOpen &&
+            !importOpen && <BooksList books={state.books} />}
         </div>
       </section>
     </main>

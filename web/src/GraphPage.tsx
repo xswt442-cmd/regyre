@@ -778,6 +778,7 @@ export default function GraphPage({
           bookId={bookId}
           bookTitle={graphTitle}
           branch={activeBranch}
+          revision={data.book.revision}
           selectedEvent={selectedEvent}
           headEvent={headEvent}
         />

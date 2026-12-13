@@ -3,6 +3,7 @@ export interface Book {
   title: string;
   description: string;
   updatedAt: string;
+  revision: number;
   baselineBranchId?: string;
   latestAppend?: {
     branchId: string;
@@ -61,6 +62,7 @@ export interface GraphData {
 }
 
 export interface BranchDetail {
+  revision: number;
   branch: Branch;
   events: ChronicleEvent[];
   causality: CausalEdge[];
@@ -82,6 +84,7 @@ export interface EventInput {
 }
 
 export interface AppendEventInput {
+  expectedRevision: number;
   operationId: string;
   expectedHeadId: string | null;
   event: EventInput;
@@ -108,6 +111,7 @@ export interface CausalEdgeInput {
 }
 
 export interface AppendEventsInput {
+  expectedRevision: number;
   operationId: string;
   expectedHeadId: string | null;
   events: BatchEventInput[];
@@ -127,22 +131,72 @@ export interface ForkInput {
   hypothesis: string;
 }
 
+export interface BookEdit {
+  title: string;
+  description: string;
+  expectedRevision: number;
+}
+
+export interface BranchEdit {
+  name: string;
+  hypothesis: string;
+  expectedRevision: number;
+  expectedHeadId: string | null;
+}
+
+export interface EventEdit {
+  event: EventInput;
+  expectedRevision: number;
+  expectedHeadId: string | null;
+  confirmedBranchIds?: string[];
+}
+
+export interface BranchDeleteInput {
+  confirm: true;
+  expectedRevision: number;
+  expectedHeadId: string | null;
+}
+
+export interface BookDeleteInput {
+  confirm: true;
+  expectedRevision: number;
+}
+
+export interface MutationResult {
+  revision: number;
+  confirmationRequired: boolean;
+  affectedBranches: Branch[];
+}
+
+export interface ImportBookResult {
+  book: BookDetail;
+  readerUrl: string;
+}
+
+export interface BookExport {
+  content: string;
+  contentType: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly currentHeadId: string | null;
+  readonly currentRevision: number | null;
 
   constructor(
     message: string,
     status: number,
     code: string,
     currentHeadId: string | null,
+    currentRevision: number | null,
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.currentHeadId = currentHeadId;
+    this.currentRevision = currentRevision;
   }
 }
 
@@ -165,6 +219,9 @@ function isBook(value: unknown): value is Book {
     typeof value.title === "string" &&
     typeof value.description === "string" &&
     typeof value.updatedAt === "string" &&
+    typeof value.revision === "number" &&
+    Number.isInteger(value.revision) &&
+    value.revision >= 1 &&
     (value.latestAppend == null ||
       (isRecord(value.latestAppend) &&
         typeof value.latestAppend.branchId === "string" &&
@@ -266,6 +323,9 @@ function isGraphData(value: unknown): value is GraphData {
 function isBranchDetail(value: unknown): value is BranchDetail {
   return (
     isRecord(value) &&
+    typeof value.revision === "number" &&
+    Number.isInteger(value.revision) &&
+    value.revision >= 1 &&
     isBranch(value.branch) &&
     Array.isArray(value.events) &&
     value.events.every(isChronicleEvent) &&
@@ -307,12 +367,34 @@ function isAppendEventsResult(
   );
 }
 
+function isMutationResult(value: unknown): value is MutationResult {
+  return (
+    isRecord(value) &&
+    typeof value.revision === "number" &&
+    Number.isInteger(value.revision) &&
+    value.revision >= 1 &&
+    typeof value.confirmationRequired === "boolean" &&
+    Array.isArray(value.affectedBranches) &&
+    value.affectedBranches.every(isBranch)
+  );
+}
+
+function isImportBookResult(value: unknown): value is ImportBookResult {
+  return (
+    isRecord(value) &&
+    isBookDetail(value.book) &&
+    typeof value.readerUrl === "string" &&
+    value.readerUrl.length > 0
+  );
+}
+
 function isErrorPayload(
   value: unknown,
 ): value is {
   error: string;
   code: string;
   currentHeadId?: string | null;
+  currentRevision?: number | null;
 } {
   return (
     isRecord(value) &&
@@ -320,7 +402,12 @@ function isErrorPayload(
     typeof value.code === "string" &&
     (value.currentHeadId === undefined ||
       value.currentHeadId === null ||
-      typeof value.currentHeadId === "string")
+      typeof value.currentHeadId === "string") &&
+    (value.currentRevision === undefined ||
+      value.currentRevision === null ||
+      (typeof value.currentRevision === "number" &&
+        Number.isInteger(value.currentRevision) &&
+        value.currentRevision >= 1))
   );
 }
 
@@ -391,6 +478,7 @@ async function requestJson(
         response.status,
         payload.code,
         payload.currentHeadId ?? null,
+        payload.currentRevision ?? null,
       );
     }
 
@@ -398,6 +486,7 @@ async function requestJson(
       `本地服务返回了 ${response.status}。`,
       response.status,
       "http_error",
+      null,
       null,
     );
   }
@@ -559,6 +648,193 @@ export async function appendEvents(
   return payload;
 }
 
+export async function updateBook(
+  bookId: string,
+  input: BookEdit,
+): Promise<MutationResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isMutationResult(payload)) {
+    throw new Error("修订史书接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function updateBranch(
+  bookId: string,
+  branchId: string,
+  input: BranchEdit,
+): Promise<MutationResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/branches/${encodeURIComponent(branchId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isMutationResult(payload)) {
+    throw new Error("修订分支接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function updateEvent(
+  bookId: string,
+  branchId: string,
+  eventId: string,
+  input: EventEdit,
+): Promise<MutationResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/branches/${encodeURIComponent(branchId)}/events/${encodeURIComponent(eventId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isMutationResult(payload)) {
+    throw new Error("修订事件接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function deleteBranch(
+  bookId: string,
+  branchId: string,
+  input: BranchDeleteInput,
+): Promise<MutationResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}/branches/${encodeURIComponent(branchId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isMutationResult(payload)) {
+    throw new Error("删除分支接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function deleteBook(
+  bookId: string,
+  input: BookDeleteInput,
+): Promise<MutationResult> {
+  const payload = await requestJson(
+    `/api/books/${encodeURIComponent(bookId)}`,
+    {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    },
+  );
+
+  if (!isMutationResult(payload)) {
+    throw new Error("删除史书接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function importBook(
+  archive: unknown,
+): Promise<ImportBookResult> {
+  const payload = await requestJson("/api/books/import", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(archive),
+  });
+
+  if (!isImportBookResult(payload)) {
+    throw new Error("导入史书接口返回的数据格式不正确。");
+  }
+
+  return payload;
+}
+
+export async function exportBook(
+  bookId: string,
+  format: "json" | "markdown",
+  signal?: AbortSignal,
+): Promise<BookExport> {
+  const response = await fetch(
+    `/api/books/${encodeURIComponent(bookId)}/export?format=${format}`,
+    {
+      method: "GET",
+      headers: {
+        Accept: format === "json" ? "application/json" : "text/markdown",
+      },
+      signal,
+    },
+  );
+  const content = await response.text();
+
+  if (!response.ok) {
+    let payload: unknown = null;
+
+    try {
+      payload = content ? (JSON.parse(content) as unknown) : null;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) {
+        throw error;
+      }
+    }
+
+    if (isErrorPayload(payload)) {
+      throw new ApiError(
+        payload.error,
+        response.status,
+        payload.code,
+        payload.currentHeadId ?? null,
+        payload.currentRevision ?? null,
+      );
+    }
+
+    throw new ApiError(
+      `本地服务返回了 ${response.status}。`,
+      response.status,
+      "http_error",
+      null,
+      null,
+    );
+  }
+
+  return {
+    content,
+    contentType:
+      response.headers.get("Content-Type") ??
+      (format === "json" ? "application/json" : "text/markdown"),
+  };
+}
+
 export async function forkBranch(
   bookId: string,
   parentBranchId: string,
@@ -608,6 +884,9 @@ export function getRequestErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case "conflict":
+        if (error.currentRevision !== null) {
+          return `内容版本已经变化（当前版本 ${error.currentRevision}）。草稿仍在，读取最新内容后再保存。`;
+        }
         return error.currentHeadId
           ? "分支末尾已经变化。草稿仍在，读取最新末尾后再保存。"
           : "这次保存的操作编号与已有内容冲突。请检查草稿后重试。";

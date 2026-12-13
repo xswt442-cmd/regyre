@@ -16,6 +16,13 @@ const REQUIRED_TOOLS = [
   "fork_branch",
   "read_context",
   "append_events",
+  "update_book",
+  "update_branch",
+  "update_event",
+  "delete_branch",
+  "delete_book",
+  "export_book",
+  "import_book",
 ];
 
 const SOURCES = {
@@ -214,11 +221,16 @@ export async function seedMcp(endpoint) {
       book.baselineBranchId,
       "create_book.book.baselineBranchId",
     );
+    const revision = assertRevision(
+      book.revision,
+      "create_book.book.revision",
+    );
     assertHttpUrl(created.readerUrl, "create_book.readerUrl");
 
     const baselineAppend = await appendBatch(client, {
       bookId: book.id,
       branchId: book.baselineBranchId,
+      expectedRevision: revision,
       expectedHeadId: null,
       events: BASELINE_EVENTS,
       causality: [
@@ -267,6 +279,7 @@ export async function seedMcp(endpoint) {
     const baselineOnlyAppend = await appendBatch(client, {
       bookId: book.id,
       branchId: book.baselineBranchId,
+      expectedRevision: revision,
       expectedHeadId: baselineSeedHeadId,
       events: BASELINE_ONLY_EVENTS,
       causality: [
@@ -293,6 +306,7 @@ export async function seedMcp(endpoint) {
     const alternateAppend = await appendBatch(client, {
       bookId: book.id,
       branchId: alternateBranch.id,
+      expectedRevision: revision,
       expectedHeadId: anchorId,
       events: ALTERNATE_EVENTS,
       causality: [
@@ -359,6 +373,7 @@ export async function seedMcp(endpoint) {
     const nestedAppend = await appendBatch(client, {
       bookId: book.id,
       branchId: nestedBranch.id,
+      expectedRevision: revision,
       expectedHeadId: nestedForkEventId,
       events: NESTED_EVENTS,
       causality: [
@@ -416,6 +431,7 @@ export async function seedMcp(endpoint) {
       baseline.id,
       baseline.headEventId,
       3,
+      revision,
     );
     const alternateContext = await readAllPages(
       client,
@@ -423,6 +439,7 @@ export async function seedMcp(endpoint) {
       alternate.id,
       alternate.headEventId,
       3,
+      revision,
     );
     const nestedContext = await readAllPages(
       client,
@@ -430,6 +447,7 @@ export async function seedMcp(endpoint) {
       nested.id,
       nested.headEventId,
       3,
+      revision,
     );
     const uniqueEvents = unionEventIDs([
       baselineContext.events,
@@ -485,6 +503,7 @@ export async function seedMcp(endpoint) {
     return {
       bookTitle: BOOK_TITLE,
       bookId: book.id,
+      revision,
       baselineId: baseline.id,
       baselineHeadId: baseline.headEventId,
       branchId: alternate.id,
@@ -540,6 +559,10 @@ export async function resumeMcp(endpoint, bookTitle) {
         book.baselineBranchId,
         "list_books.book.baselineBranchId",
       );
+      const revision = assertRevision(
+        book.revision,
+        "list_books.book.revision",
+      );
 
       const branchesBefore = await listBranches(primary, book.id);
       const baseline = requireBranch(branchesBefore, book.baselineBranchId);
@@ -560,6 +583,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         baseline.id,
         baseline.headEventId,
         3,
+        revision,
       );
       const baselineOnly = baselineBefore.events.find(
         (item) => item.title === BASELINE_ONLY_EVENTS[0].title,
@@ -572,6 +596,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         alternate.id,
         alternate.headEventId,
         3,
+        revision,
       );
       assert.ok(
         alternateBefore.pages.length > 1,
@@ -583,6 +608,7 @@ export async function resumeMcp(endpoint, bookTitle) {
       const selected = await callSuccess(primary, "read_context", {
         bookId: book.id,
         branchId: alternate.id,
+        expectedRevision: revision,
         snapshotHeadId: seenHeadId,
         eventId: seenHeadId,
         limit: 1,
@@ -599,18 +625,21 @@ export async function resumeMcp(endpoint, bookTitle) {
         nested.id,
         nested.headEventId,
         3,
+        revision,
       );
       const nestedHeadBefore = nested.headEventId;
       const raceA = raceArgs(
         book.id,
         nested.id,
         nestedHeadBefore,
+        revision,
         "A",
       );
       const raceB = raceArgs(
         book.id,
         nested.id,
         nestedHeadBefore,
+        revision,
         "B",
       );
       const [raceResultA, raceResultB] = await Promise.all([
@@ -660,6 +689,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         nested.id,
         winnerOutput.headEventId,
         200,
+        revision,
       );
       const nestedIDsAfterRace = new Set(
         nestedAfterRace.events.map((item) => item.id),
@@ -679,6 +709,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         bookId: book.id,
         branchId: nested.id,
         operationId: randomUUID(),
+        expectedRevision: revision,
         expectedHeadId: winnerOutput.headEventId,
         events: [
           event(
@@ -728,6 +759,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         nested.id,
         winnerOutput.headEventId,
         200,
+        revision,
       );
       const nestedIDsAfterRollback = nestedAfterRollback.events.map(
         (item) => item.id,
@@ -746,6 +778,7 @@ export async function resumeMcp(endpoint, bookTitle) {
       const resumedAppend = await appendBatch(primary, {
         bookId: book.id,
         branchId: alternate.id,
+        expectedRevision: revision,
         expectedHeadId: seenHeadId,
         events: RESUME_EVENTS,
         causality: [
@@ -769,6 +802,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         alternate.id,
         resumedAppend.headEventId,
         3,
+        revision,
       );
       const resumedIDs = Object.values(resumedAppend.eventIds);
       for (const eventId of resumedIDs) {
@@ -785,6 +819,7 @@ export async function resumeMcp(endpoint, bookTitle) {
         baseline.id,
         baseline.headEventId,
         3,
+        revision,
       );
       assert.deepEqual(
         baselineAfter.events.map((item) => item.id),
@@ -814,6 +849,7 @@ export async function resumeMcp(endpoint, bookTitle) {
       return {
         bookTitle: BOOK_TITLE,
         bookId: book.id,
+        revision,
         baselineId: baseline.id,
         baselineHeadId: baseline.headEventId,
         branchId: alternate.id,
@@ -872,7 +908,7 @@ export async function connectMcp(endpoint, suffix) {
   assertHttpUrl(endpoint, "MCP endpoint");
   const client = new Client(
     {
-      name: `regyre-p6-${suffix}`,
+      name: `regyre-p2-${suffix}`,
       version: "1.0.0",
     },
     { capabilities: {} },
@@ -936,6 +972,7 @@ async function appendBatch(
   {
     bookId,
     branchId,
+    expectedRevision,
     expectedHeadId,
     events,
     causality,
@@ -945,6 +982,7 @@ async function appendBatch(
   return callSuccess(client, "append_events", {
     bookId,
     branchId,
+    expectedRevision,
     operationId,
     expectedHeadId,
     events,
@@ -982,8 +1020,16 @@ function assertBatchResult(result, events, expectedHeadId, causalCount) {
   assert.equal(result.headEventId, predecessorId);
 }
 
-async function readAllPages(client, bookId, branchId, headId, limit) {
+async function readAllPages(
+  client,
+  bookId,
+  branchId,
+  headId,
+  limit,
+  expectedRevision,
+) {
   assertString(headId, "read_context.headId");
+  assertRevision(expectedRevision, "read_context.expectedRevision");
   const pages = [];
   const events = [];
   const seen = new Set();
@@ -993,6 +1039,7 @@ async function readAllPages(client, bookId, branchId, headId, limit) {
     const args = {
       bookId,
       branchId,
+      expectedRevision,
       snapshotHeadId: headId,
       limit,
     };
@@ -1001,6 +1048,7 @@ async function readAllPages(client, bookId, branchId, headId, limit) {
     }
     const page = await callSuccess(client, "read_context", args);
     assertRecord(page.branch, "read_context.branch");
+    assert.equal(page.revision, expectedRevision);
     assert.equal(page.snapshotHeadId, headId);
     assert.equal(page.branch.id, branchId);
     assert.ok(Array.isArray(page.events));
@@ -1077,11 +1125,18 @@ function hasCausalEdge(edges, sourceEventId, targetEventId) {
   return false;
 }
 
-function raceArgs(bookId, branchId, expectedHeadId, label) {
+function raceArgs(
+  bookId,
+  branchId,
+  expectedHeadId,
+  expectedRevision,
+  label,
+) {
   const key = `race-${label.toLowerCase()}`;
   return {
     bookId,
     branchId,
+    expectedRevision,
     operationId: randomUUID(),
     expectedHeadId,
     events: [
@@ -1135,6 +1190,14 @@ function assertRecord(value, label) {
 function assertString(value, label) {
   assert.equal(typeof value, "string", `${label} must be a string`);
   assert.notEqual(value.trim(), "", `${label} must not be blank`);
+}
+
+function assertRevision(value, label) {
+  assert.ok(
+    Number.isSafeInteger(value) && value >= 1,
+    `${label} must be a positive integer`,
+  );
+  return value;
 }
 
 function assertHttpUrl(value, label) {

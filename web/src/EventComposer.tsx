@@ -64,11 +64,13 @@ interface EventFailure {
   message: string;
   canReloadHead: boolean;
   currentHeadId: string | null;
+  currentRevision: number | null;
 }
 
 interface EventComposerProps {
   branch: Branch;
   visibleEvents: ChronicleEvent[];
+  expectedRevision: number;
   expectedHeadId: string | null;
   onAppend: (input: AppendEventsInput) => Promise<AppendEventsResult>;
   onReloadHead: () => Promise<void>;
@@ -254,6 +256,7 @@ function eventTitle(event: ChronicleEvent): string {
 export default function EventComposer({
   branch,
   visibleEvents,
+  expectedRevision,
   expectedHeadId,
   onAppend,
   onReloadHead,
@@ -513,6 +516,7 @@ export default function EventComposer({
         message: getRequestErrorMessage(error),
         canReloadHead: false,
         currentHeadId: null,
+        currentRevision: null,
       });
     } finally {
       setReloading(false);
@@ -577,6 +581,7 @@ export default function EventComposer({
       explanation: edge.explanation.trim(),
     }));
     const payloadKey = JSON.stringify({
+      expectedRevision,
       expectedHeadId,
       events,
       causality,
@@ -594,6 +599,7 @@ export default function EventComposer({
 
     try {
       const result = await onAppend({
+        expectedRevision,
         operationId: operationRef.current.id,
         expectedHeadId,
         events,
@@ -614,14 +620,15 @@ export default function EventComposer({
     } catch (error) {
       const isHeadConflict =
         error instanceof ApiError &&
-        error.code === "conflict" &&
-        error.currentHeadId !== null;
+        error.code === "conflict";
 
       setFailure({
         message: getRequestErrorMessage(error),
         canReloadHead: isHeadConflict,
         currentHeadId:
           error instanceof ApiError ? error.currentHeadId : null,
+        currentRevision:
+          error instanceof ApiError ? error.currentRevision : null,
       });
     } finally {
       submitRef.current = false;
@@ -634,7 +641,8 @@ export default function EventComposer({
       <header className="composer__header">
         <h2 id={composerTitleId}>继续写</h2>
         <p>
-          保存到 <strong>{branchLabel(branch)}</strong> 的当前末尾。
+          保存到 <strong>{branchLabel(branch)}</strong> 的当前末尾，内容版本{" "}
+          <strong>{expectedRevision}</strong>。
         </p>
       </header>
 
@@ -1063,6 +1071,11 @@ export default function EventComposer({
                 服务端当前末尾：<code>{failure.currentHeadId}</code>
               </p>
             )}
+            {failure.currentRevision !== null && (
+              <p className="status-message__detail">
+                服务端当前版本：<code>{failure.currentRevision}</code>
+              </p>
+            )}
             {failure.canReloadHead && (
               <button
                 className="button button--secondary"
@@ -1070,7 +1083,7 @@ export default function EventComposer({
                 onClick={reloadHead}
                 disabled={reloading || submitting}
               >
-                {reloading ? "正在读取…" : "读取最新末尾"}
+                {reloading ? "正在读取…" : "读取最新内容"}
               </button>
             )}
           </div>

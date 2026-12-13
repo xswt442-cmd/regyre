@@ -471,6 +471,7 @@ function ComparisonSidePanel({
         bookId={bookId}
         bookTitle={graph.book.title.trim() || "未命名史书"}
         branch={branch.branch}
+        revision={graph.book.revision}
         selectedEvent={selectedEvent}
         headEvent={headEvent}
       />

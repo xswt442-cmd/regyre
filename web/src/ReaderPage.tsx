@@ -4,6 +4,8 @@ import {
   useState,
 } from "react";
 import AgentHandoff from "./AgentHandoff";
+import BookMaintenance from "./BookMaintenance";
+import EventEditForm from "./EventEditForm";
 import EventComposer from "./EventComposer";
 import ForkForm from "./ForkForm";
 import { comparisonPair } from "./comparison";
@@ -22,12 +24,12 @@ import {
   type Branch,
   type BranchDetail,
   type ChronicleEvent,
-  type CausalEdge,
   type ForkInput,
 } from "./books";
 import {
   AppLink,
   bookPath,
+  clearLastLocation,
   comparePath,
   getLocationSnapshot,
   graphPath,
@@ -73,22 +75,6 @@ function eventKindLabel(kind: string, baselineBranch: boolean): string {
   }
 
   return "推演记录";
-}
-
-function mergeCausality(
-  current: CausalEdge[],
-  next: CausalEdge[],
-): CausalEdge[] {
-  const edges = new Map<string, CausalEdge>();
-
-  for (const edge of [...current, ...next]) {
-    edges.set(
-      `${edge.sourceEventId}\u0000${edge.targetEventId}\u0000${edge.explanation}`,
-      edge,
-    );
-  }
-
-  return [...edges.values()];
 }
 
 function ReaderSkeleton() {
@@ -140,6 +126,8 @@ export default function ReaderPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const [forkEventId, setForkEventId] = useState<string | null>(null);
+  const [editEventId, setEditEventId] = useState<string | null>(null);
+  const [maintenanceOpen, setMaintenanceOpen] = useState(false);
 
   const readyBook = bookState.status === "ready" ? bookState.book : null;
   const branches = bookState.status === "ready" ? bookState.branches : [];
@@ -202,6 +190,8 @@ export default function ReaderPage({
     setBranchState({ status: "idle" });
     setNotice(null);
     setForkEventId(null);
+    setEditEventId(null);
+    setMaintenanceOpen(false);
 
     Promise.all([
       fetchBook(bookId, controller.signal),
@@ -261,6 +251,7 @@ export default function ReaderPage({
     const controller = new AbortController();
     setBranchState({ status: "loading" });
     setForkEventId(null);
+    setEditEventId(null);
 
     fetchBranch(bookId, effectiveBranchId, controller.signal)
       .then((detail) => {
@@ -366,6 +357,8 @@ export default function ReaderPage({
   function handleBranchChange(nextBranchId: string): void {
     setNotice(null);
     setForkEventId(null);
+    setEditEventId(null);
+    setMaintenanceOpen(false);
     navigate(bookPath(bookId, nextBranchId));
   }
 
@@ -400,11 +393,45 @@ export default function ReaderPage({
 
       return {
         ...current,
+        book: {
+          ...current.book,
+          revision: Math.max(current.book.revision, detail.revision),
+        },
         branches: current.branches.map((branch) =>
           branch.id === detail.branch.id ? detail.branch : branch,
         ),
       };
     });
+  }
+
+  function applyReaderSnapshot(
+    book: BookDetail,
+    branches: Branch[],
+    detail: BranchDetail,
+  ): void {
+    setBookState({
+      status: "ready",
+      book,
+      branches: branches.map((branch) =>
+        branch.id === detail.branch.id ? detail.branch : branch,
+      ),
+    });
+    setBranchState({ status: "ready", detail });
+  }
+
+  async function reloadCurrentReaderData(): Promise<BranchDetail> {
+    if (!readyBranch) {
+      throw new Error("当前分支尚未读取完成。");
+    }
+
+    const [book, branches, detail] = await Promise.all([
+      fetchBook(bookId),
+      fetchBranches(bookId),
+      fetchBranch(bookId, readyBranch.branch.id),
+    ]);
+
+    applyReaderSnapshot(book, branches, detail);
+    return detail;
   }
 
   async function reloadCurrentBranch(): Promise<void> {
@@ -413,15 +440,13 @@ export default function ReaderPage({
     }
 
     const requestLocation = getLocationSnapshot();
-    const detail = await fetchBranch(bookId, readyBranch.branch.id);
+    const detail = await reloadCurrentReaderData();
     if (getLocationSnapshot() !== requestLocation) {
       return;
     }
     const targetEventId =
       detail.branch.headEventId ?? detail.events.at(-1)?.id ?? null;
 
-    setBranchState({ status: "ready", detail });
-    updateBranchMetadata(detail);
     saveLastLocation(bookId, detail.branch.id, targetEventId);
     navigate(bookPath(bookId, detail.branch.id, targetEventId), {
       replace: true,
@@ -446,6 +471,7 @@ export default function ReaderPage({
       }
 
       const legacyResult = await appendEvent(bookId, readyBranch.branch.id, {
+        expectedRevision: input.expectedRevision,
         operationId: input.operationId,
         expectedHeadId: input.expectedHeadId,
         event: {
@@ -466,45 +492,39 @@ export default function ReaderPage({
     }
 
     const currentLocation = getLocationSnapshot();
-    const branchLocation = bookPath(bookId, readyBranch.branch.id);
-    if (
-      currentLocation !== requestLocation &&
-      currentLocation !== branchLocation &&
-      !currentLocation.startsWith(`${branchLocation}&`)
-    ) {
+    if (currentLocation !== requestLocation) {
       return result;
     }
 
-    const nextEvents = [...readyBranch.events];
-
-    for (const event of result.events) {
-      if (!nextEvents.some((item) => item.id === event.id)) {
-        nextEvents.push(event);
-      }
+    const [book, detail] = await Promise.all([
+      fetchBook(bookId),
+      fetchBranch(bookId, readyBranch.branch.id),
+    ]);
+    if (getLocationSnapshot() !== requestLocation) {
+      return result;
     }
-
-    const nextDetail: BranchDetail = {
-      ...readyBranch,
-      branch: {
-        ...readyBranch.branch,
-        headEventId: result.headEventId,
-      },
-      events: nextEvents,
-      causality: mergeCausality(
-        readyBranch.causality,
-        result.causality,
-      ),
-    };
     const targetEventId =
       result.headEventId ??
       result.events.at(-1)?.id ??
       readyBranch.branch.headEventId;
 
-    setBranchState({ status: "ready", detail: nextDetail });
-    updateBranchMetadata(nextDetail);
+    setBookState((current) => {
+      if (current.status !== "ready") {
+        return current;
+      }
+
+      return {
+        ...current,
+        book,
+        branches: current.branches.map((branch) =>
+          branch.id === detail.branch.id ? detail.branch : branch,
+        ),
+      };
+    });
+    setBranchState({ status: "ready", detail });
     if (currentLocation === requestLocation) {
-      saveLastLocation(bookId, nextDetail.branch.id, targetEventId);
-      navigate(bookPath(bookId, nextDetail.branch.id, targetEventId));
+      saveLastLocation(bookId, detail.branch.id, targetEventId);
+      navigate(bookPath(bookId, detail.branch.id, targetEventId));
     }
 
     return result;
@@ -521,28 +541,18 @@ export default function ReaderPage({
       readyBranch.branch.id,
       input,
     );
-
-    setBookState((current) => {
-      if (current.status !== "ready") {
-        return current;
-      }
-
-      const branchExists = current.branches.some(
-        (item) => item.id === branch.id,
-      );
-
-      return {
-        ...current,
-        branches: branchExists
-          ? current.branches.map((item) =>
-              item.id === branch.id ? branch : item,
-            )
-          : [...current.branches, branch],
-      };
-    });
+    const [book, branches] = await Promise.all([
+      fetchBook(bookId),
+      fetchBranches(bookId),
+    ]);
     if (getLocationSnapshot() !== requestLocation) {
       return;
     }
+    setBookState({
+      status: "ready",
+      book,
+      branches,
+    });
     setForkEventId(null);
     setNotice(
       `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
@@ -550,6 +560,46 @@ export default function ReaderPage({
     navigate(
       bookPath(bookId, branch.id, branch.headEventId ?? input.eventId),
     );
+  }
+
+  async function handleEventUpdated(): Promise<void> {
+    setEditEventId(null);
+
+    try {
+      await reloadCurrentReaderData();
+      setNotice("事件修订已保存，正文、关系图与比较页会使用最新内容。");
+    } catch (error) {
+      setNotice(
+        `事件修订已保存，但刷新当前页失败。${getRequestErrorMessage(error)}`,
+      );
+    }
+  }
+
+  async function handleBranchDeleted(): Promise<void> {
+    const [book, branches] = await Promise.all([
+      fetchBook(bookId),
+      fetchBranches(bookId),
+    ]);
+    const baseline =
+      branches.find((branch) => branch.id === book.baselineBranchId) ??
+      branches.find((branch) => branch.baseline);
+
+    if (!baseline) {
+      throw new Error("删除分支后没有可打开的书基线。");
+    }
+
+    setMaintenanceOpen(false);
+    setEditEventId(null);
+    setBookState({ status: "ready", book, branches });
+    setBranchState({ status: "idle" });
+    saveLastLocation(bookId, baseline.id, baseline.headEventId);
+    setNotice("分支及其独有记录已删除。");
+    navigate(bookPath(bookId, baseline.id), { replace: true });
+  }
+
+  async function handleBookDeleted(): Promise<void> {
+    clearLastLocation(bookId);
+    navigate("/");
   }
 
   if (bookState.status === "loading") {
@@ -628,6 +678,15 @@ export default function ReaderPage({
           >
             复制当前页链接
           </button>
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={() => setMaintenanceOpen((current) => !current)}
+            aria-expanded={maintenanceOpen}
+            aria-controls="book-maintenance-panel"
+          >
+            {maintenanceOpen ? "收起维护" : "维护史书"}
+          </button>
         </div>
       </header>
 
@@ -650,6 +709,21 @@ export default function ReaderPage({
         </p>
       )}
 
+      {maintenanceOpen && currentBranch && (
+        <div id="book-maintenance-panel">
+          <BookMaintenance
+            book={book}
+            branch={currentBranch}
+            onClose={() => setMaintenanceOpen(false)}
+            onReload={async () => {
+              await reloadCurrentReaderData();
+            }}
+            onBranchDeleted={handleBranchDeleted}
+            onBookDeleted={handleBookDeleted}
+          />
+        </div>
+      )}
+
       {currentBranch && (
         <section
           className={`branch-context ${
@@ -666,6 +740,9 @@ export default function ReaderPage({
             <h2 id="branch-context-title">
               {currentBranch.name.trim() || "未命名分支"}
             </h2>
+            <p className="branch-context__revision">
+              内容版本 {readyBranch?.revision ?? book.revision}
+            </p>
           </div>
 
           {currentHypothesis ? (
@@ -759,6 +836,7 @@ export default function ReaderPage({
                 const title = eventTitle(event);
                 const isSpeculation = event.kind === "speculation";
                 const forkFormId = `fork-${event.id}`;
+                const editFormId = `edit-${event.id}`;
                 const forkHypothesis =
                   readyBranch.branch.forkEventId === event.id
                     ? readyBranch.branch.hypothesis.trim()
@@ -943,11 +1021,31 @@ export default function ReaderPage({
                           <button
                             className="text-button"
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              setEditEventId((current) =>
+                                current === event.id ? null : event.id,
+                              );
+                              setForkEventId(null);
+                            }}
+                            aria-label={`修订《${title}》`}
+                            aria-expanded={editEventId === event.id}
+                            aria-controls={
+                              editEventId === event.id
+                                ? editFormId
+                                : undefined
+                            }
+                          >
+                            修订事件
+                          </button>
+                          <button
+                            className="text-button"
+                            type="button"
+                            onClick={() => {
                               setForkEventId((current) =>
                                 current === event.id ? null : event.id,
-                              )
-                            }
+                              );
+                              setEditEventId(null);
+                            }}
                             aria-label={`从《${title}》分叉`}
                             aria-expanded={forkEventId === event.id}
                             aria-controls={
@@ -985,6 +1083,22 @@ export default function ReaderPage({
                           onCancel={() => setForkEventId(null)}
                         />
                       )}
+                      {editEventId === event.id && (
+                        <EventEditForm
+                          key={event.id}
+                          formId={editFormId}
+                          bookId={bookId}
+                          branchId={readyBranch.branch.id}
+                          event={event}
+                          expectedRevision={readyBranch.revision}
+                          expectedHeadId={readyBranch.branch.headEventId}
+                          onUpdated={handleEventUpdated}
+                          onReload={async () => {
+                            await reloadCurrentReaderData();
+                          }}
+                          onCancel={() => setEditEventId(null)}
+                        />
+                      )}
                     </article>
                   </li>
                 );
@@ -1000,6 +1114,7 @@ export default function ReaderPage({
                 bookId={bookId}
                 bookTitle={bookTitle}
                 branch={readyBranch.branch}
+                revision={readyBranch.revision}
                 selectedEvent={selectedEvent}
                 headEvent={headEvent}
                 onOpenNewHead={(detail) => {
@@ -1012,6 +1127,7 @@ export default function ReaderPage({
                 key={readyBranch.branch.id}
                 branch={readyBranch.branch}
                 visibleEvents={readyBranch.events}
+                expectedRevision={readyBranch.revision}
                 expectedHeadId={readyBranch.branch.headEventId}
                 onAppend={appendToCurrentBranch}
                 onReloadHead={reloadCurrentBranch}

@@ -191,6 +191,16 @@ export function saveLastLocation(
   }
 }
 
+export function clearLastLocation(bookId: string): void {
+  try {
+    window.localStorage.removeItem(lastLocationKey(bookId));
+  } catch (error) {
+    if (!(error instanceof DOMException)) {
+      throw error;
+    }
+  }
+}
+
 export function useDocumentTitle(title: string): void {
   useEffect(() => {
     document.title = title;
