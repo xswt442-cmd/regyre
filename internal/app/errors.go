@@ -9,9 +9,14 @@ var (
 )
 
 type ConflictError struct {
-	CurrentHeadID *string
+	CurrentRevision int64
+	Message         string
+	CurrentHeadID   *string
 }
 
 func (e *ConflictError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
 	return "branch head conflict"
 }

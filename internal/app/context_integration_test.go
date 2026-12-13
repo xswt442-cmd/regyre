@@ -111,9 +111,10 @@ func TestReadContextPostgresPagination(t *testing.T) {
 	}
 
 	secondPage, err := service.ReadContext(ctx, book.ID, child.ID, app.ContextInput{
-		SnapshotHeadID: &snapshotHeadID,
-		AfterEventID:   eventB.Event.ID,
-		Limit:          2,
+		SnapshotHeadID:   &snapshotHeadID,
+		ExpectedRevision: firstPage.Revision,
+		AfterEventID:     eventB.Event.ID,
+		Limit:            2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,9 +131,10 @@ func TestReadContextPostgresPagination(t *testing.T) {
 
 	appendEvent(t, ctx, service, book.ID, child.ID, "context-g", &eventE.Event.ID, "G")
 	pinned, err := service.ReadContext(ctx, book.ID, child.ID, app.ContextInput{
-		SnapshotHeadID: &snapshotHeadID,
-		AfterEventID:   eventB.Event.ID,
-		Limit:          2,
+		SnapshotHeadID:   &snapshotHeadID,
+		ExpectedRevision: firstPage.Revision,
+		AfterEventID:     eventB.Event.ID,
+		Limit:            2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -153,8 +155,9 @@ func TestReadContextPostgresPagination(t *testing.T) {
 	}
 
 	_, err = service.ReadContext(ctx, book.ID, child.ID, app.ContextInput{
-		AfterEventID: eventB.Event.ID,
-		Limit:        2,
+		ExpectedRevision: firstPage.Revision,
+		AfterEventID:     eventB.Event.ID,
+		Limit:            2,
 	})
 	if !errors.Is(err, app.ErrInvalid) {
 		t.Fatalf("cursor without snapshot error = %v, want ErrInvalid", err)
@@ -188,8 +191,9 @@ func appendEvent(
 ) app.AppendResult {
 	t.Helper()
 	result, err := service.Append(ctx, bookID, branchID, app.AppendInput{
-		OperationID:    operationID,
-		ExpectedHeadID: expectedHeadID,
+		ExpectedRevision: 1,
+		OperationID:      operationID,
+		ExpectedHeadID:   expectedHeadID,
 		Event: app.EventInput{
 			Title: title,
 			Body:  title + " body",

@@ -168,9 +168,9 @@ func (s *Service) ReadContext(
 	}
 	book := &result.Book
 	err = tx.QueryRowContext(ctx, `
-		SELECT id, title, description, updated_at, baseline_branch_id
+		SELECT id, title, description, updated_at, baseline_branch_id, revision
 		FROM books WHERE id = $1
-	`, bookID).Scan(&book.ID, &book.Title, &book.Description, &book.UpdatedAt, &book.BaselineBranchID)
+	`, bookID).Scan(&book.ID, &book.Title, &book.Description, &book.UpdatedAt, &book.BaselineBranchID, &result.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return BranchContext{}, ErrNotFound
 	}
@@ -180,6 +180,12 @@ func (s *Service) ReadContext(
 	result.Branch, err = loadBranchRecord(ctx, tx, bookID, branchID)
 	if err != nil {
 		return BranchContext{}, err
+	}
+	if input.AfterEventID != "" && input.ExpectedRevision == 0 {
+		return BranchContext{}, fmt.Errorf("%w: read the first page again and supply expectedRevision", ErrInvalid)
+	}
+	if input.ExpectedRevision != 0 && input.ExpectedRevision != result.Revision {
+		return BranchContext{}, &ConflictError{CurrentRevision: result.Revision, CurrentHeadID: result.Branch.HeadEventID, Message: "history changed; read the first page again"}
 	}
 	result.Lineage, err = readBranchLineage(ctx, tx, bookID, branchID)
 	if err != nil {

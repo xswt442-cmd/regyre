@@ -31,7 +31,7 @@ func (s *Service) Append(
 	}
 
 	batchResult, err := s.appendNormalizedBatch(ctx, bookID, branchID, BatchInput{
-		OperationID:    input.OperationID,
+		OperationID: input.OperationID, ExpectedRevision: input.ExpectedRevision,
 		ExpectedHeadID: input.ExpectedHeadID,
 		Events: []BatchEvent{{
 			Key:        appendSingleEventKey,
@@ -82,6 +82,10 @@ func (s *Service) appendNormalizedBatch(
 	}
 	defer tx.Rollback()
 
+	revision, err := lockBook(ctx, tx, bookID)
+	if err != nil {
+		return BatchResult{}, err
+	}
 	var currentHeadID sql.NullString
 	var baseline bool
 	err = tx.QueryRowContext(ctx, `
@@ -120,13 +124,19 @@ func (s *Service) appendNormalizedBatch(
 		}
 		return result, nil
 	case err == nil:
-		return BatchResult{}, &ConflictError{CurrentHeadID: nullableString(currentHeadID)}
+		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID)}
 	case !errors.Is(err, sql.ErrNoRows):
 		return BatchResult{}, fmt.Errorf("read append operation: %w", err)
 	}
 
+	if input.ExpectedRevision < 1 {
+		return BatchResult{}, fmt.Errorf("%w: read the branch again and supply expectedRevision", ErrInvalid)
+	}
+	if revision != input.ExpectedRevision {
+		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID), Message: "history changed; read the branch again"}
+	}
 	if !optionalStringsEqual(input.ExpectedHeadID, nullableString(currentHeadID)) {
-		return BatchResult{}, &ConflictError{CurrentHeadID: nullableString(currentHeadID)}
+		return BatchResult{}, &ConflictError{CurrentRevision: revision, CurrentHeadID: nullableString(currentHeadID)}
 	}
 
 	visible := make(map[string]struct{})

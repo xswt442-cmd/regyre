@@ -30,6 +30,7 @@ type Event struct {
 }
 
 type History struct {
+	Revision         int64              `json:"revision"`
 	Branch           Branch             `json:"branch"`
 	Events           []Event            `json:"events"`
 	Causality        []CausalEdge       `json:"causality"`
@@ -51,9 +52,10 @@ type EventInput struct {
 }
 
 type AppendInput struct {
-	OperationID    string     `json:"operationId"`
-	ExpectedHeadID *string    `json:"expectedHeadId"`
-	Event          EventInput `json:"event"`
+	ExpectedRevision int64      `json:"expectedRevision,omitempty"`
+	OperationID      string     `json:"operationId"`
+	ExpectedHeadID   *string    `json:"expectedHeadId"`
+	Event            EventInput `json:"event"`
 }
 
 type AppendResult struct {
@@ -68,10 +70,11 @@ type ForkInput struct {
 }
 
 type ContextInput struct {
-	SnapshotHeadID *string `json:"snapshotHeadId,omitempty"`
-	AfterEventID   string  `json:"afterEventId,omitempty"`
-	EventID        string  `json:"eventId,omitempty"`
-	Limit          int     `json:"limit,omitempty"`
+	ExpectedRevision int64   `json:"expectedRevision,omitempty"`
+	SnapshotHeadID   *string `json:"snapshotHeadId,omitempty"`
+	AfterEventID     string  `json:"afterEventId,omitempty"`
+	EventID          string  `json:"eventId,omitempty"`
+	Limit            int     `json:"limit,omitempty"`
 }
 
 type ContextBook struct {
@@ -83,6 +86,7 @@ type ContextBook struct {
 }
 
 type BranchContext struct {
+	Revision         int64              `json:"revision"`
 	Book             ContextBook        `json:"book"`
 	Branch           Branch             `json:"branch"`
 	Lineage          []Branch           `json:"lineage"`
@@ -95,10 +99,11 @@ type BranchContext struct {
 }
 
 type BatchInput struct {
-	OperationID    string        `json:"operationId"`
-	ExpectedHeadID *string       `json:"expectedHeadId"`
-	Events         []BatchEvent  `json:"events"`
-	Causality      []CausalInput `json:"causality,omitempty"`
+	ExpectedRevision int64         `json:"expectedRevision,omitempty"`
+	OperationID      string        `json:"operationId"`
+	ExpectedHeadID   *string       `json:"expectedHeadId"`
+	Events           []BatchEvent  `json:"events"`
+	Causality        []CausalInput `json:"causality,omitempty"`
 }
 
 type BatchEvent struct {

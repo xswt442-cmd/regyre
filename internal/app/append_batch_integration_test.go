@@ -46,8 +46,9 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	baseline := branches[0]
 
 	first, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
-		OperationID: "batch-integration-first",
-		Event:       app.EventInput{Title: "A", Body: "Project established"},
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-first",
+		Event:            app.EventInput{Title: "A", Body: "Project established"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,9 +60,10 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		EventTitle: first.Event.Title,
 	})
 	second, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
-		OperationID:    "batch-integration-second",
-		ExpectedHeadID: &first.Event.ID,
-		Event:          app.EventInput{Title: "B", Body: "Extension considered"},
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-second",
+		ExpectedHeadID:   &first.Event.ID,
+		Event:            app.EventInput{Title: "B", Body: "Extension considered"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -74,8 +76,9 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	})
 
 	batchInput := app.BatchInput{
-		OperationID:    "batch-integration-events",
-		ExpectedHeadID: &second.Event.ID,
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-events",
+		ExpectedHeadID:   &second.Event.ID,
 		Events: []app.BatchEvent{
 			{Key: "c", EventInput: app.EventInput{Title: "C", Body: "Interface published"}},
 			{Key: "d", EventInput: app.EventInput{Title: "D", Body: "Extension adopted"}},
@@ -124,9 +127,10 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	})
 
 	later, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
-		OperationID:    "batch-integration-later",
-		ExpectedHeadID: &batch.HeadEventID,
-		Event:          app.EventInput{Title: "E", Body: "Baseline continued"},
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-later",
+		ExpectedHeadID:   &batch.HeadEventID,
+		Event:            app.EventInput{Title: "E", Body: "Baseline continued"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +161,9 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	}
 	requireLatestAppend(t, service, ctx, book.ID, laterLatestAppend)
 	forkBatch, err := service.AppendBatch(ctx, book.ID, fork.ID, app.BatchInput{
-		OperationID:    "batch-integration-fork",
-		ExpectedHeadID: &second.Event.ID,
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-fork",
+		ExpectedHeadID:   &second.Event.ID,
 		Events: []app.BatchEvent{
 			{Key: "f", EventInput: app.EventInput{Title: "F", Body: "Community extension"}},
 			{Key: "g", EventInput: app.EventInput{Title: "G", Body: "Upstream adoption"}},
@@ -221,8 +226,9 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 	}
 
 	_, err = service.AppendBatch(ctx, book.ID, fork.ID, app.BatchInput{
-		OperationID:    "batch-integration-sibling",
-		ExpectedHeadID: &forkBatch.HeadEventID,
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-sibling",
+		ExpectedHeadID:   &forkBatch.HeadEventID,
 		Events: []app.BatchEvent{
 			{Key: "h", EventInput: app.EventInput{Title: "H", Body: "Invalid sibling"}},
 		},
@@ -256,15 +262,17 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherEvent, err := service.Append(ctx, otherBook.ID, otherBranches[0].ID, app.AppendInput{
-		OperationID: "batch-integration-other-book",
-		Event:       app.EventInput{Title: "Other", Body: "Other book event"},
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-other-book",
+		Event:            app.EventInput{Title: "Other", Body: "Other book event"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = service.AppendBatch(ctx, book.ID, baseline.ID, app.BatchInput{
-		OperationID:    "batch-integration-cross-book",
-		ExpectedHeadID: &later.Event.ID,
+		ExpectedRevision: 1,
+		OperationID:      "batch-integration-cross-book",
+		ExpectedHeadID:   &later.Event.ID,
 		Events: []app.BatchEvent{
 			{Key: "cross", EventInput: app.EventInput{Title: "Cross", Body: "Invalid cross-book"}},
 		},

@@ -18,6 +18,7 @@ func New(db *sql.DB) *Service {
 }
 
 type Book struct {
+	Revision         int64         `json:"revision"`
 	ID               string        `json:"id"`
 	Title            string        `json:"title"`
 	Description      string        `json:"description"`
@@ -39,7 +40,7 @@ const bookSelect = `
 		book.title,
 		book.description,
 		book.updated_at,
-		book.baseline_branch_id,
+		book.baseline_branch_id, book.revision,
 		book.latest_append_branch_id,
 		book.latest_append_event_id,
 		latest_branch.name,
@@ -63,7 +64,7 @@ func scanBookRow(scanner bookScanner) (Book, error) {
 		&book.Title,
 		&book.Description,
 		&book.UpdatedAt,
-		&book.BaselineBranchID,
+		&book.BaselineBranchID, &book.Revision,
 		&latestBranchID,
 		&latestEventID,
 		&latestBranchName,
@@ -128,13 +129,13 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO books (id, title, description, baseline_branch_id)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, title, description, updated_at, baseline_branch_id
+		RETURNING id, title, description, updated_at, baseline_branch_id, revision
 	`, bookID, title, description, branchID).Scan(
 		&book.ID,
 		&book.Title,
 		&book.Description,
 		&book.UpdatedAt,
-		&book.BaselineBranchID,
+		&book.BaselineBranchID, &book.Revision,
 	)
 	if err != nil {
 		return Book{}, fmt.Errorf("insert book: %w", err)
@@ -168,4 +169,14 @@ func (s *Service) GetBook(ctx context.Context, bookID string) (Book, error) {
 		return Book{}, fmt.Errorf("get book: %w", err)
 	}
 	return book, nil
+}
+
+// Lock the book before any branch so edits, forks and appends see one history.
+func lockBook(ctx context.Context, tx *sql.Tx, bookID string) (int64, error) {
+	var revision int64
+	err := tx.QueryRowContext(ctx, "SELECT revision FROM books WHERE id = $1 FOR UPDATE", bookID).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	return revision, err
 }

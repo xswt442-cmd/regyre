@@ -47,6 +47,9 @@ func (s *Service) Fork(
 	}
 	defer tx.Rollback()
 
+	if _, err := lockBook(ctx, tx, bookID); err != nil {
+		return Branch{}, err
+	}
 	parentBranch, err := loadBranchRecord(ctx, tx, bookID, parentBranchID)
 	if err != nil {
 		return Branch{}, err

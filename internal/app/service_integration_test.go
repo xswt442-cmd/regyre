@@ -60,8 +60,9 @@ func TestServicePostgresLifecycle(t *testing.T) {
 	}
 
 	firstInput := app.AppendInput{
-		OperationID:    "integration-first",
-		ExpectedHeadID: nil,
+		ExpectedRevision: history.Revision,
+		OperationID:      "integration-first",
+		ExpectedHeadID:   nil,
 		Event: app.EventInput{
 			Title:       "First event",
 			Body:        "First body",
@@ -71,6 +72,14 @@ func TestServicePostgresLifecycle(t *testing.T) {
 				URL:   "https://example.test/archive",
 			}},
 		},
+	}
+	if history.Revision != book.Revision || history.Revision < 1 {
+		t.Fatalf("initial revision mismatch: book %d, history %d", book.Revision, history.Revision)
+	}
+	missing := firstInput
+	missing.ExpectedRevision = 0
+	if _, err := service.Append(ctx, book.ID, branch.ID, missing); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("append without revision: %v", err)
 	}
 	first, err := service.Append(ctx, book.ID, branch.ID, firstInput)
 	if err != nil {
@@ -95,8 +104,9 @@ func TestServicePostgresLifecycle(t *testing.T) {
 
 	uppercaseHead := strings.ToUpper(first.Event.ID)
 	second, err := service.Append(ctx, book.ID, branch.ID, app.AppendInput{
-		OperationID:    "integration-second",
-		ExpectedHeadID: &uppercaseHead,
+		ExpectedRevision: 1,
+		OperationID:      "integration-second",
+		ExpectedHeadID:   &uppercaseHead,
 		Event: app.EventInput{
 			Title: "Second event",
 			Body:  "Second body",
@@ -148,7 +158,8 @@ func TestServicePostgresLifecycle(t *testing.T) {
 			defer group.Done()
 			<-start
 			_, appendErr := service.Append(ctx, raceBook.ID, raceBranches[0].ID, app.AppendInput{
-				OperationID: operationID,
+				ExpectedRevision: 1,
+				OperationID:      operationID,
 				Event: app.EventInput{
 					Title: "Competing event",
 					Body:  "Competing body",

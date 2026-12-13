@@ -387,6 +387,12 @@ func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (Hist
 		Causality:        make([]CausalEdge, 0),
 		ActiveHypotheses: make([]BranchHypothesis, 0),
 	}
+	if err := tx.QueryRowContext(ctx, "SELECT revision FROM books WHERE id = $1", bookID).Scan(&history.Revision); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return History{}, ErrNotFound
+		}
+		return History{}, err
+	}
 	history.Branch, err = loadBranchRecord(ctx, tx, bookID, branchID)
 	if err != nil {
 		return History{}, err
