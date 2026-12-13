@@ -10,7 +10,7 @@
     <a href="CHANGELOG.md">Changelog</a>
   </p>
   <p>
-    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
+    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/xswt442-cmd/regyre/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/xswt442-cmd/regyre?color=88602e"></a>
     <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-88602e"></a>
   </p>
@@ -101,4 +101,4 @@ A handoff continues from the branch head. To change an earlier event, fork there
 
 ## Documentation
 
-[Glossary](docs/development/GLOSSARY.en.md) · [HTTP and MCP API](docs/development/API.en.md) · [Architecture](docs/development/ARCHITECTURE.en.md) · [Contributing](.github/CONTRIBUTING.md) · [MIT license](LICENSE)
+[Glossary](docs/development/GLOSSARY.en.md) · [HTTP and MCP API](docs/development/API.en.md) · [Architecture](docs/development/ARCHITECTURE.en.md) · [Hosted deployment](docs/development/DEPLOYMENT.en.md) · [Contributing](.github/CONTRIBUTING.md) · [MIT license](LICENSE)

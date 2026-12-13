@@ -1,24 +1,34 @@
 # Contributing
 
-## Branches
-
-Target `dev` for contributions. Maintainers open a release pull request from `dev` to `main` and keep both branches. CI checks the current candidate. See the [review policy](REVIEW_POLICY.md) and [release runbook](../docs/development/RELEASE.md).
+Open changes against `dev`. The [review policy](REVIEW_POLICY.md) defines the
+branch model and review rules, and the
+[engineering standard](engineering/ENGINEERING_STANDARD.md) defines repository
+content and document placement.
 
 ## Pull request descriptions
 
-A description states the change, the work completed, and the checks actually run, in a Simplified Chinese section and a matching English section. Deferred work belongs in an issue.
+Use the [pull request template](PULL_REQUEST_TEMPLATE.md). State the change,
+completed work, and checks actually run in a Simplified Chinese section and a
+factually matching English section. Deferred work belongs in an issue.
 
 ## Commit messages
 
-Start the subject with a Conventional Commit type: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `perf:`, `build:`, `ci:`, `chore:`, or `release:`. Add a scope in parentheses when it clarifies the area (`fix(paths):`). Follow the colon with one sentence describing the change. One commit carries one type; split unrelated changes into separate commits.
+Start the subject with a Conventional Commit type: `feat:`, `fix:`, `docs:`,
+`test:`, `refactor:`, `perf:`, `build:`, `ci:`, `chore:`, or `release:`. Add a
+scope in parentheses when it clarifies the area (`fix(paths):`). Follow the
+colon with one sentence describing the change. One commit carries one type;
+split unrelated changes into separate commits.
 
 ## Documentation
 
-The repository's bilingual document pairs change together. Pair declarations and the check command live in the repository's `AGENTS.md`. Tracked files contain no personal paths, credentials, private host details, or one-off logs.
+Change the repository's bilingual document pairs together. The pair declarations
+and check command live in [AGENTS.md](../AGENTS.md). Tracked files contain no
+personal paths, credentials, private host details, or one-off logs.
 
 ## Verification
 
-Run the checks listed under `Verify` in the repository's `AGENTS.md` before opening a pull request.
+Run the checks listed under `Verify` in [AGENTS.md](../AGENTS.md) before opening
+a pull request.
 
 ## Security reports
 

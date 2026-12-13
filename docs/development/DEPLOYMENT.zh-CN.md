@@ -21,7 +21,7 @@ Go 默认使用 `REGYRE_MODE=local`，在回环地址接收浏览器和 MCP 请�
 
 ## Worker 配置
 
-Worker 的构建和环境绑定见 [Worker 说明](../../deploy/worker/README.md)。
+Worker 包的构建命令和产物路径见 [Worker 说明](../../deploy/worker/README.md)。托管部署需要以下环境绑定。
 
 | 绑定 | 托管模式的取值 |
 | --- | --- |

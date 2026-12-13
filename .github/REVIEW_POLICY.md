@@ -1,11 +1,11 @@
-# Development and PR review policy
+# Pull request review policy
 
 ## Branches
 
 - `main` is the stable integration branch. Keep direct development commits off
   `main`.
 - `dev` is the long-lived development branch. Work in small, reviewable commits
-  and run the relevant local checks before pushing.
+  and run the checks in [CONTRIBUTING.md](CONTRIBUTING.md) before pushing.
 - Open a `dev` to `main` pull request when the accumulated changes form a
   coherent release candidate. Keep unrelated work out of that pull request.
 - The active repository ruleset blocks deletion and non-fast-forward updates to
@@ -29,13 +29,20 @@
 - If a service reports rate limiting, quota exhaustion, disabled access, or a
   missing seat, stop requesting reviews from that service for the current pull
   request. Do not wait indefinitely or retry in a loop.
-- Process available actionable review threads before merge. Fix genuine defects
-  with focused commits and answer inaccurate findings with evidence.
-- Review services are advisory. Do not add them to required status checks.
-  Missing or unavailable review services must not block a release candidate
-  indefinitely.
 - CodeRabbit ignores generated artifacts and binary assets. Source files,
   migrations, configuration, and tests remain in review scope.
+
+## Review expectations
+
+Follow the [engineering standard](engineering/ENGINEERING_STANDARD.md), the
+repository [AGENTS.md](../AGENTS.md), and the
+[pull request template](PULL_REQUEST_TEMPLATE.md). Keep local phase plans and
+handoffs in ignored `testplace/`.
+
+Process actionable review threads before merge. Fix genuine defects with
+focused commits and answer inaccurate findings with evidence. Review services
+are advisory, and their absence must not block a release candidate indefinitely.
+Do not add review services to required status checks.
 
 ## Dependabot
 
@@ -50,12 +57,7 @@
 - Do not auto-merge dependency updates. Require the applicable CI checks, review
   manifest changes, and verify grouped updates as one coherent change set.
 
-## Documentation and permissions
-
-Follow the [engineering standard](engineering/ENGINEERING_STANDARD.md), the
-repository [AGENTS.md](../AGENTS.md), and the
-[pull request template](PULL_REQUEST_TEMPLATE.md). Keep local phase plans and
-handoffs in ignored `testplace/`.
+## Authorization
 
 Commits, pushes, pull request creation, merges, branch deletion, releases, and
 deployments require authorization from the acting user or an explicitly scoped

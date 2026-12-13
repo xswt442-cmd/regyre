@@ -10,7 +10,7 @@
     <a href="CHANGELOG.md">更新记录</a>
   </p>
   <p>
-    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=dev"></a>
+    <a href="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/xswt442-cmd/regyre/actions/workflows/ci.yml/badge.svg?branch=main"></a>
     <a href="https://github.com/xswt442-cmd/regyre/releases"><img alt="最新版本" src="https://img.shields.io/github/v/release/xswt442-cmd/regyre?color=88602e"></a>
     <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-88602e"></a>
   </p>
@@ -101,4 +101,4 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 ## 文档
 
-[术语表](docs/development/GLOSSARY.zh-CN.md) · [HTTP 与 MCP API](docs/development/API.zh-CN.md) · [架构](docs/development/ARCHITECTURE.zh-CN.md) · [贡献指南](.github/CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+[术语表](docs/development/GLOSSARY.zh-CN.md) · [HTTP 与 MCP API](docs/development/API.zh-CN.md) · [架构](docs/development/ARCHITECTURE.zh-CN.md) · [托管部署](docs/development/DEPLOYMENT.zh-CN.md) · [贡献指南](.github/CONTRIBUTING.md) · [MIT 许可证](LICENSE)

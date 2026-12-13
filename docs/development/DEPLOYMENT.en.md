@@ -21,7 +21,9 @@ Store the origin secret in the gateway's secret configuration and the Go service
 
 ## Worker configuration
 
-See the [Worker documentation](../../deploy/worker/README.md) for its build and environment bindings.
+See the [Worker documentation](../../deploy/worker/README.md) for package build
+commands and artifact paths. Hosted deployment requires the following
+environment bindings.
 
 | Binding | Value in hosted mode |
 | --- | --- |
