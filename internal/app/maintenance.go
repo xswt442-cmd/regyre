@@ -52,6 +52,12 @@ func (s *Service) UpdateBook(
 	if input.Title == "" {
 		return MutationResult{}, fmt.Errorf("%w: title is required", ErrInvalid)
 	}
+	if err := validatePersistedText("title", input.Title); err != nil {
+		return MutationResult{}, err
+	}
+	if err := validatePersistedText("description", input.Description); err != nil {
+		return MutationResult{}, err
+	}
 	input.Visibility = strings.TrimSpace(input.Visibility)
 	if input.Visibility != "" && input.Visibility != "private" && input.Visibility != "public" {
 		return MutationResult{}, fmt.Errorf("%w: visibility must be private or public", ErrInvalid)
@@ -97,7 +103,13 @@ func (s *Service) UpdateBranch(
 	if input.Name == "" {
 		return MutationResult{}, fmt.Errorf("%w: branch name is required", ErrInvalid)
 	}
+	if err := validatePersistedText("branch name", input.Name); err != nil {
+		return MutationResult{}, err
+	}
 	input.Hypothesis = strings.TrimSpace(input.Hypothesis)
+	if err := validatePersistedText("hypothesis", input.Hypothesis); err != nil {
+		return MutationResult{}, err
+	}
 	expectedHeadID, err := normalizeExpectedHeadID(input.ExpectedHeadID)
 	if err != nil {
 		return MutationResult{}, err

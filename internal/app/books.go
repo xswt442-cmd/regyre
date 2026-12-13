@@ -48,6 +48,12 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 	if title == "" {
 		return Book{}, fmt.Errorf("%w: title is required", ErrInvalid)
 	}
+	if err := validatePersistedText("title", title); err != nil {
+		return Book{}, err
+	}
+	if err := validatePersistedText("description", description); err != nil {
+		return Book{}, err
+	}
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	bookID := newUUID()

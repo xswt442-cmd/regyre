@@ -28,6 +28,13 @@ func canonicalUUID(value string) (string, error) {
 	return parsed.String(), nil
 }
 
+func validatePersistedText(field, value string) error {
+	if strings.ContainsRune(value, '\x00') {
+		return fmt.Errorf("%w: %s must not contain NUL", ErrInvalid, field)
+	}
+	return nil
+}
+
 func normalizeAppendInput(input AppendInput) (AppendInput, error) {
 	operationID, expectedHeadID, err := normalizeAppendOperation(input.OperationID, input.ExpectedHeadID)
 	if err != nil {
@@ -67,6 +74,9 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 		if event.Key == "" {
 			return BatchInput{}, fmt.Errorf("%w: event key is required", ErrInvalid)
 		}
+		if err := validatePersistedText("event key", event.Key); err != nil {
+			return BatchInput{}, err
+		}
 		if _, exists := keys[event.Key]; exists {
 			return BatchInput{}, fmt.Errorf("%w: duplicate event key %q", ErrInvalid, event.Key)
 		}
@@ -86,9 +96,15 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 		if causal.TargetKey == "" {
 			return BatchInput{}, fmt.Errorf("%w: causality targetKey is required", ErrInvalid)
 		}
+		if err := validatePersistedText("causality targetKey", causal.TargetKey); err != nil {
+			return BatchInput{}, err
+		}
 		causal.Explanation = strings.TrimSpace(causal.Explanation)
 		if causal.Explanation == "" {
 			return BatchInput{}, fmt.Errorf("%w: causality explanation is required", ErrInvalid)
+		}
+		if err := validatePersistedText("causality explanation", causal.Explanation); err != nil {
+			return BatchInput{}, err
 		}
 		causal.Source.EventID = strings.TrimSpace(causal.Source.EventID)
 		causal.Source.Key = strings.TrimSpace(causal.Source.Key)
@@ -104,6 +120,9 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 			}
 			causal.Source.EventID = eventID
 		}
+		if err := validatePersistedText("causality source key", causal.Source.Key); err != nil {
+			return BatchInput{}, err
+		}
 		normalized.Causality[index] = causal
 	}
 	return normalized, nil
@@ -112,6 +131,9 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 func normalizeAppendOperation(operationID string, expectedHeadID *string) (string, *string, error) {
 	if strings.TrimSpace(operationID) == "" {
 		return "", nil, fmt.Errorf("%w: operationId is required", ErrInvalid)
+	}
+	if err := validatePersistedText("operationId", operationID); err != nil {
+		return "", nil, err
 	}
 	if expectedHeadID != nil {
 		canonical, err := canonicalUUID(*expectedHeadID)
@@ -129,10 +151,19 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 	if normalized.Title == "" {
 		return EventInput{}, fmt.Errorf("%w: event title is required", ErrInvalid)
 	}
+	if err := validatePersistedText("event title", normalized.Title); err != nil {
+		return EventInput{}, err
+	}
 	if strings.TrimSpace(input.Body) == "" {
 		return EventInput{}, fmt.Errorf("%w: event body is required", ErrInvalid)
 	}
+	if err := validatePersistedText("event body", input.Body); err != nil {
+		return EventInput{}, err
+	}
 	normalized.DisplayTime = strings.TrimSpace(input.DisplayTime)
+	if err := validatePersistedText("event displayTime", normalized.DisplayTime); err != nil {
+		return EventInput{}, err
+	}
 	normalized.Sources = make([]Source, len(input.Sources))
 	for index, source := range input.Sources {
 		source.Label = strings.TrimSpace(source.Label)
@@ -140,11 +171,17 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 		if source.Label == "" {
 			return EventInput{}, fmt.Errorf("%w: source label is required", ErrInvalid)
 		}
+		if err := validatePersistedText("source label", source.Label); err != nil {
+			return EventInput{}, err
+		}
 		if source.URL != "" {
 			parsed, err := url.Parse(source.URL)
 			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 				return EventInput{}, fmt.Errorf("%w: source URL must use http or https", ErrInvalid)
 			}
+		}
+		if err := validatePersistedText("source URL", source.URL); err != nil {
+			return EventInput{}, err
 		}
 		normalized.Sources[index] = source
 	}

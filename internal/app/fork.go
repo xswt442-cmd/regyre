@@ -12,10 +12,16 @@ func normalizeForkInput(input ForkInput) (ForkInput, error) {
 	if input.Name == "" {
 		return ForkInput{}, fmt.Errorf("%w: branch name is required", ErrInvalid)
 	}
+	if err := validatePersistedText("branch name", input.Name); err != nil {
+		return ForkInput{}, err
+	}
 
 	input.Hypothesis = strings.TrimSpace(input.Hypothesis)
 	if input.Hypothesis == "" {
 		return ForkInput{}, fmt.Errorf("%w: hypothesis is required", ErrInvalid)
+	}
+	if err := validatePersistedText("hypothesis", input.Hypothesis); err != nil {
+		return ForkInput{}, err
 	}
 
 	eventID, err := canonicalUUID(strings.TrimSpace(input.EventID))

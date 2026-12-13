@@ -186,6 +186,12 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 	if title == "" {
 		return BookArchive{}, fmt.Errorf("%w: book title is required", ErrInvalid)
 	}
+	if err := validatePersistedText("book title", title); err != nil {
+		return BookArchive{}, err
+	}
+	if err := validatePersistedText("book description", input.Book.Description); err != nil {
+		return BookArchive{}, err
+	}
 	baselineBranchID, err := canonicalUUID(strings.TrimSpace(input.Book.BaselineBranchID))
 	if err != nil {
 		return BookArchive{}, fmt.Errorf("%w: baselineBranchId must be a UUID", ErrInvalid)
@@ -226,7 +232,13 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		if branch.Name == "" {
 			return BookArchive{}, fmt.Errorf("%w: branch name is required", ErrInvalid)
 		}
+		if err := validatePersistedText("branch name", branch.Name); err != nil {
+			return BookArchive{}, err
+		}
 		branch.Hypothesis = strings.TrimSpace(branch.Hypothesis)
+		if err := validatePersistedText("branch hypothesis", branch.Hypothesis); err != nil {
+			return BookArchive{}, err
+		}
 		branch.HeadEventID, err = normalizeArchiveOptionalUUID("headEventId", branch.HeadEventID)
 		if err != nil {
 			return BookArchive{}, err
@@ -460,6 +472,9 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		edge.Explanation = strings.TrimSpace(edge.Explanation)
 		if edge.Explanation == "" {
 			return BookArchive{}, fmt.Errorf("%w: causal explanation is required", ErrInvalid)
+		}
+		if err := validatePersistedText("causal explanation", edge.Explanation); err != nil {
+			return BookArchive{}, err
 		}
 		identity := edge.SourceEventID + "\x00" + edge.TargetEventID
 		if _, exists := seenEdges[identity]; exists {
