@@ -150,6 +150,7 @@ export default function ReaderPage({
       ? loadedBranch
       : null;
   const reloadControllerRef = useRef<AbortController | null>(null);
+  const branchSnapshotEpochRef = useRef(0);
   const activeViewRef = useRef({
     bookId,
     branchId: effectiveBranchId,
@@ -192,12 +193,14 @@ export default function ReaderPage({
     activeViewRef.current.mounted = true;
     return () => {
       activeViewRef.current.mounted = false;
+      branchSnapshotEpochRef.current += 1;
       reloadControllerRef.current?.abort();
       reloadControllerRef.current = null;
     };
   }, []);
 
   useEffect(() => {
+    branchSnapshotEpochRef.current += 1;
     reloadControllerRef.current?.abort();
     reloadControllerRef.current = null;
   }, [bookId, effectiveBranchId]);
@@ -272,6 +275,9 @@ export default function ReaderPage({
       return;
     }
 
+    const epoch = ++branchSnapshotEpochRef.current;
+    reloadControllerRef.current?.abort();
+    reloadControllerRef.current = null;
     const controller = new AbortController();
     setBranchState({ status: "loading" });
     setForkEventId(null);
@@ -282,7 +288,7 @@ export default function ReaderPage({
         if (
           controller.signal.aborted ||
           detail.branch.id !== effectiveBranchId ||
-          !isActiveTarget(bookId, detail.branch.id, controller.signal)
+          !isCurrentSnapshotRequest(bookId, detail.branch.id, epoch, controller.signal)
         ) {
           return;
         }
@@ -305,7 +311,7 @@ export default function ReaderPage({
           fetchBranches(bookId, controller.signal),
         ])
           .then(([book, branches]) => {
-            if (!isActiveTarget(bookId, detail.branch.id, controller.signal)) {
+            if (!isCurrentSnapshotRequest(bookId, detail.branch.id, epoch, controller.signal)) {
               return;
             }
             setBookState({ status: "ready", book, branches });
@@ -393,9 +399,25 @@ export default function ReaderPage({
     };
   }, [copyMessage]);
 
-  function handleBranchChange(nextBranchId: string): void {
+  function invalidateBranchSnapshots(): number {
+    branchSnapshotEpochRef.current += 1;
     reloadControllerRef.current?.abort();
     reloadControllerRef.current = null;
+    return branchSnapshotEpochRef.current;
+  }
+
+  function beginBranchSnapshotRequest(): {
+    epoch: number;
+    controller: AbortController;
+  } {
+    const epoch = invalidateBranchSnapshots();
+    const controller = new AbortController();
+    reloadControllerRef.current = controller;
+    return { epoch, controller };
+  }
+
+  function handleBranchChange(nextBranchId: string): void {
+    invalidateBranchSnapshots();
     setNotice(null);
     setForkEventId(null);
     setEditEventId(null);
@@ -413,6 +435,18 @@ export default function ReaderPage({
       !signal?.aborted &&
       activeViewRef.current.bookId === targetBookId &&
       activeViewRef.current.branchId === targetBranchId
+    );
+  }
+
+  function isCurrentSnapshotRequest(
+    targetBookId: string,
+    targetBranchId: string,
+    epoch: number,
+    signal?: AbortSignal,
+  ): boolean {
+    return (
+      isActiveTarget(targetBookId, targetBranchId, signal) &&
+      branchSnapshotEpochRef.current === epoch
     );
   }
 
@@ -461,9 +495,7 @@ export default function ReaderPage({
 
     const targetBookId = bookId;
     const targetBranchId = readyBranch.branch.id;
-    reloadControllerRef.current?.abort();
-    const controller = new AbortController();
-    reloadControllerRef.current = controller;
+    const { epoch, controller } = beginBranchSnapshotRequest();
 
     try {
       const [book, branches, detail] = await Promise.all([
@@ -472,14 +504,14 @@ export default function ReaderPage({
         fetchBranch(targetBookId, targetBranchId, controller.signal),
       ]);
 
-      if (!isActiveTarget(targetBookId, targetBranchId, controller.signal)) {
+      if (!isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch, controller.signal)) {
         return null;
       }
 
       applyReaderSnapshot(book, branches, detail);
       return detail;
     } catch (error) {
-      if (controller.signal.aborted && !isActiveTarget(targetBookId, targetBranchId)) {
+      if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
         return null;
       }
       throw error;
@@ -520,7 +552,11 @@ export default function ReaderPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const targetBookId = bookId;
+    const targetBranchId = readyBranch.branch.id;
+    const initialHeadId = readyBranch.branch.headEventId;
     const requestLocation = getLocationSnapshot();
+    invalidateBranchSnapshots();
     let result: AppendEventsResult;
 
     if (input.events.length === 1 && input.causality.length === 0) {
@@ -530,7 +566,7 @@ export default function ReaderPage({
         throw new Error("续写请求缺少事件。");
       }
 
-      const legacyResult = await appendEvent(bookId, readyBranch.branch.id, {
+      const legacyResult = await appendEvent(targetBookId, targetBranchId, {
         expectedRevision: input.expectedRevision,
         operationId: input.operationId,
         expectedHeadId: input.expectedHeadId,
@@ -548,43 +584,55 @@ export default function ReaderPage({
         causality: [],
       };
     } else {
-      result = await appendEvents(bookId, readyBranch.branch.id, input);
+      result = await appendEvents(targetBookId, targetBranchId, input);
     }
 
-    const currentLocation = getLocationSnapshot();
-    if (currentLocation !== requestLocation) {
+    if (getLocationSnapshot() !== requestLocation || !isActiveTarget(targetBookId, targetBranchId)) {
       return result;
     }
 
-    const [book, detail] = await Promise.all([
-      fetchBook(bookId),
-      fetchBranch(bookId, readyBranch.branch.id),
-    ]);
-    if (getLocationSnapshot() !== requestLocation) {
-      return result;
-    }
-    const targetEventId =
-      result.headEventId ??
-      result.events.at(-1)?.id ??
-      readyBranch.branch.headEventId;
-
-    setBookState((current) => {
-      if (current.status !== "ready") {
-        return current;
+    const { epoch, controller } = beginBranchSnapshotRequest();
+    try {
+      const [book, detail] = await Promise.all([
+        fetchBook(targetBookId, controller.signal),
+        fetchBranch(targetBookId, targetBranchId, controller.signal),
+      ]);
+      if (
+        getLocationSnapshot() !== requestLocation ||
+        !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch, controller.signal)
+      ) {
+        return result;
       }
+      const targetEventId =
+        result.headEventId ??
+        result.events.at(-1)?.id ??
+        initialHeadId;
 
-      return {
-        ...current,
-        book,
-        branches: current.branches.map((branch) =>
-          branch.id === detail.branch.id ? detail.branch : branch,
-        ),
-      };
-    });
-    setBranchState({ status: "ready", detail });
-    if (currentLocation === requestLocation) {
-      saveLastLocation(bookId, detail.branch.id, targetEventId);
-      navigate(bookPath(bookId, detail.branch.id, targetEventId));
+      setBookState((current) => {
+        if (current.status !== "ready") {
+          return current;
+        }
+
+        return {
+          ...current,
+          book,
+          branches: current.branches.map((branch) =>
+            branch.id === detail.branch.id ? detail.branch : branch,
+          ),
+        };
+      });
+      setBranchState({ status: "ready", detail });
+      saveLastLocation(targetBookId, detail.branch.id, targetEventId);
+      navigate(bookPath(targetBookId, detail.branch.id, targetEventId));
+    } catch (error) {
+      if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
+        return result;
+      }
+      throw error;
+    } finally {
+      if (reloadControllerRef.current === controller) {
+        reloadControllerRef.current = null;
+      }
     }
 
     return result;
@@ -595,31 +643,44 @@ export default function ReaderPage({
       throw new Error("当前分支尚未读取完成。");
     }
 
+    const targetBookId = bookId;
+    const targetBranchId = readyBranch.branch.id;
     const requestLocation = getLocationSnapshot();
+    invalidateBranchSnapshots();
     const branch = await forkBranch(
-      bookId,
-      readyBranch.branch.id,
+      targetBookId,
+      targetBranchId,
       input,
     );
-    const [book, branches] = await Promise.all([
-      fetchBook(bookId),
-      fetchBranches(bookId),
-    ]);
-    if (getLocationSnapshot() !== requestLocation) {
-      return;
+    const { epoch, controller } = beginBranchSnapshotRequest();
+    try {
+      const [book, branches] = await Promise.all([
+        fetchBook(targetBookId, controller.signal),
+        fetchBranches(targetBookId, controller.signal),
+      ]);
+      if (
+        getLocationSnapshot() !== requestLocation ||
+        !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch, controller.signal)
+      ) {
+        return;
+      }
+      setBookState({
+        status: "ready",
+        book,
+        branches,
+      });
+      setForkEventId(null);
+      setNotice(
+        `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
+      );
+      navigate(
+        bookPath(targetBookId, branch.id, branch.headEventId ?? input.eventId),
+      );
+    } finally {
+      if (reloadControllerRef.current === controller) {
+        reloadControllerRef.current = null;
+      }
     }
-    setBookState({
-      status: "ready",
-      book,
-      branches,
-    });
-    setForkEventId(null);
-    setNotice(
-      `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
-    );
-    navigate(
-      bookPath(bookId, branch.id, branch.headEventId ?? input.eventId),
-    );
   }
 
   async function handleEventUpdated(): Promise<void> {

@@ -2442,3 +2442,117 @@ test("P7 stale handoff background reload does not overwrite newly selected branc
     }
   }
 });
+
+test("P7 same-branch append invalidates in-flight stale handoff background reload", async ({
+  page,
+}) => {
+  let server;
+  let client;
+
+  try {
+    server = await startRegyre();
+    client = await connectMcp(server.endpoint, "p7-same-branch-append-race");
+    const fixture = await seedP2Book(
+      client,
+      `P7 同分支续写竞态 ${randomUUID().slice(0, 8)}`,
+    );
+
+    await page.goto(
+      `${server.origin}/books/${fixture.book.id}?branch=${fixture.baselineId}&event=${fixture.baselineHeadId}`,
+      { waitUntil: "domcontentloaded" },
+    );
+    await expect(page.locator(".composer")).toContainText("Baseline");
+
+    const handoffAppend = await appendP2Events(client, {
+      bookId: fixture.book.id,
+      branchId: fixture.baselineId,
+      expectedRevision: fixture.revision,
+      expectedHeadId: fixture.baselineHeadId,
+      events: [{
+        key: "handoff-head",
+        title: "交接先到末尾事件",
+        body: "点击后触发同分支后台刷新。",
+        sources: [],
+      }],
+    });
+
+    let releaseStaleReload;
+    const staleReloadGate = new Promise((resolve) => {
+      releaseStaleReload = resolve;
+    });
+    let staleReloadStarted;
+    const staleReloadInFlight = new Promise((resolve) => {
+      staleReloadStarted = resolve;
+    });
+    let baselineFetchCount = 0;
+
+    await page.route(
+      `**/api/books/${fixture.book.id}/branches/${fixture.baselineId}`,
+      async (route) => {
+        baselineFetchCount += 1;
+        if (baselineFetchCount === 2) {
+          staleReloadStarted();
+          await staleReloadGate;
+          try {
+            await route.continue();
+          } catch {
+            // Request may already be aborted when append invalidates stale reload.
+          }
+          return;
+        }
+        await route.continue();
+      },
+    );
+
+    await button(page, "生成交接").click();
+    const headLink = page
+      .locator(".agent-handoff__panel")
+      .getByRole("link", { name: "《交接先到末尾事件》", exact: true });
+    await expect(headLink).toBeVisible();
+    await headLink.click();
+    await staleReloadInFlight;
+
+    const composer = page.locator(".composer");
+    const newEventTitle = "同分支并发追加新事件";
+    await composer.getByLabel("事件标题", { exact: true }).fill(newEventTitle);
+    await composer.getByLabel("事件正文", { exact: true }).fill("追加成功后不得被早先延迟的交接刷新回滚。");
+
+    const postAppendPromise = page.waitForResponse((response) =>
+      response.request().method() === "POST" &&
+      response
+        .url()
+        .endsWith(
+          `/api/books/${fixture.book.id}/branches/${fixture.baselineId}/events`,
+        ),
+    );
+    await composer.getByRole("button", { name: "保存事件", exact: true }).click();
+    const postAppendResponse = await postAppendPromise;
+    expect(postAppendResponse.status()).toBe(201);
+    const appendedPayload = await postAppendResponse.json();
+    const newHeadId = appendedPayload.headEventId ?? appendedPayload.event?.id;
+    expect(newHeadId).toBeTruthy();
+
+    await expect(
+      page.getByRole("heading", { name: newEventTitle, exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("event")).toBe(newHeadId);
+
+    // Release the earlier handoff reload only after the new append has rendered.
+    releaseStaleReload();
+    await page.waitForTimeout(300);
+
+    await expect(
+      page.getByRole("heading", { name: newEventTitle, exact: true }),
+    ).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("event")).toBe(newHeadId);
+    expect(handoffAppend.headEventId).not.toBe(newHeadId);
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});
