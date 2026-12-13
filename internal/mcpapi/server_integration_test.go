@@ -271,8 +271,8 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 			"bookId":           copyID,
 			"branchId":         stringValue(t, copyBook, "baselineBranchId"),
 			"operationId":      "op-stale-delete-" + copyID,
-			"expectedRevision": copyBook["revision"],
-			"expectedHeadId":   nil,
+			"expectedRevision": copyBeforeAppend["revision"],
+			"expectedHeadId":   object(t, copyBeforeAppend, "branch")["headEventId"],
 			"events": []map[string]any{{
 				"key": "e1", "title": "Concurrent append", "body": "Prevent stale book delete.", "sources": []any{},
 			}},
