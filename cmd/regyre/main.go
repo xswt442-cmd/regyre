@@ -83,7 +83,7 @@ func run(ctx context.Context, args []string) error {
 	}, &mcp.StreamableHTTPOptions{
 		JSONResponse:        true,
 		SessionTimeout:      15 * time.Minute,
-		MaxRequestBodyBytes: 1 << 20,
+		MaxRequestBodyBytes: 64 << 20,
 		// The hosted gateway validates the exact origin Host before dispatching to MCP.
 		DisableLocalhostProtection: config.Hosted,
 	})

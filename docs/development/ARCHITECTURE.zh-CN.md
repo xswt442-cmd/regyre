@@ -95,7 +95,7 @@ MCP 返回绝对链接。本机模式使用实际监听地址，托管模式使�
 
 本机模式信任同机用户。托管模式由 Go 校验维护者账密和浏览器会话。可信网关校验 Agent 的机器身份。
 
-API 与 MCP 请求体上限均为 1 MiB。HTTP API 和 MCP 工具调用使用 5 秒应用超时。来源 URL 只接受 http 或 https。
+归档导入和 MCP 请求体上限为 64 MiB，其他 JSON API 请求体上限为 1 MiB。HTTP API 和 MCP 工具调用使用 5 秒应用超时。来源 URL 只接受 http 或 https。
 
 ## MCP 会话
 

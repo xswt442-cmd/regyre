@@ -159,7 +159,7 @@ func decode(w http.ResponseWriter, r *http.Request, value any) bool {
 }
 
 func decodeArchive(w http.ResponseWriter, r *http.Request, value any) bool {
-	return decodeJSON(w, r, value, 0)
+	return decodeJSON(w, r, value, 64<<20)
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, value any, maxBytes int64) bool {
@@ -168,9 +168,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, value any, maxBytes int6
 		writeJSON(w, http.StatusUnsupportedMediaType, errorBody{Code: "invalid", Error: "expected application/json"})
 		return false
 	}
-	if maxBytes > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {

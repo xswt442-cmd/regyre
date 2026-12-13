@@ -95,7 +95,7 @@ The service binds to loopback. Local mode accepts `localhost` or a loopback IP i
 
 Local mode trusts users on the same machine. In hosted mode, Go authenticates the maintainer and validates browser sessions. The trusted gateway checks agent identity.
 
-API and MCP request bodies are limited to 1 MiB. HTTP API requests and MCP tool calls use a 5-second application timeout. Source URLs accept only http or https.
+Archive imports and MCP requests accept up to 64 MiB. Other JSON API requests accept up to 1 MiB. HTTP API requests and MCP tool calls use a 5-second application timeout. Source URLs accept only http or https.
 
 ## MCP sessions
 
