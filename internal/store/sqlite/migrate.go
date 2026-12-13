@@ -48,7 +48,7 @@ func Open(path string) (*sql.DB, error) {
 		if !strings.HasPrefix(slashPath, "/") {
 			slashPath = "/" + slashPath
 		}
-		dsn = "file://" + slashPath + "?" + params.Encode()
+		dsn = (&url.URL{Scheme: "file", Path: slashPath, RawQuery: params.Encode()}).String()
 	}
 
 	db, err := sql.Open("sqlite", dsn)
@@ -87,6 +87,9 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 		fkFailures++
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read sqlite foreign_key_check: %w", err)
+	}
 	if fkFailures > 0 {
 		return fmt.Errorf("sqlite foreign_key_check found %d violations", fkFailures)
 	}
