@@ -23,7 +23,7 @@ func TestUnavailableErrorHidesInternalDetails(t *testing.T) {
 }
 
 func TestConflictErrorIncludesExplicitNullHead(t *testing.T) {
-	result := failureResult(&app.ConflictError{})
+	result := failureResult(&app.ConflictError{CurrentRevision: 7})
 	data, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +34,9 @@ func TestConflictErrorIncludesExplicitNullHead(t *testing.T) {
 	}
 	if value, exists := output["currentHeadId"]; !exists || value != nil {
 		t.Fatalf("currentHeadId = %#v, present=%v", value, exists)
+	}
+	if value := output["currentRevision"]; value != float64(7) {
+		t.Fatalf("currentRevision = %#v", value)
 	}
 
 	invalid := failureResult(app.ErrInvalid)
@@ -47,5 +50,8 @@ func TestConflictErrorIncludesExplicitNullHead(t *testing.T) {
 	}
 	if _, exists := output["currentHeadId"]; exists {
 		t.Fatalf("invalid output unexpectedly has currentHeadId: %s", data)
+	}
+	if _, exists := output["currentRevision"]; exists {
+		t.Fatalf("invalid output unexpectedly has currentRevision: %s", data)
 	}
 }

@@ -32,6 +32,13 @@ func TestServerToolsAndInputSchemas(t *testing.T) {
 		"fork_branch",
 		"read_context",
 		"append_events",
+		"update_book",
+		"update_branch",
+		"update_event",
+		"delete_branch",
+		"delete_book",
+		"export_book",
+		"import_book",
 	} {
 		if tools[name] == nil {
 			t.Fatalf("missing tool %s", name)
@@ -47,24 +54,59 @@ func TestServerToolsAndInputSchemas(t *testing.T) {
 
 	readSchema := inputSchema(t, tools["read_context"])
 	requireRequired(t, readSchema, "bookId", "branchId")
-	requireOptional(t, readSchema, "snapshotHeadId", "afterEventId", "limit", "eventId")
+	requireOptional(t, readSchema, "expectedRevision", "snapshotHeadId", "afterEventId", "limit", "eventId")
 
 	appendSchema := inputSchema(t, tools["append_events"])
-	requireRequired(t, appendSchema, "bookId", "branchId", "operationId", "expectedHeadId", "events")
+	requireRequired(t, appendSchema, "bookId", "branchId", "operationId", "expectedRevision", "expectedHeadId", "events")
 	requireOptional(t, appendSchema, "causality")
 	expectedHead := schemaProperties(t, appendSchema)["expectedHeadId"].(map[string]any)
 	if !schemaAllowsNull(expectedHead) {
 		t.Errorf("expectedHeadId schema = %#v, want nullable", expectedHead)
 	}
 
-	for _, fragment := range []string{"snapshotHeadId", "afterEventId", "nextAfterEventId", "eventId"} {
+	updateBookSchema := inputSchema(t, tools["update_book"])
+	requireRequired(t, updateBookSchema, "bookId", "title", "description", "expectedRevision")
+
+	updateBranchSchema := inputSchema(t, tools["update_branch"])
+	requireRequired(t, updateBranchSchema, "bookId", "branchId", "name", "hypothesis", "expectedRevision", "expectedHeadId")
+	requireNullableProperty(t, updateBranchSchema, "expectedHeadId")
+
+	updateEventSchema := inputSchema(t, tools["update_event"])
+	requireRequired(t, updateEventSchema, "bookId", "branchId", "eventId", "event", "expectedRevision", "expectedHeadId")
+	requireOptional(t, updateEventSchema, "confirmedBranchIds")
+	requireNullableProperty(t, updateEventSchema, "expectedHeadId")
+
+	deleteBranchSchema := inputSchema(t, tools["delete_branch"])
+	requireRequired(t, deleteBranchSchema, "bookId", "branchId", "confirm", "expectedRevision", "expectedHeadId")
+	requireNullableProperty(t, deleteBranchSchema, "expectedHeadId")
+
+	deleteBookSchema := inputSchema(t, tools["delete_book"])
+	requireRequired(t, deleteBookSchema, "bookId", "confirm", "expectedRevision")
+
+	exportBookSchema := inputSchema(t, tools["export_book"])
+	requireRequired(t, exportBookSchema, "bookId", "format")
+
+	importBookSchema := inputSchema(t, tools["import_book"])
+	requireRequired(t, importBookSchema, "archive")
+
+	for _, fragment := range []string{"expectedRevision", "snapshotHeadId", "afterEventId", "nextAfterEventId", "eventId"} {
 		if !strings.Contains(tools["read_context"].Description, fragment) {
 			t.Errorf("read_context description lacks %q", fragment)
 		}
 	}
-	for _, fragment := range []string{"operationId", "conflict", "key", "causality", "sources"} {
+	for _, fragment := range []string{"operationId", "expectedRevision", "conflict", "key", "causality", "sources"} {
 		if !strings.Contains(tools["append_events"].Description, fragment) {
 			t.Errorf("append_events description lacks %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"expectedRevision", "confirmationRequired", "affectedBranches", "confirmedBranchIds"} {
+		if !strings.Contains(tools["update_event"].Description, fragment) {
+			t.Errorf("update_event description lacks %q", fragment)
+		}
+	}
+	for _, fragment := range []string{"formatVersion", "atomic", "private"} {
+		if !strings.Contains(tools["import_book"].Description, fragment) {
+			t.Errorf("import_book description lacks %q", fragment)
 		}
 	}
 
@@ -84,6 +126,53 @@ func TestServerToolsAndInputSchemas(t *testing.T) {
 	}
 	if structured["code"] != "invalid" || structured["error"] == "" {
 		t.Fatalf("invalid input structured content = %#v", structured)
+	}
+
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "append_events",
+		Arguments: map[string]any{
+			"bookId":         "00000000-0000-0000-0000-000000000001",
+			"branchId":       "00000000-0000-0000-0000-000000000002",
+			"operationId":    "missing-revision",
+			"expectedHeadId": nil,
+			"events":         []any{},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || structuredContent(t, result)["code"] != "invalid" {
+		t.Fatalf("missing append expectedRevision result = %#v", result)
+	}
+
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_context",
+		Arguments: map[string]any{
+			"bookId":         "00000000-0000-0000-0000-000000000001",
+			"branchId":       "00000000-0000-0000-0000-000000000002",
+			"snapshotHeadId": "00000000-0000-0000-0000-000000000003",
+			"afterEventId":   "00000000-0000-0000-0000-000000000004",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || structuredContent(t, result)["code"] != "invalid" {
+		t.Fatalf("missing pagination expectedRevision result = %#v", result)
+	}
+
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "export_book",
+		Arguments: map[string]any{
+			"bookId": "00000000-0000-0000-0000-000000000001",
+			"format": "pdf",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || structuredContent(t, result)["code"] != "invalid" {
+		t.Fatalf("invalid export format result = %#v", result)
 	}
 }
 
@@ -150,6 +239,26 @@ func requireOptional(t *testing.T, schema map[string]any, names ...string) {
 			t.Errorf("schema unexpectedly requires %s", name)
 		}
 	}
+}
+
+func requireNullableProperty(t *testing.T, schema map[string]any, name string) {
+	t.Helper()
+	property, ok := schemaProperties(t, schema)[name].(map[string]any)
+	if !ok {
+		t.Fatalf("%s property = %#v", name, schemaProperties(t, schema)[name])
+	}
+	if !schemaAllowsNull(property) {
+		t.Errorf("%s schema = %#v, want nullable", name, property)
+	}
+}
+
+func structuredContent(t *testing.T, result *mcp.CallToolResult) map[string]any {
+	t.Helper()
+	output, ok := result.StructuredContent.(map[string]any)
+	if !ok {
+		t.Fatalf("structured content = %T", result.StructuredContent)
+	}
+	return output
 }
 
 func schemaStrings(value any) map[string]bool {

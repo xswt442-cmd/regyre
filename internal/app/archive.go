@@ -16,7 +16,7 @@ type ArchiveBook struct {
 	Title            string `json:"title"`
 	Description      string `json:"description"`
 	BaselineBranchID string `json:"baselineBranchId"`
-	Visibility       string `json:"visibility"`
+	Visibility       string `json:"visibility,omitempty"`
 }
 
 type BookArchive struct {
@@ -53,7 +53,7 @@ func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, e
 			book.title,
 			book.description,
 			book.baseline_branch_id,
-			COALESCE(NULLIF(to_jsonb(book)->>'visibility', ''), 'private')
+			'private'
 		FROM books AS book
 		WHERE book.id = $1
 	`, bookID).Scan(

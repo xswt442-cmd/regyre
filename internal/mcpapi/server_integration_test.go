@@ -3,6 +3,7 @@ package mcpapi_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -69,10 +70,11 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	}
 
 	appended := callTool(t, ctx, session, "append_events", map[string]any{
-		"bookId":         bookID,
-		"branchId":       baselineBranchID,
-		"operationId":    "mcp-baseline-a-b",
-		"expectedHeadId": nil,
+		"bookId":           bookID,
+		"branchId":         baselineBranchID,
+		"operationId":      "mcp-baseline-a-b",
+		"expectedRevision": 1,
+		"expectedHeadId":   nil,
 		"events": []any{
 			map[string]any{
 				"key":   "a",
@@ -140,11 +142,12 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	}
 
 	secondPage := callTool(t, ctx, session, "read_context", map[string]any{
-		"bookId":         bookID,
-		"branchId":       baselineBranchID,
-		"snapshotHeadId": snapshotHeadID,
-		"afterEventId":   nextAfterEventID,
-		"limit":          1,
+		"bookId":           bookID,
+		"branchId":         baselineBranchID,
+		"expectedRevision": firstPage["revision"],
+		"snapshotHeadId":   snapshotHeadID,
+		"afterEventId":     nextAfterEventID,
+		"limit":            1,
 	})
 	secondEvents := array(t, secondPage, "events")
 	if len(secondEvents) != 1 || stringValue(t, secondEvents[0].(map[string]any), "id") != eventB {
@@ -171,10 +174,11 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	}
 
 	conflict := callToolResult(t, ctx, session, "append_events", map[string]any{
-		"bookId":         bookID,
-		"branchId":       baselineBranchID,
-		"operationId":    "mcp-stale-head",
-		"expectedHeadId": nil,
+		"bookId":           bookID,
+		"branchId":         baselineBranchID,
+		"operationId":      "mcp-stale-head",
+		"expectedRevision": 1,
+		"expectedHeadId":   nil,
 		"events": []any{
 			map[string]any{
 				"key": "c", "title": "Event C", "body": "Stale write", "sources": []any{},
@@ -185,7 +189,9 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 		t.Fatal("stale append IsError = false")
 	}
 	conflictOutput := structured(t, conflict)
-	if conflictOutput["code"] != "conflict" || stringValue(t, conflictOutput, "currentHeadId") != eventB {
+	if conflictOutput["code"] != "conflict" ||
+		stringValue(t, conflictOutput, "currentHeadId") != eventB ||
+		numberValue(t, conflictOutput, "currentRevision").String() != "1" {
 		t.Fatalf("conflict output = %#v", conflictOutput)
 	}
 
@@ -203,10 +209,11 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	})
 	emptyBookRecord := object(t, emptyBook, "book")
 	emptyConflict := callToolResult(t, ctx, session, "append_events", map[string]any{
-		"bookId":         stringValue(t, emptyBookRecord, "id"),
-		"branchId":       stringValue(t, emptyBookRecord, "baselineBranchId"),
-		"operationId":    "mcp-empty-head-conflict",
-		"expectedHeadId": eventB,
+		"bookId":           stringValue(t, emptyBookRecord, "id"),
+		"branchId":         stringValue(t, emptyBookRecord, "baselineBranchId"),
+		"operationId":      "mcp-empty-head-conflict",
+		"expectedRevision": 1,
+		"expectedHeadId":   eventB,
 		"events": []any{
 			map[string]any{
 				"key": "d", "title": "Event D", "body": "Conflicting empty head", "sources": []any{},
@@ -222,6 +229,34 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 	}
 	if currentHeadID, exists := emptyConflictOutput["currentHeadId"]; !exists || currentHeadID != nil {
 		t.Fatalf("empty-head currentHeadId = %#v, present=%v", currentHeadID, exists)
+	}
+
+	exported := callTool(t, ctx, session, "export_book", map[string]any{"bookId": bookID, "format": "json"})
+	archive := object(t, exported, "archive")
+	for _, visibility := range []string{"public", ""} {
+		metadata := object(t, archive, "book")
+		if visibility == "" {
+			delete(metadata, "visibility")
+		} else {
+			metadata["visibility"] = visibility
+		}
+		imported := callTool(t, ctx, session, "import_book", map[string]any{"archive": archive})
+		copyBook := object(t, imported, "book")
+		copyID := stringValue(t, copyBook, "id")
+		if copyID == bookID || !strings.Contains(stringValue(t, imported, "readerUrl"), copyID) {
+			t.Fatal("import did not provide an independent reading link")
+		}
+		copyExport := callTool(t, ctx, session, "export_book", map[string]any{"bookId": copyID, "format": "json"})
+		if stringValue(t, object(t, object(t, copyExport, "archive"), "book"), "visibility") != "private" {
+			t.Fatal("imported archive is not private")
+		}
+		markdown := callTool(t, ctx, session, "export_book", map[string]any{"bookId": copyID, "format": "markdown"})
+		if !strings.Contains(stringValue(t, markdown, "markdown"), title) {
+			t.Fatal("Markdown export lost the title")
+		}
+		callTool(t, ctx, session, "delete_book", map[string]any{
+			"bookId": copyID, "confirm": true, "expectedRevision": copyBook["revision"],
+		})
 	}
 }
 
@@ -292,4 +327,13 @@ func stringValue(t *testing.T, value map[string]any, key string) string {
 		t.Fatalf("%s = %#v, want string", key, value[key])
 	}
 	return text
+}
+
+func numberValue(t *testing.T, value map[string]any, key string) json.Number {
+	t.Helper()
+	number, ok := value[key].(json.Number)
+	if !ok {
+		t.Fatalf("%s = %#v, want json.Number", key, value[key])
+	}
+	return number
 }
