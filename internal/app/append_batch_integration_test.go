@@ -296,6 +296,24 @@ func TestAppendBatchPostgresLifecycle(t *testing.T) {
 		len(baselineHistory.Causality) != 2 {
 		t.Fatalf("cross-book rejection changed baseline: %+v", baselineHistory)
 	}
+
+	edited, err := service.UpdateEvent(ctx, book.ID, baseline.ID, batch.Events[0].ID, app.EventEdit{
+		ExpectedRevision: baselineHistory.Revision,
+		ExpectedHeadID:   baselineHistory.Branch.HeadEventID,
+		Event:            app.EventInput{Title: "Corrected", Body: "Revised after append"},
+	})
+	if err != nil || edited.ConfirmationRequired {
+		t.Fatalf("correct batch event: %+v, %v", edited, err)
+	}
+	original, err := service.AppendBatch(ctx, book.ID, baseline.ID, batchInput)
+	if err != nil || !reflect.DeepEqual(original, batch) {
+		t.Fatalf("replay after correction returned %+v, %v", original, err)
+	}
+	requireLatestAppend(t, service, ctx, book.ID, forkLatestAppend)
+	after, err := service.ReadBranch(ctx, book.ID, baseline.ID)
+	if err != nil || after.Revision != edited.Revision || after.Events[2].Body != "Revised after append" {
+		t.Fatalf("replay overwrote correction: %+v, %v", after, err)
+	}
 }
 
 func requireLatestAppend(

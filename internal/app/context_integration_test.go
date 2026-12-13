@@ -179,6 +179,46 @@ func TestReadContextPostgresPagination(t *testing.T) {
 	if !errors.Is(err, app.ErrOutsideHistory) {
 		t.Fatalf("sibling fork error = %v, want ErrOutsideHistory", err)
 	}
+
+	// Two editors read the same revision and the same branch head.
+	current, err := service.ReadBranch(ctx, book.ID, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 2)
+	for _, hypothesis := range []string{"Route A", "Route B"} {
+		go func() {
+			_, err := service.UpdateBranch(ctx, book.ID, child.ID, app.BranchEdit{
+				Name: child.Name, Hypothesis: hypothesis,
+				ExpectedRevision: current.Revision, ExpectedHeadID: current.Branch.HeadEventID,
+			})
+			results <- err
+		}()
+	}
+	successes := 0
+	for range 2 {
+		var conflict *app.ConflictError
+		if err := <-results; err == nil {
+			successes++
+		} else if !errors.As(err, &conflict) || conflict.CurrentRevision != current.Revision+1 {
+			t.Fatalf("unexpected concurrent edit result: %v", err)
+		}
+	}
+	if successes != 1 {
+		t.Fatalf("concurrent edits committed %d times", successes)
+	}
+	page := app.ContextInput{SnapshotHeadID: &snapshotHeadID, AfterEventID: eventB.Event.ID}
+	if _, err := service.ReadContext(ctx, book.ID, child.ID, page); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("unversioned cursor: %v", err)
+	}
+	page.ExpectedRevision = firstPage.Revision
+	var conflict *app.ConflictError
+	if _, err := service.ReadContext(ctx, book.ID, child.ID, page); !errors.As(err, &conflict) {
+		t.Fatalf("stale page: %v", err)
+	}
+	if conflict.CurrentRevision != current.Revision+1 || !reflect.DeepEqual(conflict.CurrentHeadID, current.Branch.HeadEventID) {
+		t.Fatalf("stale cursor conflict: %+v", conflict)
+	}
 }
 
 func appendEvent(
