@@ -51,9 +51,16 @@ func booksAPI(service *app.Service) http.Handler {
 		history, err := service.ReadBranch(r.Context(), r.PathValue("book"), r.PathValue("branch"))
 		writeResult(w, http.StatusOK, history, err)
 	})
+	mux.HandleFunc("PATCH /api/books/{book}", updateBook(service))
+	mux.HandleFunc("DELETE /api/books/{book}", deleteBook(service))
+	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}", updateBranch(service))
+	mux.HandleFunc("DELETE /api/books/{book}/branches/{branch}", deleteBranch(service))
+	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}/events/{event}", updateEvent(service))
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/events", appendEvents(service))
 	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/forks", forkBranch(service))
 	mux.HandleFunc("GET /api/books/{book}/branches/{branch}/context", readContext(service))
+	mux.HandleFunc("GET /api/books/{book}/export", exportBook(service))
+	mux.HandleFunc("POST /api/books/import", importBook(service))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -79,6 +86,14 @@ func readContext(service *app.Service) http.HandlerFunc {
 			AfterEventID: query.Get("afterEventId"),
 			EventID:      query.Get("eventId"),
 		}
+		if query.Has("expectedRevision") {
+			expectedRevision, err := strconv.ParseInt(query.Get("expectedRevision"), 10, 64)
+			if err != nil || expectedRevision < 1 {
+				writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedRevision must be a positive integer"})
+				return
+			}
+			input.ExpectedRevision = expectedRevision
+		}
 		if query.Has("snapshotHeadId") {
 			head := query.Get("snapshotHeadId")
 			input.SnapshotHeadID = &head
@@ -99,11 +114,12 @@ func readContext(service *app.Service) http.HandlerFunc {
 func appendEvents(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			OperationID  string            `json:"operationId"`
-			ExpectedHead json.RawMessage   `json:"expectedHeadId"`
-			Event        *app.EventInput   `json:"event"`
-			Events       []app.BatchEvent  `json:"events"`
-			Causality    []app.CausalInput `json:"causality"`
+			ExpectedRevision int64             `json:"expectedRevision"`
+			OperationID      string            `json:"operationId"`
+			ExpectedHead     json.RawMessage   `json:"expectedHeadId"`
+			Event            *app.EventInput   `json:"event"`
+			Events           []app.BatchEvent  `json:"events"`
+			Causality        []app.CausalInput `json:"causality"`
 		}
 		if !decode(w, r, &request) {
 			return
@@ -117,13 +133,19 @@ func appendEvents(service *app.Service) http.HandlerFunc {
 		switch {
 		case request.Event != nil && request.Events == nil && len(request.Causality) == 0:
 			result, err := service.Append(r.Context(), bookID, branchID, app.AppendInput{
-				OperationID: request.OperationID, ExpectedHeadID: expectedHeadID, Event: *request.Event,
+				ExpectedRevision: request.ExpectedRevision,
+				OperationID:      request.OperationID,
+				ExpectedHeadID:   expectedHeadID,
+				Event:            *request.Event,
 			})
 			writeResult(w, http.StatusCreated, result, err)
 		case request.Event == nil && request.Events != nil:
 			result, err := service.AppendBatch(r.Context(), bookID, branchID, app.BatchInput{
-				OperationID: request.OperationID, ExpectedHeadID: expectedHeadID,
-				Events: request.Events, Causality: request.Causality,
+				ExpectedRevision: request.ExpectedRevision,
+				OperationID:      request.OperationID,
+				ExpectedHeadID:   expectedHeadID,
+				Events:           request.Events,
+				Causality:        request.Causality,
 			})
 			writeResult(w, http.StatusCreated, result, err)
 		default:
@@ -133,12 +155,22 @@ func appendEvents(service *app.Service) http.HandlerFunc {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	return decodeJSON(w, r, value, 1<<20)
+}
+
+func decodeArchive(w http.ResponseWriter, r *http.Request, value any) bool {
+	return decodeJSON(w, r, value, 0)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, value any, maxBytes int64) bool {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
 		writeJSON(w, http.StatusUnsupportedMediaType, errorBody{Code: "invalid", Error: "expected application/json"})
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if maxBytes > 0 {
+		r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	}
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
@@ -167,8 +199,9 @@ func writeResult(w http.ResponseWriter, status int, result any, err error) {
 	case errors.As(err, &conflict):
 		writeJSON(w, http.StatusConflict, struct {
 			errorBody
-			CurrentHeadID *string `json:"currentHeadId"`
-		}{errorBody{Code: "conflict", Error: err.Error()}, conflict.CurrentHeadID})
+			CurrentRevision int64   `json:"currentRevision"`
+			CurrentHeadID   *string `json:"currentHeadId"`
+		}{errorBody{Code: "conflict", Error: err.Error()}, conflict.CurrentRevision, conflict.CurrentHeadID})
 	default:
 		log.Print(err)
 		writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})
