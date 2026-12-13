@@ -314,8 +314,17 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 		return nil, err
 	}
 
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{
+		Isolation: sql.LevelRepeatableRead,
+		ReadOnly:  true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("begin list branches: %w", err)
+	}
+	defer tx.Rollback()
+
 	var bookExists bool
-	if err := s.db.QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM books WHERE id = $1)
 	`, bookID).Scan(&bookExists); err != nil {
 		return nil, fmt.Errorf("check book: %w", err)
@@ -324,7 +333,14 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 		return nil, ErrNotFound
 	}
 
-	return listBookBranches(ctx, s.db, bookID)
+	branches, err := listBookBranches(ctx, tx, bookID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit list branches: %w", err)
+	}
+	return branches, nil
 }
 
 type branchQuerier interface {

@@ -115,7 +115,7 @@ func (s *Service) appendNormalizedBatch(
 	)
 	switch {
 	case err == nil && payloadMatches:
-		result, err := replayAppendResult(ctx, tx, single, existingEventID, storedResult)
+		result, err := replayAppendResult(single, storedResult, revision, nullableString(currentHeadID))
 		if err != nil {
 			return BatchResult{}, err
 		}
@@ -275,45 +275,35 @@ func (s *Service) appendNormalizedBatch(
 }
 
 func replayAppendResult(
-	ctx context.Context,
-	tx *sql.Tx,
 	single bool,
-	eventID string,
 	storedResult sql.NullString,
+	currentRevision int64,
+	currentHeadID *string,
 ) (BatchResult, error) {
-	if storedResult.Valid {
-		if single {
-			var result AppendResult
-			if err := json.Unmarshal([]byte(storedResult.String), &result); err != nil {
-				return BatchResult{}, fmt.Errorf("decode append result: %w", err)
-			}
-			return BatchResult{
-				Events:      []Event{result.Event},
-				EventIDs:    map[string]string{appendSingleEventKey: result.Event.ID},
-				HeadEventID: result.HeadEventID,
-				Causality:   make([]CausalEdge, 0),
-			}, nil
+	if !storedResult.Valid {
+		return BatchResult{}, &ConflictError{
+			CurrentRevision: currentRevision,
+			CurrentHeadID:   currentHeadID,
+			Message:         "cannot replay historical append without a stored result; read the branch again",
 		}
-		var result BatchResult
+	}
+	if single {
+		var result AppendResult
 		if err := json.Unmarshal([]byte(storedResult.String), &result); err != nil {
 			return BatchResult{}, fmt.Errorf("decode append result: %w", err)
 		}
-		return result, nil
+		return BatchResult{
+			Events:      []Event{result.Event},
+			EventIDs:    map[string]string{appendSingleEventKey: result.Event.ID},
+			HeadEventID: result.HeadEventID,
+			Causality:   make([]CausalEdge, 0),
+		}, nil
 	}
-	if !single {
-		return BatchResult{}, fmt.Errorf("read append operation: batch result is missing")
+	var result BatchResult
+	if err := json.Unmarshal([]byte(storedResult.String), &result); err != nil {
+		return BatchResult{}, fmt.Errorf("decode append result: %w", err)
 	}
-
-	event, err := loadEvent(ctx, tx, eventID)
-	if err != nil {
-		return BatchResult{}, err
-	}
-	return BatchResult{
-		Events:      []Event{event},
-		EventIDs:    map[string]string{appendSingleEventKey: event.ID},
-		HeadEventID: event.ID,
-		Causality:   make([]CausalEdge, 0),
-	}, nil
+	return result, nil
 }
 
 func loadVisibleEventIDs(ctx context.Context, tx *sql.Tx, headEventID string) (map[string]struct{}, error) {

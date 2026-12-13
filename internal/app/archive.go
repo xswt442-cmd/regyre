@@ -264,6 +264,12 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 	if len(input.Branches) == 0 {
 		return BookArchive{}, fmt.Errorf("%w: at least one branch is required", ErrInvalid)
 	}
+	if input.Events == nil {
+		return BookArchive{}, fmt.Errorf("%w: events array is required", ErrInvalid)
+	}
+	if input.CausalEdges == nil {
+		return BookArchive{}, fmt.Errorf("%w: causalEdges array is required", ErrInvalid)
+	}
 
 	branches := make([]Branch, len(input.Branches))
 	branchIndexes := make(map[string]int, len(input.Branches))
@@ -347,6 +353,9 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		event.PredecessorID, err = normalizeArchiveOptionalUUID("predecessorId", event.PredecessorID)
 		if err != nil {
 			return BookArchive{}, err
+		}
+		if event.Sources == nil {
+			return BookArchive{}, fmt.Errorf("%w: event %s sources array is required", ErrInvalid, event.ID)
 		}
 		normalizedEvent, err := normalizeEventInput(EventInput{
 			Title:       event.Title,

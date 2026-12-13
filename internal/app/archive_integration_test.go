@@ -262,6 +262,30 @@ func TestBookArchivePostgresRoundTrip(t *testing.T) {
 				return archive
 			}(),
 		},
+		{
+			name: "nil events",
+			archive: func() app.BookArchive {
+				archive := cloneBookArchive(t, sourceArchive)
+				archive.Events = nil
+				return archive
+			}(),
+		},
+		{
+			name: "nil causalEdges",
+			archive: func() app.BookArchive {
+				archive := cloneBookArchive(t, sourceArchive)
+				archive.CausalEdges = nil
+				return archive
+			}(),
+		},
+		{
+			name: "nil event sources",
+			archive: func() app.BookArchive {
+				archive := cloneBookArchive(t, sourceArchive)
+				archive.Events[0].Sources = nil
+				return archive
+			}(),
+		},
 	}
 	for _, testCase := range invalidArchives {
 		t.Run(testCase.name, func(t *testing.T) {

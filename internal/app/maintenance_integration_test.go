@@ -516,6 +516,78 @@ func TestMaintenancePostgresConcurrentRevision(t *testing.T) {
 	}
 }
 
+func TestMaintenancePostgresReviewRegressions(t *testing.T) {
+	ctx, db, service := openMaintenancePostgres(t)
+	book, baseline := createMaintenanceBook(t, ctx, service, "Review regression book")
+
+	appendIn := app.AppendInput{
+		ExpectedRevision: 1,
+		OperationID:      "op-legacy-1",
+		ExpectedHeadID:   nil,
+		Event: app.EventInput{
+			Title: "Initial title",
+			Body:  "Initial body",
+		},
+	}
+	appended, err := service.Append(ctx, book.ID, baseline.ID, appendIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	child, err := service.Fork(ctx, book.ID, baseline.ID, app.ForkInput{
+		Name:       "Child branch",
+		Hypothesis: "Initial hypothesis",
+		EventID:    appended.Event.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// P2-02: child branch cannot be updated with an empty hypothesis.
+	if _, err := service.UpdateBranch(ctx, book.ID, child.ID, app.BranchEdit{
+		Name:             "Child branch",
+		Hypothesis:       "   ",
+		ExpectedRevision: 1,
+		ExpectedHeadID:   &appended.Event.ID,
+	}); !errors.Is(err, app.ErrInvalid) {
+		t.Fatalf("UpdateBranch empty hypothesis error = %v, want ErrInvalid", err)
+	}
+
+	// P2-03: legacy append_operations row with result IS NULL must not replay edited content.
+	if _, err := db.ExecContext(ctx, `
+		UPDATE append_operations
+		SET result = NULL
+		WHERE branch_id = $1 AND operation_id = $2
+	`, baseline.ID, "op-legacy-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.UpdateEvent(ctx, book.ID, baseline.ID, appended.Event.ID, app.EventEdit{
+		Event: app.EventInput{
+			Title:   "Edited title",
+			Body:    "Edited body",
+			Sources: []app.Source{},
+		},
+		ExpectedRevision:   1,
+		ExpectedHeadID:     &appended.Event.ID,
+		ConfirmedBranchIDs: []string{baseline.ID, child.ID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, replayErr := service.Append(ctx, book.ID, baseline.ID, appendIn)
+	requireMaintenanceConflict(t, replayErr, 2, &appended.Event.ID)
+
+	// P2-04: ListBranches on deleted book returns ErrNotFound.
+	if _, err := service.DeleteBook(ctx, book.ID, app.DeleteInput{
+		Confirm:          true,
+		ExpectedRevision: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.ListBranches(ctx, book.ID); !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("ListBranches after delete error = %v, want ErrNotFound", err)
+	}
+}
+
 func openMaintenancePostgres(t *testing.T) (context.Context, *sql.DB, *app.Service) {
 	t.Helper()
 	dsn := os.Getenv("REGYRE_TEST_DATABASE_URL")

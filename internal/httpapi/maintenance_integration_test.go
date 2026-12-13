@@ -550,3 +550,76 @@ func decodeResponse(t *testing.T, response *httptest.ResponseRecorder, value any
 		t.Fatalf("decode response %q: %v", response.Body.String(), err)
 	}
 }
+
+func TestMaintenanceHTTPRequiredFieldValidation(t *testing.T) {
+	service, _ := p2TestService(t)
+	handler := booksAPI(service)
+	ctx := context.Background()
+
+	book, err := service.CreateBook(ctx, "Required fields book", "Initial description")
+	if err != nil {
+		t.Fatal(err)
+	}
+	branches, err := service.ListBranches(ctx, book.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := branches[0]
+	appended, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
+		ExpectedRevision: 1,
+		OperationID:      "req-op-1",
+		ExpectedHeadID:   nil,
+		Event: app.EventInput{
+			Title:   "First event",
+			Body:    "Body",
+			Sources: []app.Source{},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing description on PATCH book
+	resp := p2Request(t, handler, http.MethodPatch, "/api/books/"+book.ID,
+		bytes.NewBufferString(`{"title":"Renamed","expectedRevision":1}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	// Missing hypothesis or expectedHeadId on PATCH branch
+	resp = p2Request(t, handler, http.MethodPatch, "/api/books/"+book.ID+"/branches/"+baseline.ID,
+		bytes.NewBufferString(`{"name":"Baseline","expectedRevision":1,"expectedHeadId":"`+appended.Event.ID+`"}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+	resp = p2Request(t, handler, http.MethodPatch, "/api/books/"+book.ID+"/branches/"+baseline.ID,
+		bytes.NewBufferString(`{"name":"Baseline","hypothesis":"","expectedRevision":1}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	// Missing sources or expectedHeadId on PATCH event
+	resp = p2Request(t, handler, http.MethodPatch, "/api/books/"+book.ID+"/branches/"+baseline.ID+"/events/"+appended.Event.ID,
+		bytes.NewBufferString(`{"event":{"title":"T","body":"B"},"expectedRevision":1,"expectedHeadId":"`+appended.Event.ID+`"}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+	resp = p2Request(t, handler, http.MethodPatch, "/api/books/"+book.ID+"/branches/"+baseline.ID+"/events/"+appended.Event.ID,
+		bytes.NewBufferString(`{"event":{"title":"T","body":"B","sources":[]},"expectedRevision":1}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	// Missing expectedHeadId on DELETE branch
+	resp = p2Request(t, handler, http.MethodDelete, "/api/books/"+book.ID+"/branches/"+baseline.ID,
+		bytes.NewBufferString(`{"confirm":true,"expectedRevision":1}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	// Missing book.description, events, causalEdges on POST /api/books/import
+	resp = p2Request(t, handler, http.MethodPost, "/api/books/import", bytes.NewBufferString(`{
+		"formatVersion":"regyre.book.v1",
+		"book":{"id":"`+book.ID+`","title":"Empty","baselineBranchId":"`+baseline.ID+`"},
+		"branches":[{"id":"`+baseline.ID+`","bookId":"`+book.ID+`","name":"Baseline","headEventId":null,"baseline":true,"parentBranchId":null,"forkEventId":null,"hypothesis":""}]
+	}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+
+	// Missing event.sources on POST /api/books/import
+	resp = p2Request(t, handler, http.MethodPost, "/api/books/import", bytes.NewBufferString(`{
+		"formatVersion":"regyre.book.v1",
+		"book":{"id":"`+book.ID+`","title":"One","description":"","baselineBranchId":"`+baseline.ID+`"},
+		"branches":[{"id":"`+baseline.ID+`","bookId":"`+book.ID+`","name":"Baseline","headEventId":"`+appended.Event.ID+`","baseline":true,"parentBranchId":null,"forkEventId":null,"hypothesis":""}],
+		"events":[{"id":"`+appended.Event.ID+`","branchId":"`+baseline.ID+`","predecessorId":null,"title":"T","body":"B","kind":"baseline"}],
+		"causalEdges":[]
+	}`), "application/json")
+	requireStatus(t, resp, http.StatusBadRequest)
+}

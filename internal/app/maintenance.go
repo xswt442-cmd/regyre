@@ -143,6 +143,9 @@ func (s *Service) UpdateBranch(
 	if branch.Baseline && input.Hypothesis != "" {
 		return MutationResult{}, fmt.Errorf("%w: the baseline branch cannot have a hypothesis", ErrInvalid)
 	}
+	if !branch.Baseline && input.Hypothesis == "" {
+		return MutationResult{}, fmt.Errorf("%w: child branches require a hypothesis", ErrInvalid)
+	}
 
 	branch, err = scanBranchRow(tx.QueryRowContext(ctx, `
 		UPDATE branches

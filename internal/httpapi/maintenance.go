@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -11,26 +12,57 @@ import (
 
 func updateBook(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.BookEdit
-		if !decode(w, r, &input) {
+		var request struct {
+			Title            *string `json:"title"`
+			Description      *string `json:"description"`
+			ExpectedRevision int64   `json:"expectedRevision"`
+		}
+		if !decode(w, r, &request) {
 			return
 		}
-		result, err := service.UpdateBook(r.Context(), r.PathValue("book"), input)
+		if request.Title == nil || request.Description == nil {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "title and description are required"})
+			return
+		}
+		result, err := service.UpdateBook(r.Context(), r.PathValue("book"), app.BookEdit{
+			Title:            *request.Title,
+			Description:      *request.Description,
+			ExpectedRevision: request.ExpectedRevision,
+		})
 		writeResult(w, http.StatusOK, result, err)
 	}
 }
 
 func updateBranch(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.BranchEdit
-		if !decode(w, r, &input) {
+		var request struct {
+			Name             *string         `json:"name"`
+			Hypothesis       *string         `json:"hypothesis"`
+			ExpectedRevision int64           `json:"expectedRevision"`
+			ExpectedHead     json.RawMessage `json:"expectedHeadId"`
+		}
+		if !decode(w, r, &request) {
+			return
+		}
+		if request.Name == nil || request.Hypothesis == nil {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "name and hypothesis are required"})
+			return
+		}
+		expectedHeadID, ok := decodeOptionalStringField(request.ExpectedHead)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedHeadId must be a string or null"})
 			return
 		}
 		result, err := service.UpdateBranch(
 			r.Context(),
 			r.PathValue("book"),
 			r.PathValue("branch"),
-			input,
+			app.BranchEdit{
+				Name:             *request.Name,
+				Hypothesis:       *request.Hypothesis,
+				ExpectedRevision: request.ExpectedRevision,
+				ExpectedHeadID:   expectedHeadID,
+			},
 		)
 		writeResult(w, http.StatusOK, result, err)
 	}
@@ -38,8 +70,27 @@ func updateBranch(service *app.Service) http.HandlerFunc {
 
 func updateEvent(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.EventEdit
-		if !decode(w, r, &input) {
+		var request struct {
+			Event *struct {
+				Title       *string      `json:"title"`
+				Body        *string      `json:"body"`
+				DisplayTime string       `json:"displayTime,omitempty"`
+				Sources     []app.Source `json:"sources"`
+			} `json:"event"`
+			ExpectedRevision   int64           `json:"expectedRevision"`
+			ExpectedHead       json.RawMessage `json:"expectedHeadId"`
+			ConfirmedBranchIDs []string        `json:"confirmedBranchIds,omitempty"`
+		}
+		if !decode(w, r, &request) {
+			return
+		}
+		if request.Event == nil || request.Event.Title == nil || request.Event.Body == nil || request.Event.Sources == nil {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "event title, body, and sources are required"})
+			return
+		}
+		expectedHeadID, ok := decodeOptionalStringField(request.ExpectedHead)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedHeadId must be a string or null"})
 			return
 		}
 		result, err := service.UpdateEvent(
@@ -47,7 +98,17 @@ func updateEvent(service *app.Service) http.HandlerFunc {
 			r.PathValue("book"),
 			r.PathValue("branch"),
 			r.PathValue("event"),
-			input,
+			app.EventEdit{
+				Event: app.EventInput{
+					Title:       *request.Event.Title,
+					Body:        *request.Event.Body,
+					DisplayTime: request.Event.DisplayTime,
+					Sources:     request.Event.Sources,
+				},
+				ExpectedRevision:   request.ExpectedRevision,
+				ExpectedHeadID:     expectedHeadID,
+				ConfirmedBranchIDs: request.ConfirmedBranchIDs,
+			},
 		)
 		writeResult(w, http.StatusOK, result, err)
 	}
@@ -55,15 +116,32 @@ func updateEvent(service *app.Service) http.HandlerFunc {
 
 func deleteBranch(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.DeleteInput
-		if !decode(w, r, &input) {
+		var request struct {
+			Confirm          *bool           `json:"confirm"`
+			ExpectedRevision int64           `json:"expectedRevision"`
+			ExpectedHead     json.RawMessage `json:"expectedHeadId"`
+		}
+		if !decode(w, r, &request) {
+			return
+		}
+		if request.Confirm == nil {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "confirm is required"})
+			return
+		}
+		expectedHeadID, ok := decodeOptionalStringField(request.ExpectedHead)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedHeadId must be a string or null"})
 			return
 		}
 		result, err := service.DeleteBranch(
 			r.Context(),
 			r.PathValue("book"),
 			r.PathValue("branch"),
-			input,
+			app.DeleteInput{
+				Confirm:          *request.Confirm,
+				ExpectedRevision: request.ExpectedRevision,
+				ExpectedHeadID:   expectedHeadID,
+			},
 		)
 		writeResult(w, http.StatusOK, result, err)
 	}
@@ -71,11 +149,21 @@ func deleteBranch(service *app.Service) http.HandlerFunc {
 
 func deleteBook(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.DeleteInput
-		if !decode(w, r, &input) {
+		var request struct {
+			Confirm          *bool `json:"confirm"`
+			ExpectedRevision int64 `json:"expectedRevision"`
+		}
+		if !decode(w, r, &request) {
 			return
 		}
-		result, err := service.DeleteBook(r.Context(), r.PathValue("book"), input)
+		if request.Confirm == nil {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "confirm is required"})
+			return
+		}
+		result, err := service.DeleteBook(r.Context(), r.PathValue("book"), app.DeleteInput{
+			Confirm:          *request.Confirm,
+			ExpectedRevision: request.ExpectedRevision,
+		})
 		writeResult(w, http.StatusOK, result, err)
 	}
 }
@@ -110,10 +198,54 @@ func exportBook(service *app.Service) http.HandlerFunc {
 	}
 }
 
+type archiveRequest struct {
+	FormatVersion *string `json:"formatVersion"`
+	Book          *struct {
+		ID               *string `json:"id"`
+		Title            *string `json:"title"`
+		Description      *string `json:"description"`
+		BaselineBranchID *string `json:"baselineBranchId"`
+		Visibility       string  `json:"visibility,omitempty"`
+	} `json:"book"`
+	Branches []struct {
+		ID             *string         `json:"id"`
+		BookID         *string         `json:"bookId"`
+		Name           *string         `json:"name"`
+		HeadEventID    json.RawMessage `json:"headEventId"`
+		Baseline       *bool           `json:"baseline"`
+		ParentBranchID json.RawMessage `json:"parentBranchId"`
+		ForkEventID    json.RawMessage `json:"forkEventId"`
+		Hypothesis     *string         `json:"hypothesis"`
+	} `json:"branches"`
+	Events []struct {
+		ID            *string         `json:"id"`
+		BranchID      *string         `json:"branchId"`
+		PredecessorID json.RawMessage `json:"predecessorId"`
+		Title         *string         `json:"title"`
+		Body          *string         `json:"body"`
+		DisplayTime   string          `json:"displayTime,omitempty"`
+		Sources       []struct {
+			Label *string `json:"label"`
+			URL   string  `json:"url,omitempty"`
+		} `json:"sources"`
+		Kind *string `json:"kind"`
+	} `json:"events"`
+	CausalEdges []struct {
+		SourceEventID *string `json:"sourceEventId"`
+		TargetEventID *string `json:"targetEventId"`
+		Explanation   *string `json:"explanation"`
+	} `json:"causalEdges"`
+}
+
 func importBook(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var archive app.BookArchive
-		if !decodeArchive(w, r, &archive) {
+		var raw archiveRequest
+		if !decodeArchive(w, r, &raw) {
+			return
+		}
+		archive, msg := validateArchiveRequest(raw)
+		if msg != "" {
+			writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: msg})
 			return
 		}
 		book, err := service.ImportBook(r.Context(), archive)
@@ -129,6 +261,109 @@ func importBook(service *app.Service) http.HandlerFunc {
 			ReaderURL: bookReaderURL(book),
 		})
 	}
+}
+
+func decodeOptionalStringField(raw json.RawMessage) (*string, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var value *string
+	if json.Unmarshal(raw, &value) != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
+	if raw.FormatVersion == nil || raw.Book == nil || raw.Branches == nil || raw.Events == nil || raw.CausalEdges == nil {
+		return app.BookArchive{}, "formatVersion, book, branches, events, and causalEdges are required"
+	}
+	if raw.Book.ID == nil || raw.Book.Title == nil || raw.Book.Description == nil || raw.Book.BaselineBranchID == nil {
+		return app.BookArchive{}, "book id, title, description, and baselineBranchId are required"
+	}
+
+	branches := make([]app.Branch, len(raw.Branches))
+	for i, b := range raw.Branches {
+		if b.ID == nil || b.BookID == nil || b.Name == nil || b.Baseline == nil || b.Hypothesis == nil {
+			return app.BookArchive{}, "branch id, bookId, name, baseline, and hypothesis are required"
+		}
+		headEventID, ok := decodeOptionalStringField(b.HeadEventID)
+		if !ok {
+			return app.BookArchive{}, "branch headEventId must be a string or null"
+		}
+		parentBranchID, ok := decodeOptionalStringField(b.ParentBranchID)
+		if !ok {
+			return app.BookArchive{}, "branch parentBranchId must be a string or null"
+		}
+		forkEventID, ok := decodeOptionalStringField(b.ForkEventID)
+		if !ok {
+			return app.BookArchive{}, "branch forkEventId must be a string or null"
+		}
+		branches[i] = app.Branch{
+			ID:             *b.ID,
+			BookID:         *b.BookID,
+			Name:           *b.Name,
+			HeadEventID:    headEventID,
+			Baseline:       *b.Baseline,
+			ParentBranchID: parentBranchID,
+			ForkEventID:    forkEventID,
+			Hypothesis:     *b.Hypothesis,
+		}
+	}
+
+	events := make([]app.Event, len(raw.Events))
+	for i, e := range raw.Events {
+		if e.ID == nil || e.BranchID == nil || e.Title == nil || e.Body == nil || e.Sources == nil || e.Kind == nil {
+			return app.BookArchive{}, "event id, branchId, title, body, sources, and kind are required"
+		}
+		predecessorID, ok := decodeOptionalStringField(e.PredecessorID)
+		if !ok {
+			return app.BookArchive{}, "event predecessorId must be a string or null"
+		}
+		sources := make([]app.Source, len(e.Sources))
+		for j, s := range e.Sources {
+			if s.Label == nil {
+				return app.BookArchive{}, "source label is required"
+			}
+			sources[j] = app.Source{Label: *s.Label, URL: s.URL}
+		}
+		events[i] = app.Event{
+			ID:            *e.ID,
+			BranchID:      *e.BranchID,
+			PredecessorID: predecessorID,
+			Title:         *e.Title,
+			Body:          *e.Body,
+			DisplayTime:   e.DisplayTime,
+			Sources:       sources,
+			Kind:          *e.Kind,
+		}
+	}
+
+	edges := make([]app.CausalEdge, len(raw.CausalEdges))
+	for i, c := range raw.CausalEdges {
+		if c.SourceEventID == nil || c.TargetEventID == nil || c.Explanation == nil {
+			return app.BookArchive{}, "causalEdge sourceEventId, targetEventId, and explanation are required"
+		}
+		edges[i] = app.CausalEdge{
+			SourceEventID: *c.SourceEventID,
+			TargetEventID: *c.TargetEventID,
+			Explanation:   *c.Explanation,
+		}
+	}
+
+	return app.BookArchive{
+		FormatVersion: *raw.FormatVersion,
+		Book: app.ArchiveBook{
+			ID:               *raw.Book.ID,
+			Title:            *raw.Book.Title,
+			Description:      *raw.Book.Description,
+			BaselineBranchID: *raw.Book.BaselineBranchID,
+			Visibility:       raw.Book.Visibility,
+		},
+		Branches:    branches,
+		Events:      events,
+		CausalEdges: edges,
+	}, ""
 }
 
 func bookReaderURL(book app.Book) string {
