@@ -3,18 +3,19 @@
 run: web
 	go run ./cmd/regyre
 
-migrate:
+migrate: web
 	go run ./cmd/regyre migrate
 
-test:
+test: web
 	go vet ./...
 	go test -count=1 ./...
 
-race:
+race: web
 	go test -race -count=1 ./...
 
+build: export CGO_ENABLED = 0
 build: web
-	CGO_ENABLED=0 go build -o bin/ ./cmd/regyre
+	go build -o bin/ ./cmd/regyre
 
 web:
 	npm --prefix web ci

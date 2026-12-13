@@ -72,8 +72,9 @@ jobs:
         env:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1/upgrade?sslmode=disable
         run: |
-          mkdir -p "$RUNNER_TEMP/previous"
-          cp -r cmd internal web go.mod go.sum "$RUNNER_TEMP/previous/"
+          mkdir -p "$RUNNER_TEMP/previous/web"
+          cp -r cmd internal go.mod go.sum "$RUNNER_TEMP/previous/"
+          cp -r web/embed.go web/dist "$RUNNER_TEMP/previous/web/"
           (
             set -e
             cd "$RUNNER_TEMP/previous"
