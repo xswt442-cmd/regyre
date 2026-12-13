@@ -243,6 +243,15 @@ func TestMCPPostgresWorkflow(t *testing.T) {
 		imported := callTool(t, ctx, session, "import_book", map[string]any{"archive": archive})
 		copyBook := object(t, imported, "book")
 		copyID := stringValue(t, copyBook, "id")
+		publish, publishErr := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "update_book", Arguments: map[string]any{
+				"bookId": copyID, "title": title, "description": "MCP integration",
+				"expectedRevision": copyBook["revision"], "visibility": "public",
+			},
+		})
+		if publishErr == nil && !publish.IsError {
+			t.Fatal("MCP accepted a visibility change")
+		}
 		if copyID == bookID || !strings.Contains(stringValue(t, imported, "readerUrl"), copyID) {
 			t.Fatal("import did not provide an independent reading link")
 		}

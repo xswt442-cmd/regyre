@@ -65,6 +65,9 @@ func TestServerToolsAndInputSchemas(t *testing.T) {
 	}
 
 	updateBookSchema := inputSchema(t, tools["update_book"])
+	if _, ok := schemaProperties(t, updateBookSchema)["visibility"]; ok {
+		t.Fatal("only the owner UI may publish a book")
+	}
 	requireRequired(t, updateBookSchema, "bookId", "title", "description", "expectedRevision")
 
 	updateBranchSchema := inputSchema(t, tools["update_branch"])
