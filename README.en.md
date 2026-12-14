@@ -16,13 +16,13 @@
   </p>
 </div>
 
-## What if the railway went to North Bay?
+## What if Nintendo had kept the Sony deal in 1991?
 
-In the fictional *Railways of Fog Harbor*, the railway ends at the old port. The docks expand, and a row of warehouses grows along the river.
+On June 1, 1991, at CES in Chicago, Sony unveiled a prototype Play Station console built with Nintendo. The very next day, Nintendo publicly ended the partnership and signed with Philips instead. Blindsided on stage, Sony chose to build its own standalone console and shipped the original PlayStation three years later.
 
-Go back to the day the surveyors finished their work in 1908. Start a new branch and build the station at North Bay instead. A few years later, the ferry adds a night crossing to meet the last train. A market springs up by the landing.
+Branch directly from that June 1 showcase and suppose both companies stayed at the table to revise licensing terms. The SNES CD add-on launches on schedule, Sony remains a sound-chip and hardware supplier, and the console race follows a different path.
 
-![The railway graph shows one survey followed by two routes, one to the old port and one to North Bay.](docs/images/railway.png)
+![The graph for the 1991 CES Nintendo and Sony chronicle splits at the joint console reveal between Sony launching PlayStation alone and shipping the shared SNES CD add-on.](docs/images/ces-1991.png)
 
 ## Features
 
@@ -100,7 +100,7 @@ claude mcp add --transport http regyre http://127.0.0.1:8080/mcp
 
 Choose **生成交接** (Generate handoff) in the reader or comparison view (or **交给 Agent 续写** in the graph toolbar). Send the copied instructions to your agent with a question.
 
-> Continue the North Bay branch. Once the night ferry starts running, will merchants move from the old port to North Bay? Write two events, explain the causal link between them and send me the reading link.
+> Continue the joint-release branch (`按原协议联手发售`). Once the SNES CD add-on ships in 1992, do third-party studios commit to large-capacity CD games, and how does Sega respond? Write two events, explain the causal link between them and send me the reading link.
 
 A handoff continues from the branch head. To change an earlier event, fork there first. Local mode trusts users on the same machine. For remote use, configure the gateway and agent credentials as described in the [private hosting guide](docs/development/DEPLOYMENT.en.md).
 
