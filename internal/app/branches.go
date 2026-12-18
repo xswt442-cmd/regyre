@@ -29,14 +29,8 @@ func (s *Service) ListBranches(ctx context.Context, bookID string) ([]Branch, er
 	}
 
 	var branches []Branch
-	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
-		exists, err := repo.BookExists(ctx, bookID)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			return ErrNotFound
-		}
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo, _ Book) error {
+		var err error
 		branches, err = repo.ListBranches(ctx, bookID)
 		return err
 	})
@@ -56,11 +50,8 @@ func (s *Service) ReadBranch(ctx context.Context, bookID, branchID string) (Hist
 		Causality:        make([]CausalEdge, 0),
 		ActiveHypotheses: make([]BranchHypothesis, 0),
 	}
-	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
-		book, err := repo.GetBook(ctx, bookID)
-		if err != nil {
-			return err
-		}
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo, book Book) error {
+		var err error
 		history.Revision = book.Revision
 		history.Branch, err = repo.GetBranch(ctx, bookID, branchID)
 		if err != nil {

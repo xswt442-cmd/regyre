@@ -36,18 +36,10 @@ type LatestAppend struct {
 
 func (s *Service) ListBooks(ctx context.Context) ([]Book, error) {
 	var books []Book
+	publicOnly := ctx.Value(publicReadKey{}) == true
 	err := s.store.ReadTx(ctx, func(repo ReadRepo) error {
 		var err error
-		books, err = repo.ListBooks(ctx)
-		if err == nil && ctx.Value(publicReadKey{}) == true {
-			public := make([]Book, 0, len(books))
-			for _, book := range books {
-				if book.Visibility == "public" {
-					public = append(public, book)
-				}
-			}
-			books = public
-		}
+		books, err = repo.ListBooks(ctx, publicOnly)
 		return err
 	})
 	return books, err
@@ -98,11 +90,10 @@ func (s *Service) GetBook(ctx context.Context, bookID string) (Book, error) {
 	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return Book{}, err
 	}
-	var book Book
-	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
-		var err error
-		book, err = repo.GetBook(ctx, bookID)
-		return err
+	var result Book
+	err := s.readBookTx(ctx, bookID, func(_ ReadRepo, book Book) error {
+		result = book
+		return nil
 	})
-	return book, err
+	return result, err
 }

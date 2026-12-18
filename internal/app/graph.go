@@ -21,12 +21,9 @@ func (s *Service) ReadGraph(ctx context.Context, bookID string) (BookGraph, erro
 	}
 
 	var graph BookGraph
-	err := s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
+	err := s.readBookTx(ctx, bookID, func(repo ReadRepo, book Book) error {
 		var err error
-		graph.Book, err = repo.GetBook(ctx, bookID)
-		if err != nil {
-			return err
-		}
+		graph.Book = book
 		graph.Branches, err = repo.ListBranches(ctx, bookID)
 		if err != nil {
 			return err

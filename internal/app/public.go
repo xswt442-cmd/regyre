@@ -9,17 +9,15 @@ func PublicRead(ctx context.Context) context.Context {
 	return context.WithValue(ctx, publicReadKey{}, true)
 }
 
-func (s *Service) readBookTx(ctx context.Context, bookID string, read func(ReadRepo) error) error {
+func (s *Service) readBookTx(ctx context.Context, bookID string, read func(ReadRepo, Book) error) error {
 	return s.store.ReadTx(ctx, func(repo ReadRepo) error {
-		if ctx.Value(publicReadKey{}) == true {
-			book, err := repo.GetBook(ctx, bookID)
-			if err != nil {
-				return err
-			}
-			if book.Visibility != "public" {
-				return ErrNotFound
-			}
+		book, err := repo.GetBook(ctx, bookID)
+		if err != nil {
+			return err
 		}
-		return read(repo)
+		if ctx.Value(publicReadKey{}) == true && book.Visibility != "public" {
+			return ErrNotFound
+		}
+		return read(repo, book)
 	})
 }

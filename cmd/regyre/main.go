@@ -82,6 +82,9 @@ func run(ctx context.Context, args []string) error {
 		}
 		defer db.Close()
 		db.SetMaxOpenConns(12)
+		db.SetMaxIdleConns(6)
+		db.SetConnMaxLifetime(30 * time.Minute)
+		db.SetConnMaxIdleTime(5 * time.Minute)
 		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err = postgres.Migrate(migrationCtx, db)
 		cancel()

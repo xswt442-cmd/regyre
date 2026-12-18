@@ -16,14 +16,17 @@ type Store interface {
 type ReadRepo interface {
 	BookExists(ctx context.Context, bookID string) (bool, error)
 	GetBook(ctx context.Context, bookID string) (Book, error)
-	ListBooks(ctx context.Context) ([]Book, error)
+	ListBooks(ctx context.Context, publicOnly bool) ([]Book, error)
 	GetBranch(ctx context.Context, bookID, branchID string) (Branch, error)
 	ListBranches(ctx context.Context, bookID string) ([]Branch, error)
 	LoadLineage(ctx context.Context, branchID string) ([]Branch, error)
 	LoadVisibleEvents(ctx context.Context, headEventID string) ([]Event, error)
 	LoadVisibleEventIDs(ctx context.Context, headEventID string) (map[string]struct{}, error)
+	LoadVisibleEventOrder(ctx context.Context, headEventID string) ([]string, error)
+	LoadEventsByIDs(ctx context.Context, eventIDs []string) ([]Event, error)
 	LoadBookEvents(ctx context.Context, bookID string) ([]Event, error)
 	LoadCausalEdgesForEvents(ctx context.Context, eventIDs []string) ([]CausalEdge, error)
+	LoadCausalEdgesByTargets(ctx context.Context, targetEventIDs []string) ([]CausalEdge, error)
 	LoadBookCausalEdges(ctx context.Context, bookID string) ([]CausalEdge, error)
 }
 

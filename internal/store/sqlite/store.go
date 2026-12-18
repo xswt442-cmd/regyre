@@ -7,23 +7,25 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/xswt442-cmd/regyre/internal/app"
+	"github.com/xswt442-cmd/regyre/internal/store/storeutil"
 )
 
 const sqliteTimeFormat = "2006-01-02T15:04:05.000000Z"
 
 type Store struct {
-	db      *sql.DB
-	writeMu sync.Mutex
+	db        *sql.DB
+	writeLock chan struct{}
 }
 
 func NewStore(db *sql.DB) *Store {
-	return &Store{db: db}
+	return &Store{
+		db:        db,
+		writeLock: make(chan struct{}, 1),
+	}
 }
 
 func (s *Store) Ping(ctx context.Context) error {
@@ -47,8 +49,15 @@ func (s *Store) ReadTx(ctx context.Context, fn func(app.ReadRepo) error) error {
 }
 
 func (s *Store) WriteTx(ctx context.Context, fn func(app.WriteRepo) error) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case s.writeLock <- struct{}{}:
+		defer func() { <-s.writeLock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -79,14 +88,6 @@ func parseTime(raw string) (time.Time, error) {
 		return time.Parse(time.RFC3339Nano, raw)
 	}
 	return parsed, nil
-}
-
-func nullableString(value sql.NullString) *string {
-	if !value.Valid {
-		return nil
-	}
-	s := value.String
-	return &s
 }
 
 const bookSelect = `
@@ -163,22 +164,10 @@ func scanBranchRow(scanner interface{ Scan(dest ...any) error }) (app.Branch, er
 		return app.Branch{}, err
 	}
 	branch.Baseline = baselineInt != 0
-	branch.HeadEventID = nullableString(headEventID)
-	branch.ParentBranchID = nullableString(parentBranchID)
-	branch.ForkEventID = nullableString(forkEventID)
+	branch.HeadEventID = storeutil.NullableString(headEventID)
+	branch.ParentBranchID = storeutil.NullableString(parentBranchID)
+	branch.ForkEventID = storeutil.NullableString(forkEventID)
 	return branch, nil
-}
-
-func sortBranches(branches []app.Branch) {
-	sort.Slice(branches, func(i, j int) bool {
-		if branches[i].Baseline != branches[j].Baseline {
-			return branches[i].Baseline
-		}
-		if branches[i].Name != branches[j].Name {
-			return branches[i].Name < branches[j].Name
-		}
-		return branches[i].ID < branches[j].ID
-	})
 }
 
 func (r *repo) attachEventSources(ctx context.Context, events []app.Event) error {
@@ -258,10 +247,13 @@ func (r *repo) GetBook(ctx context.Context, bookID string) (app.Book, error) {
 	return book, nil
 }
 
-func (r *repo) ListBooks(ctx context.Context) ([]app.Book, error) {
-	rows, err := r.tx.QueryContext(ctx, bookSelect+`
-		ORDER BY book.updated_at DESC, book.id
-	`)
+func (r *repo) ListBooks(ctx context.Context, publicOnly bool) ([]app.Book, error) {
+	query := bookSelect
+	if publicOnly {
+		query += ` WHERE book.visibility = 'public'`
+	}
+	query += ` ORDER BY book.updated_at DESC, book.id`
+	rows, err := r.tx.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list books: %w", err)
 	}
@@ -318,7 +310,7 @@ func (r *repo) ListBranches(ctx context.Context, bookID string) ([]app.Branch, e
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read branches: %w", err)
 	}
-	sortBranches(branches)
+	storeutil.SortBranches(branches)
 	return branches, nil
 }
 
@@ -384,15 +376,10 @@ func (r *repo) LoadVisibleEvents(ctx context.Context, headEventID string) ([]app
 
 	events := make([]app.Event, 0)
 	for rows.Next() {
-		var event app.Event
-		var predecessorID, displayTime sql.NullString
-		if err := rows.Scan(
-			&event.ID, &event.BranchID, &predecessorID, &event.Title, &event.Body, &displayTime, &event.Kind,
-		); err != nil {
+		event, err := storeutil.ScanEventBase(rows)
+		if err != nil {
 			return nil, fmt.Errorf("read event: %w", err)
 		}
-		event.PredecessorID = nullableString(predecessorID)
-		event.DisplayTime = displayTime.String
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
@@ -434,6 +421,92 @@ func (r *repo) LoadVisibleEventIDs(ctx context.Context, headEventID string) (map
 	return visible, nil
 }
 
+func (r *repo) LoadVisibleEventOrder(ctx context.Context, headEventID string) ([]string, error) {
+	rows, err := r.tx.QueryContext(ctx, `
+		WITH RECURSIVE visible AS (
+			SELECT id, predecessor_id, 0 AS distance FROM events WHERE id = ?
+			UNION ALL
+			SELECT event.id, event.predecessor_id, visible.distance + 1
+			FROM events AS event
+			JOIN visible ON event.id = visible.predecessor_id
+		)
+		SELECT id FROM visible ORDER BY distance DESC
+	`, headEventID)
+	if err != nil {
+		return nil, fmt.Errorf("read visible event order: %w", err)
+	}
+	defer rows.Close()
+
+	ordered := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan visible event order: %w", err)
+		}
+		ordered = append(ordered, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read visible event order: %w", err)
+	}
+	return ordered, nil
+}
+
+func (r *repo) LoadEventsByIDs(ctx context.Context, eventIDs []string) ([]app.Event, error) {
+	if len(eventIDs) == 0 {
+		return make([]app.Event, 0), nil
+	}
+	idSet := make(map[string]struct{}, len(eventIDs))
+	uniqueIDs := make([]string, 0, len(eventIDs))
+	for _, id := range eventIDs {
+		if _, exists := idSet[id]; exists {
+			continue
+		}
+		idSet[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	const chunkSize = 400
+	events := make([]app.Event, 0, len(uniqueIDs))
+	for start := 0; start < len(uniqueIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(uniqueIDs) {
+			end = len(uniqueIDs)
+		}
+		chunk := uniqueIDs[start:end]
+		args := make([]any, len(chunk))
+		placeholders := make([]string, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := r.tx.QueryContext(ctx, fmt.Sprintf(`
+			SELECT id, branch_id, predecessor_id, title, body, display_time, event_kind
+			FROM events
+			WHERE id IN (%s)
+		`, strings.Join(placeholders, ",")), args...)
+		if err != nil {
+			return nil, fmt.Errorf("read events by ids: %w", err)
+		}
+		for rows.Next() {
+			event, err := storeutil.ScanEventBase(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan event by id: %w", err)
+			}
+			events = append(events, event)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read events by ids: %w", err)
+		}
+		rows.Close()
+	}
+	if err := r.attachEventSources(ctx, events); err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
 func (r *repo) LoadBookEvents(ctx context.Context, bookID string) ([]app.Event, error) {
 	rows, err := r.tx.QueryContext(ctx, `
 		SELECT event.id, event.branch_id, event.predecessor_id,
@@ -450,15 +523,10 @@ func (r *repo) LoadBookEvents(ctx context.Context, bookID string) ([]app.Event, 
 
 	events := make([]app.Event, 0)
 	for rows.Next() {
-		var event app.Event
-		var predecessorID, displayTime sql.NullString
-		if err := rows.Scan(
-			&event.ID, &event.BranchID, &predecessorID, &event.Title, &event.Body, &displayTime, &event.Kind,
-		); err != nil {
+		event, err := storeutil.ScanEventBase(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan book event: %w", err)
 		}
-		event.PredecessorID = nullableString(predecessorID)
-		event.DisplayTime = displayTime.String
 		events = append(events, event)
 	}
 	if err := rows.Err(); err != nil {
@@ -508,8 +576,8 @@ func (r *repo) LoadCausalEdgesForEvents(ctx context.Context, eventIDs []string) 
 			return nil, fmt.Errorf("read causal edges: %w", err)
 		}
 		for rows.Next() {
-			var edge app.CausalEdge
-			if err := rows.Scan(&edge.SourceEventID, &edge.TargetEventID, &edge.Explanation); err != nil {
+			edge, err := storeutil.ScanCausalEdge(rows)
+			if err != nil {
 				rows.Close()
 				return nil, fmt.Errorf("scan causal edge: %w", err)
 			}
@@ -524,12 +592,62 @@ func (r *repo) LoadCausalEdgesForEvents(ctx context.Context, eventIDs []string) 
 		}
 		rows.Close()
 	}
-	sort.Slice(edges, func(i, j int) bool {
-		if edges[i].SourceEventID != edges[j].SourceEventID {
-			return edges[i].SourceEventID < edges[j].SourceEventID
+	storeutil.SortCausalEdges(edges)
+	return edges, nil
+}
+
+func (r *repo) LoadCausalEdgesByTargets(ctx context.Context, targetEventIDs []string) ([]app.CausalEdge, error) {
+	if len(targetEventIDs) == 0 {
+		return make([]app.CausalEdge, 0), nil
+	}
+	idSet := make(map[string]struct{}, len(targetEventIDs))
+	uniqueIDs := make([]string, 0, len(targetEventIDs))
+	for _, id := range targetEventIDs {
+		if _, exists := idSet[id]; exists {
+			continue
 		}
-		return edges[i].TargetEventID < edges[j].TargetEventID
-	})
+		idSet[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	const chunkSize = 400
+	edges := make([]app.CausalEdge, 0)
+	for start := 0; start < len(uniqueIDs); start += chunkSize {
+		end := start + chunkSize
+		if end > len(uniqueIDs) {
+			end = len(uniqueIDs)
+		}
+		chunk := uniqueIDs[start:end]
+		args := make([]any, len(chunk))
+		placeholders := make([]string, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := r.tx.QueryContext(ctx, fmt.Sprintf(`
+			SELECT source_event_id, target_event_id, explanation
+			FROM causal_edges
+			WHERE target_event_id IN (%s)
+			ORDER BY source_event_id, target_event_id
+		`, strings.Join(placeholders, ",")), args...)
+		if err != nil {
+			return nil, fmt.Errorf("read causal edges by targets: %w", err)
+		}
+		for rows.Next() {
+			edge, err := storeutil.ScanCausalEdge(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("scan causal edge: %w", err)
+			}
+			edges = append(edges, edge)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("read causal edges by targets: %w", err)
+		}
+		rows.Close()
+	}
+	storeutil.SortCausalEdges(edges)
 	return edges, nil
 }
 
@@ -771,12 +889,20 @@ func (r *repo) BumpBookRevision(ctx context.Context, bookID string, now time.Tim
 }
 
 func (r *repo) UpdateEvent(ctx context.Context, bookID, eventID string, input app.EventInput) error {
-	if _, err := r.tx.ExecContext(ctx, `
+	res, err := r.tx.ExecContext(ctx, `
 		UPDATE events
 		SET title = ?, body = ?, display_time = NULLIF(?, '')
 		WHERE id = ? AND branch_id IN (SELECT id FROM branches WHERE book_id = ?)
-	`, input.Title, input.Body, input.DisplayTime, eventID, bookID); err != nil {
+	`, input.Title, input.Body, input.DisplayTime, eventID, bookID)
+	if err != nil {
 		return fmt.Errorf("update event: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("update event rows affected: %w", err)
+	}
+	if affected == 0 {
+		return app.ErrNotFound
 	}
 	if _, err := r.tx.ExecContext(ctx, `
 		DELETE FROM event_sources WHERE event_id = ?
@@ -796,25 +922,24 @@ func (r *repo) UpdateEvent(ctx context.Context, bookID, eventID string, input ap
 
 func (r *repo) ListImpactedBranches(ctx context.Context, bookID, eventID string) ([]app.Branch, error) {
 	rows, err := r.tx.QueryContext(ctx, `
-		WITH RECURSIVE visible AS (
-			SELECT branch.id AS branch_id, branch.head_event_id AS event_id
-			FROM branches AS branch
-			WHERE branch.book_id = ? AND branch.head_event_id IS NOT NULL
+		WITH RECURSIVE descendants AS (
+			SELECT id
+			FROM events
+			WHERE id = ?
 
-			UNION
+			UNION ALL
 
-			SELECT visible.branch_id, event.predecessor_id
-			FROM visible
-			JOIN events AS event ON event.id = visible.event_id
-			WHERE event.predecessor_id IS NOT NULL
+			SELECT event.id
+			FROM events AS event
+			JOIN descendants ON event.predecessor_id = descendants.id
 		)
 		SELECT
 			branch.id, branch.book_id, branch.name, branch.head_event_id,
 			branch.baseline, branch.parent_branch_id, branch.fork_event_id, branch.hypothesis
 		FROM branches AS branch
-		JOIN visible ON visible.branch_id = branch.id
-		WHERE visible.event_id = ?
-	`, bookID, eventID)
+		WHERE branch.book_id = ?
+		  AND branch.head_event_id IN (SELECT id FROM descendants)
+	`, eventID, bookID)
 	if err != nil {
 		return nil, fmt.Errorf("read affected branches: %w", err)
 	}
@@ -831,7 +956,7 @@ func (r *repo) ListImpactedBranches(ctx context.Context, bookID, eventID string)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read affected branches: %w", err)
 	}
-	sortBranches(branches)
+	storeutil.SortBranches(branches)
 	return branches, nil
 }
 

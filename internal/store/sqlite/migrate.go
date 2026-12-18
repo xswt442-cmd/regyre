@@ -33,9 +33,9 @@ func Open(path string) (*sql.DB, error) {
 	}
 
 	params := url.Values{}
+	params.Add("_pragma", "busy_timeout(5000)")
 	params.Add("_pragma", "journal_mode(WAL)")
 	params.Add("_pragma", "foreign_keys(1)")
-	params.Add("_pragma", "busy_timeout(5000)")
 	params.Add("_pragma", "synchronous(NORMAL)")
 	params.Set("_txlock", "immediate")
 
@@ -58,7 +58,13 @@ func Open(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	db.SetMaxOpenConns(4)
+	if path == ":memory:" {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+	} else {
+		db.SetMaxOpenConns(4)
+		db.SetMaxIdleConns(4)
+	}
 
 	var foreignKeys int
 	if err := db.QueryRow("PRAGMA foreign_keys").Scan(&foreignKeys); err != nil || foreignKeys != 1 {
@@ -81,28 +87,56 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("migrate SQLite: %w", err)
 	}
-	var fkFailures int
-	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
-	if err != nil {
-		return fmt.Errorf("sqlite foreign_key_check: %w", err)
-	}
-	for rows.Next() {
-		fkFailures++
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read sqlite foreign_key_check: %w", err)
-	}
-	if fkFailures > 0 {
-		return fmt.Errorf("sqlite foreign_key_check found %d violations", fkFailures)
-	}
-	var integrity string
-	if err := db.QueryRowContext(ctx, "PRAGMA integrity_check").Scan(&integrity); err != nil {
-		return fmt.Errorf("sqlite integrity_check: %w", err)
-	}
-	if integrity != "ok" {
-		return fmt.Errorf("sqlite integrity_check failed: %s", integrity)
+	if len(applied) > 0 {
+		var fkFailures int
+		rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_check")
+		if err != nil {
+			return fmt.Errorf("sqlite foreign_key_check: %w", err)
+		}
+		for rows.Next() {
+			fkFailures++
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read sqlite foreign_key_check: %w", err)
+		}
+		if fkFailures > 0 {
+			return fmt.Errorf("sqlite foreign_key_check found %d violations", fkFailures)
+		}
+		if err := runSQLiteCheck(ctx, db, "PRAGMA integrity_check", "sqlite integrity_check"); err != nil {
+			return err
+		}
+	} else {
+		if err := runSQLiteCheck(ctx, db, "PRAGMA quick_check", "sqlite quick_check"); err != nil {
+			return err
+		}
 	}
 	log.Printf("SQLite ready (%d migrations applied)", len(applied))
+	return nil
+}
+
+func runSQLiteCheck(ctx context.Context, db *sql.DB, pragma, label string) error {
+	rows, err := db.QueryContext(ctx, pragma)
+	if err != nil {
+		return fmt.Errorf("%s: %w", label, err)
+	}
+	defer rows.Close()
+
+	var failures []string
+	for rows.Next() {
+		var msg string
+		if err := rows.Scan(&msg); err != nil {
+			return fmt.Errorf("read %s: %w", label, err)
+		}
+		if msg != "ok" {
+			failures = append(failures, msg)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read %s: %w", label, err)
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s failed: %s", label, strings.Join(failures, "; "))
+	}
 	return nil
 }

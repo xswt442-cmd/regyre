@@ -84,11 +84,8 @@ func (s *Service) ReadContext(
 		Causality: make([]CausalEdge, 0),
 	}
 
-	err = s.readBookTx(ctx, bookID, func(repo ReadRepo) error {
-		book, err := repo.GetBook(ctx, bookID)
-		if err != nil {
-			return err
-		}
+	err = s.readBookTx(ctx, bookID, func(repo ReadRepo, book Book) error {
+		var err error
 		result.Revision = book.Revision
 		result.Book = ContextBook{
 			ID:               book.ID,
@@ -125,12 +122,14 @@ func (s *Service) ReadContext(
 			if currentHeadEventID == nil {
 				return fmt.Errorf("%w: snapshot head is not visible on the branch", ErrOutsideHistory)
 			}
-			visible, err := repo.LoadVisibleEventIDs(ctx, *currentHeadEventID)
-			if err != nil {
-				return err
-			}
-			if _, ok := visible[*input.SnapshotHeadID]; !ok {
-				return fmt.Errorf("%w: snapshot head is not visible on the branch", ErrOutsideHistory)
+			if *input.SnapshotHeadID != *currentHeadEventID {
+				visible, err := repo.LoadVisibleEventIDs(ctx, *currentHeadEventID)
+				if err != nil {
+					return err
+				}
+				if _, ok := visible[*input.SnapshotHeadID]; !ok {
+					return fmt.Errorf("%w: snapshot head is not visible on the branch", ErrOutsideHistory)
+				}
 			}
 			result.SnapshotHeadID = input.SnapshotHeadID
 		}
@@ -141,17 +140,19 @@ func (s *Service) ReadContext(
 			}
 		}
 
-		var allEvents []Event
+		var orderedIDs []string
 		visibleSet := make(map[string]struct{})
 		indexByID := make(map[string]int)
 		if result.SnapshotHeadID != nil {
-			allEvents, err = repo.LoadVisibleEvents(ctx, *result.SnapshotHeadID)
+			orderedIDs, err = repo.LoadVisibleEventOrder(ctx, *result.SnapshotHeadID)
 			if err != nil {
 				return err
 			}
-			for i, event := range allEvents {
-				visibleSet[event.ID] = struct{}{}
-				indexByID[event.ID] = i
+			visibleSet = make(map[string]struct{}, len(orderedIDs))
+			indexByID = make(map[string]int, len(orderedIDs))
+			for i, id := range orderedIDs {
+				visibleSet[id] = struct{}{}
+				indexByID[id] = i
 			}
 		}
 
@@ -176,46 +177,71 @@ func (s *Service) ReadContext(
 		}
 
 		if input.EventID != "" {
-			idx, ok := indexByID[input.EventID]
-			if !ok {
+			if _, ok := indexByID[input.EventID]; !ok {
 				return ErrOutsideHistory
 			}
-			selected := allEvents[idx]
-			result.SelectedEvent = &selected
 		}
 
 		if result.SnapshotHeadID != nil {
 			endIndex := startIndex + input.Limit
-			if endIndex > len(allEvents) {
-				endIndex = len(allEvents)
+			if endIndex > len(orderedIDs) {
+				endIndex = len(orderedIDs)
 			}
-			if startIndex < len(allEvents) {
-				result.Events = append(result.Events, allEvents[startIndex:endIndex]...)
+			var pageIDs []string
+			if startIndex < len(orderedIDs) {
+				pageIDs = orderedIDs[startIndex:endIndex]
 			}
-			if endIndex < len(allEvents) && len(result.Events) > 0 {
+
+			fetchIDs := make([]string, 0, len(pageIDs)+1)
+			seenFetch := make(map[string]struct{}, len(pageIDs)+1)
+			for _, id := range pageIDs {
+				fetchIDs = append(fetchIDs, id)
+				seenFetch[id] = struct{}{}
+			}
+			if input.EventID != "" {
+				if _, ok := seenFetch[input.EventID]; !ok {
+					fetchIDs = append(fetchIDs, input.EventID)
+					seenFetch[input.EventID] = struct{}{}
+				}
+			}
+
+			if len(fetchIDs) > 0 {
+				loadedEvents, err := repo.LoadEventsByIDs(ctx, fetchIDs)
+				if err != nil {
+					return err
+				}
+				eventByID := make(map[string]Event, len(loadedEvents))
+				for _, event := range loadedEvents {
+					eventByID[event.ID] = event
+				}
+				for _, id := range pageIDs {
+					if event, ok := eventByID[id]; ok {
+						result.Events = append(result.Events, event)
+					}
+				}
+				if input.EventID != "" {
+					selected, ok := eventByID[input.EventID]
+					if !ok {
+						return ErrOutsideHistory
+					}
+					result.SelectedEvent = &selected
+				}
+			}
+
+			if endIndex < len(orderedIDs) && len(result.Events) > 0 {
 				nextAfterEventID := result.Events[len(result.Events)-1].ID
 				result.NextAfterEventID = &nextAfterEventID
 			}
 
-			targetSet := make(map[string]struct{}, len(result.Events)+1)
-			visibleIDs := make([]string, len(allEvents))
-			for i, event := range allEvents {
-				visibleIDs[i] = event.ID
-			}
-			for _, event := range result.Events {
-				targetSet[event.ID] = struct{}{}
-			}
-			if result.SelectedEvent != nil {
-				targetSet[result.SelectedEvent.ID] = struct{}{}
-			}
-
-			edges, err := repo.LoadCausalEdgesForEvents(ctx, visibleIDs)
-			if err != nil {
-				return err
-			}
-			for _, edge := range edges {
-				if _, ok := targetSet[edge.TargetEventID]; ok {
-					result.Causality = append(result.Causality, edge)
+			if len(fetchIDs) > 0 {
+				edges, err := repo.LoadCausalEdgesByTargets(ctx, fetchIDs)
+				if err != nil {
+					return err
+				}
+				for _, edge := range edges {
+					if _, ok := visibleSet[edge.SourceEventID]; ok {
+						result.Causality = append(result.Causality, edge)
+					}
 				}
 			}
 		}
