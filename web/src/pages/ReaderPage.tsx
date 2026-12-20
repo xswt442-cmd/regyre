@@ -24,9 +24,13 @@ import {
   type BookDetail,
   type Branch,
   type BranchDetail,
-  type ChronicleEvent,
   type ForkInput,
 } from "../lib/books";
+import {
+  branchLabel,
+  eventKindLabel as formatEventKindLabel,
+  eventTitle,
+} from "../lib/format";
 import {
   AppLink,
   bookPath,
@@ -58,25 +62,8 @@ type BranchState =
   | { status: "ready"; detail: BranchDetail }
   | { status: "error"; message: string };
 
-function branchLabel(branch: Branch): string {
-  const name = branch.name.trim() || "未命名分支";
-  return branch.baseline ? `${name}（基线）` : `${name}（推演）`;
-}
-
-function eventTitle(event: ChronicleEvent): string {
-  return event.title.trim() || "未命名事件";
-}
-
 function eventKindLabel(kind: string, baselineBranch: boolean): string {
-  if (kind === "baseline") {
-    return baselineBranch ? "基线记录" : "共享基线";
-  }
-
-  if (kind === "speculation") {
-    return "分叉推测";
-  }
-
-  return "推演记录";
+  return formatEventKindLabel(kind, { baselineBranch });
 }
 
 function ReaderSkeleton() {
@@ -699,6 +686,18 @@ export default function ReaderPage({
       if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
         return;
       }
+      setBookState((current) => {
+        if (current.status !== "ready") {
+          return current;
+        }
+        const exists = current.branches.some((item) => item.id === branch.id);
+        return {
+          ...current,
+          branches: exists
+            ? current.branches.map((item) => (item.id === branch.id ? branch : item))
+            : [...current.branches, branch],
+        };
+      });
       setNotice(
         `已创建分支“${branch.name.trim() || "未命名分支"}”，但刷新列表失败。${getRequestErrorMessage(error)}`,
       );
@@ -1079,6 +1078,7 @@ export default function ReaderPage({
                           <h3>
                             <AppLink
                               className="event-title-link"
+                              scroll={false}
                               href={bookPath(
                                 bookId,
                                 readyBranch.branch.id,
@@ -1133,6 +1133,7 @@ export default function ReaderPage({
                                   <p className="causal-path">
                                     {source ? (
                                       <AppLink
+                                        scroll={false}
                                         href={bookPath(
                                           bookId,
                                           readyBranch.branch.id,
@@ -1147,6 +1148,7 @@ export default function ReaderPage({
                                     <span aria-hidden="true">→</span>
                                     {target ? (
                                       <AppLink
+                                        scroll={false}
                                         href={bookPath(
                                           bookId,
                                           readyBranch.branch.id,

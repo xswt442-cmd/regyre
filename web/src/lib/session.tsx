@@ -62,6 +62,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const stateRef = useRef<SessionState | null>(state);
+  stateRef.current = state;
+  const sessionExpiredRef = useRef(sessionExpired);
+  sessionExpiredRef.current = sessionExpired;
 
   useEffect(() => {
     void attempt;
@@ -81,14 +85,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
-      setState((current) => {
-        if (!current || current.mode !== "hosted") {
-          return current;
-        }
+      const current = stateRef.current;
+      if (!current || current.mode !== "hosted") {
+        return;
+      }
+      if (current.authenticated || sessionExpiredRef.current) {
         setSessionExpired(true);
         setLoginOpen(true);
-        return { ...current, authenticated: false };
-      });
+        setState({ ...current, authenticated: false });
+      } else {
+        setLoginOpen(true);
+      }
     });
     return () => setUnauthorizedHandler(null);
   }, []);

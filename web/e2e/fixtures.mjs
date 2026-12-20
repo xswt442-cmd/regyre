@@ -3,7 +3,8 @@ import { expect, test as base } from "@playwright/test";
 export { expect };
 
 export const test = base.extend({
-  browserErrors: async ({ context, page }, use) => {
+  browserErrors: [
+    async ({ context, page }, use) => {
     const unexpected = [];
     const allowedConsolePatterns = [];
     let ignoreErrors = false;
@@ -50,9 +51,11 @@ export const test = base.extend({
       },
     });
 
-    expect(
-      unexpected,
-      `Unexpected browser console/page errors:\n${unexpected.join("\n")}`,
-    ).toEqual([]);
-  },
+      expect(
+        unexpected,
+        `Unexpected browser console/page errors:\n${unexpected.join("\n")}`,
+      ).toEqual([]);
+    },
+    { auto: true },
+  ],
 });

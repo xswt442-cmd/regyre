@@ -261,9 +261,19 @@ test("ComparePage switches branch dropdowns and narrow-screen side tabs", async 
     await rightTab.click();
     await expect(rightTab).toHaveAttribute("aria-pressed", "true");
     await expect(leftTab).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("#compare-side-right")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    await expect(page.locator("#compare-side-right")).toBeVisible();
 
     await leftTab.click();
     await expect(leftTab).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#compare-side-left")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
+    await expect(page.locator("#compare-side-left")).toBeVisible();
   } finally {
     if (client) {
       await client.close();
@@ -303,13 +313,28 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
       expectedHeadId: null,
       events: batch,
     });
-    await callSuccess(client, "fork_branch", {
+    const childFork = await callSuccess(client, "fork_branch", {
       bookId: book.id,
       parentBranchId: book.baselineBranchId,
       eventId: appended.eventIds.e1,
       name: "导航子分支",
       hypothesis: "测试 Down/Up 方向键",
     });
+    const childAppended = await appendP2Events(client, {
+      bookId: book.id,
+      branchId: childFork.branch.id,
+      expectedRevision: book.revision,
+      expectedHeadId: appended.eventIds.e1,
+      events: [
+        {
+          key: "c1",
+          title: "子分支节点 1",
+          body: "子分支正文 1",
+          sources: [],
+        },
+      ],
+    });
+    const childEventId = childAppended.eventIds.c1;
 
     await page.goto(`${server.origin}/books/${book.id}/graph`, {
       waitUntil: "domcontentloaded",
@@ -344,6 +369,25 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
       )
       .toBe(firstId);
 
+    // Cross-lane Down/Up navigation to the child branch node and back.
+    await page.keyboard.press("ArrowDown");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.activeElement?.getAttribute("data-event-id") ?? null,
+        ),
+      )
+      .toBe(childEventId);
+
+    await page.keyboard.press("ArrowUp");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.activeElement?.getAttribute("data-event-id") ?? null,
+        ),
+      )
+      .toBe(firstId);
+
     // Zoom in so viewport overflows horizontally, then drag background.
     const zoomIn = page.getByRole("button", { name: "放大", exact: true });
     for (let i = 0; i < 4; i += 1) {
@@ -361,6 +405,7 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
 
     await viewport.evaluate((el) => {
       el.scrollLeft = 0;
+      el.scrollTop = 0;
     });
     await viewport.scrollIntoViewIfNeeded();
     const box = await viewport.boundingBox();

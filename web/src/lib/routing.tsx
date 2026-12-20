@@ -59,11 +59,13 @@ export function navigate(
 interface AppLinkProps
   extends Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> {
   href: string;
+  scroll?: boolean;
   children: ReactNode;
 }
 
 export function AppLink({
   href,
+  scroll,
   children,
   onClick,
   ...anchorProps
@@ -83,7 +85,7 @@ export function AppLink({
     }
 
     event.preventDefault();
-    navigate(href);
+    navigate(href, { scroll });
   }
 
   return (

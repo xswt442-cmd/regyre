@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import type { GraphData } from "../lib/books";
+import { eventTitle as formatEventTitle } from "../lib/format";
 import {
   buildGraphLayout,
   type GraphLayout,
@@ -58,7 +59,7 @@ function clampZoom(value: number): number {
 }
 
 function eventTitle(node: GraphLayoutNode): string {
-  return node.event.title.trim() || "未命名事件";
+  return formatEventTitle(node.event);
 }
 
 function eventKind(node: GraphLayoutNode): string {
@@ -292,6 +293,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         const worldX = (viewport.scrollLeft + anchorX) / currentZoom;
         const worldY = (viewport.scrollTop + anchorY) / currentZoom;
 
+        zoomRef.current = nextZoom;
         setZoom(nextZoom);
         scheduleAfterZoom(() => {
           viewport.scrollLeft = Math.max(0, worldX * nextZoom - anchorX);
@@ -388,9 +390,10 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       syncLaneLabels();
     }, [onZoomChange, syncLaneLabels, zoom]);
 
-    useEffect(() => {
+    useLayoutEffect(() => {
+      void layout;
       syncLaneLabels();
-    }, [syncLaneLabels]);
+    }, [layout, syncLaneLabels]);
 
     useEffect(() => {
       if (

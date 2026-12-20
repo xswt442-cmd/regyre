@@ -2,6 +2,7 @@ import {
   type FormEvent,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -18,6 +19,8 @@ import {
   type EventInput,
   type Source,
 } from "../lib/books";
+import { branchLabel, eventTitle } from "../lib/format";
+import { useDraftSnapshot } from "../lib/useDraftSnapshot";
 import { generateUuid } from "../lib/uuid";
 
 interface SourceDraft {
@@ -225,15 +228,6 @@ function hasErrors(errors: ComposerErrors): boolean {
   );
 }
 
-function branchLabel(branch: Branch): string {
-  const name = branch.name.trim() || "未命名分支";
-  return branch.baseline ? `${name}（基线）` : `${name}（推演）`;
-}
-
-function eventTitle(event: ChronicleEvent): string {
-  return event.title.trim() || "未命名事件";
-}
-
 export default function EventComposer({
   branch,
   visibleEvents,
@@ -252,10 +246,6 @@ export default function EventComposer({
     id: createOperationId(),
     payloadKey: null,
   });
-  const [snapshot, setSnapshot] = useState(() => ({
-    revision: expectedRevision,
-    headId: expectedHeadId,
-  }));
   const [draft, setDraft] = useState<EventDraft[]>(() => [
     createEventDraft(),
   ]);
@@ -273,35 +263,40 @@ export default function EventComposer({
     draft[0]?.displayTime === "" &&
     draft[0]?.sources.length === 0 &&
     causalityDraft.length === 0;
-  const externallyChanged =
-    expectedRevision !== snapshot.revision || expectedHeadId !== snapshot.headId;
-  const staleDraft = !isDraftPristine && externallyChanged;
+  const latestSnapshot = useMemo(
+    () => ({
+      revision: expectedRevision,
+      headId: expectedHeadId,
+    }),
+    [expectedRevision, expectedHeadId],
+  );
+  const {
+    snapshot,
+    setSnapshot,
+    externallyChanged,
+    staleDraft,
+    adoptLatestSnapshot,
+  } = useDraftSnapshot({
+    latest: latestSnapshot,
+    isDirty: !isDraftPristine,
+    isEqual: (left, right) =>
+      left.revision === right.revision && left.headId === right.headId,
+    canSync: () => !failure,
+    onSync: () => undefined,
+  });
 
   useEffect(() => {
     if (!externallyChanged) {
       reloadRevisionSyncRef.current = false;
       return;
     }
-    if (
-      (isDraftPristine && !failure) ||
-      (reloadRevisionSyncRef.current && expectedHeadId === snapshot.headId)
-    ) {
+    if (reloadRevisionSyncRef.current) {
       reloadRevisionSyncRef.current = false;
-      setSnapshot({
-        revision: expectedRevision,
-        headId: expectedHeadId,
-      });
-    } else if (reloadRevisionSyncRef.current) {
-      reloadRevisionSyncRef.current = false;
+      if (expectedHeadId === snapshot.headId) {
+        adoptLatestSnapshot();
+      }
     }
-  }, [
-    isDraftPristine,
-    failure,
-    externallyChanged,
-    expectedRevision,
-    expectedHeadId,
-    snapshot.headId,
-  ]);
+  }, [externallyChanged, expectedHeadId, snapshot.headId, adoptLatestSnapshot]);
 
   const composerTitleId = `${baseId}-composer-title`;
 

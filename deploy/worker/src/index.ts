@@ -34,6 +34,7 @@ type Route =
       kind: "assets";
       bookSegment?: string;
       bookBlocked?: boolean;
+      staticAsset?: boolean;
     }
   | {
       kind: "proxy";
@@ -157,11 +158,18 @@ export function createWorker(
             config.originBaseUrl,
             config.version,
           );
-          const response =
-            assetStatus === undefined ||
-            sanitized.status === assetStatus ||
-            sanitized.status < 200 ||
-            sanitized.status >= 300
+          const contentType =
+            sanitized.headers.get("Content-Type")?.toLowerCase() ?? "";
+          const missingStaticAsset =
+            route.staticAsset === true &&
+            sanitized.status === 200 &&
+            contentType.includes("text/html");
+          const response = missingStaticAsset
+            ? jsonError(404, "not_found", config.version)
+            : assetStatus === undefined ||
+                sanitized.status === assetStatus ||
+                sanitized.status < 200 ||
+                sanitized.status >= 300
               ? sanitized
               : new Response(sanitized.body, {
                   status: assetStatus,
@@ -247,7 +255,7 @@ function classifyRoute(pathname: string, method: string): Route {
     return { kind: "assets" };
   }
   if (isStaticAssetPath(pathname)) {
-    return { kind: "assets" };
+    return { kind: "assets", staticAsset: true };
   }
   const parsedBook = parseBookSegment(pathname);
   if (parsedBook.segment !== undefined || parsedBook.blocked === true) {

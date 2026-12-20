@@ -20,6 +20,11 @@ import {
   type ComparisonSide,
 } from "../lib/comparison";
 import {
+  branchLabel,
+  eventKindLabel,
+  eventTitle,
+} from "../lib/format";
+import {
   AppLink,
   bookPath,
   comparePath,
@@ -48,27 +53,6 @@ interface ComparisonResolution {
   comparison: ReturnType<typeof compareBranches> | null;
   error: string | null;
   insufficient: boolean;
-}
-
-function branchLabel(branch: Branch): string {
-  const name = branch.name.trim() || "未命名分支";
-  return branch.baseline ? `${name}（基线）` : `${name}（推演）`;
-}
-
-function eventTitle(event: ChronicleEvent | null): string {
-  return event?.title.trim() || "未命名事件";
-}
-
-function eventKindLabel(event: ChronicleEvent, shared: boolean): string {
-  if (event.kind === "baseline") {
-    return shared ? "共享记录" : "基线记录";
-  }
-
-  if (event.kind === "speculation") {
-    return shared ? "共享推测" : "推演记录";
-  }
-
-  return shared ? "共享事件" : "续写事件";
 }
 
 function resolveComparison(
@@ -142,7 +126,8 @@ type ComparisonGraph = ReturnType<typeof compareBranches>["graph"];
 
 interface CompareEventProps {
   bookId: string;
-  graph: ComparisonGraph;
+  eventById: Map<string, ChronicleEvent>;
+  causalityByEventId: Map<string, ComparisonGraph["causality"]>;
   event: ChronicleEvent;
   position: string;
   shared: boolean;
@@ -152,18 +137,15 @@ interface CompareEventProps {
 
 function CompareEvent({
   bookId,
-  graph,
+  eventById,
+  causalityByEventId,
   event,
   position,
   shared,
   anchor,
   side,
 }: CompareEventProps) {
-  const causalEdges = graph.causality.filter(
-    (edge) =>
-      edge.sourceEventId === event.id ||
-      edge.targetEventId === event.id,
-  );
+  const causalEdges = causalityByEventId.get(event.id) ?? [];
   const eventIdPrefix = side ? `compare-${side}` : "compare-shared";
   const body = event.body.trim() || "这条记录没有正文。";
 
@@ -183,7 +165,12 @@ function CompareEvent({
           <h3>{eventTitle(event)}</h3>
         </div>
         <div className="compare-event__meta">
-          <span>{eventKindLabel(event, shared)}</span>
+          <span>
+            {eventKindLabel(event.kind, {
+              shared,
+              variant: "compare",
+            })}
+          </span>
           {event.displayTime?.trim() && (
             <time>{event.displayTime.trim()}</time>
           )}
@@ -196,7 +183,7 @@ function CompareEvent({
           <p className="compare-event__body">{body}</p>
           <EventEvidence
             bookId={bookId}
-            graph={graph}
+            eventById={eventById}
             event={event}
             causalEdges={causalEdges}
           />
@@ -211,7 +198,7 @@ function CompareEvent({
             </summary>
             <EventEvidence
               bookId={bookId}
-              graph={graph}
+              eventById={eventById}
               event={event}
               causalEdges={causalEdges}
             />
@@ -224,14 +211,14 @@ function CompareEvent({
 
 interface EventEvidenceProps {
   bookId: string;
-  graph: ComparisonGraph;
+  eventById: Map<string, ChronicleEvent>;
   event: ChronicleEvent;
   causalEdges: ComparisonGraph["causality"];
 }
 
 function EventEvidence({
   bookId,
-  graph,
+  eventById,
   event,
   causalEdges,
 }: EventEvidenceProps) {
@@ -267,12 +254,8 @@ function EventEvidence({
         {causalEdges.length > 0 ? (
           <ul className="compare-causal-list">
             {causalEdges.map((edge) => {
-              const source = graph.events.find(
-                (item) => item.id === edge.sourceEventId,
-              );
-              const target = graph.events.find(
-                (item) => item.id === edge.targetEventId,
-              );
+              const source = eventById.get(edge.sourceEventId);
+              const target = eventById.get(edge.targetEventId);
 
               return (
                 <li
@@ -315,6 +298,8 @@ function EventEvidence({
 interface ComparisonSidePanelProps {
   bookId: string;
   graph: ComparisonGraph;
+  eventById: Map<string, ChronicleEvent>;
+  causalityByEventId: Map<string, ComparisonGraph["causality"]>;
   comparison: ReturnType<typeof compareBranches>;
   candidates: Branch[];
   side: SideName;
@@ -327,6 +312,8 @@ interface ComparisonSidePanelProps {
 function ComparisonSidePanel({
   bookId,
   graph,
+  eventById,
+  causalityByEventId,
   comparison,
   candidates,
   side,
@@ -346,9 +333,9 @@ function ComparisonSidePanel({
     comparison.shared.at(-1) ??
     null;
   const headEvent =
-    graph.events.find(
-      (event) => event.id === branch.branch.headEventId,
-    ) ?? null;
+    branch.branch.headEventId
+      ? eventById.get(branch.branch.headEventId) ?? null
+      : null;
   const destinationEventId =
     branch.branch.headEventId ??
     comparison.shared.at(-1)?.id ??
@@ -423,7 +410,8 @@ function ComparisonSidePanel({
               <li key={event.id}>
                 <CompareEvent
                   bookId={bookId}
-                  graph={graph}
+                  eventById={eventById}
+                  causalityByEventId={causalityByEventId}
                   event={event}
                   position={
                     index === 0
@@ -523,6 +511,37 @@ export default function ComparePage({
     () => (graph ? resolveComparison(graph, anchorId, leftId, rightId) : null),
     [graph, anchorId, leftId, rightId],
   );
+  const comparisonGraph = resolution?.comparison?.graph ?? null;
+  const eventById = useMemo(
+    () =>
+      new Map(
+        comparisonGraph?.events.map((event) => [event.id, event]) ?? [],
+      ),
+    [comparisonGraph],
+  );
+  const causalityByEventId = useMemo(() => {
+    const map = new Map<string, ComparisonGraph["causality"]>();
+    if (!comparisonGraph) {
+      return map;
+    }
+    for (const edge of comparisonGraph.causality) {
+      const sourceList = map.get(edge.sourceEventId);
+      if (sourceList) {
+        sourceList.push(edge);
+      } else {
+        map.set(edge.sourceEventId, [edge]);
+      }
+      if (edge.targetEventId !== edge.sourceEventId) {
+        const targetList = map.get(edge.targetEventId);
+        if (targetList) {
+          targetList.push(edge);
+        } else {
+          map.set(edge.targetEventId, [edge]);
+        }
+      }
+    }
+    return map;
+  }, [comparisonGraph]);
   const bookTitle =
     graph?.book.title.trim() ||
     (graph ? "未命名史书" : "分支比较");
@@ -772,7 +791,8 @@ export default function ComparePage({
             <li key={event.id}>
               <CompareEvent
                 bookId={bookId}
-                graph={comparison.graph}
+                eventById={eventById}
+                causalityByEventId={causalityByEventId}
                 event={event}
                 position={`共享事件 ${index + 1}`}
                 shared
@@ -813,6 +833,8 @@ export default function ComparePage({
         <ComparisonSidePanel
           bookId={bookId}
           graph={comparison.graph}
+          eventById={eventById}
+          causalityByEventId={causalityByEventId}
           comparison={comparison}
           candidates={resolution.candidates}
           side="left"
@@ -824,6 +846,8 @@ export default function ComparePage({
         <ComparisonSidePanel
           bookId={bookId}
           graph={comparison.graph}
+          eventById={eventById}
+          causalityByEventId={causalityByEventId}
           comparison={comparison}
           candidates={resolution.candidates}
           side="right"

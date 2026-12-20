@@ -2,6 +2,7 @@ import {
   type FormEvent,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -17,6 +18,7 @@ import {
   type Branch,
   type MutationResult,
 } from "../lib/books";
+import { useDraftSnapshot } from "../lib/useDraftSnapshot";
 import "../styles/maintenance.css";
 
 interface BookMaintenanceProps {
@@ -126,12 +128,6 @@ function BookEditForm({
   const submitRef = useRef(false);
   const currentVisibility: "private" | "public" =
     book.visibility === "public" ? "public" : "private";
-  const [snapshot, setSnapshot] = useState(() => ({
-    revision: expectedRevision,
-    title: book.title,
-    description: book.description,
-    visibility: currentVisibility,
-  }));
   const [title, setTitle] = useState(book.title);
   const [description, setDescription] = useState(book.description);
   const [visibility, setVisibility] = useState<"private" | "public">(
@@ -144,41 +140,36 @@ function BookEditForm({
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
 
-  const isDirty =
-    title !== snapshot.title ||
-    description !== snapshot.description ||
-    visibility !== snapshot.visibility;
-  const externallyChanged =
-    expectedRevision !== snapshot.revision ||
-    book.title !== snapshot.title ||
-    book.description !== snapshot.description ||
-    currentVisibility !== snapshot.visibility;
-  const staleDraft = isDirty && externallyChanged;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: snapshot.revision is read inside guard to prevent rolling back newer local saves
-  useEffect(() => {
-    if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
-      setTitle(book.title);
-      setDescription(book.description);
-      setVisibility(currentVisibility);
-      setSnapshot({
-        revision: expectedRevision,
-        title: book.title,
-        description: book.description,
-        visibility: currentVisibility,
-      });
+  const latestSnapshot = useMemo(
+    () => ({
+      revision: expectedRevision,
+      title: book.title,
+      description: book.description,
+      visibility: currentVisibility,
+    }),
+    [expectedRevision, book.title, book.description, currentVisibility],
+  );
+  const { snapshot, setSnapshot, staleDraft } = useDraftSnapshot({
+    latest: latestSnapshot,
+    isDirty: (snap) =>
+      title !== snap.title ||
+      description !== snap.description ||
+      visibility !== snap.visibility,
+    isEqual: (left, right) =>
+      left.revision === right.revision &&
+      left.title === right.title &&
+      left.description === right.description &&
+      left.visibility === right.visibility,
+    canSync: (current, latest) => latest.revision >= current.revision,
+    onSync: (next) => {
+      setTitle(next.title);
+      setDescription(next.description);
+      setVisibility(next.visibility);
       setTitleError(null);
       setRequestError(null);
       setCanReload(false);
-    }
-  }, [
-    isDirty,
-    externallyChanged,
-    expectedRevision,
-    book.title,
-    book.description,
-    currentVisibility,
-  ]);
+    },
+  });
 
   const titleId = `${baseId}-book-title`;
   const descriptionId = `${baseId}-book-description`;
@@ -245,6 +236,8 @@ function BookEditForm({
         visibility,
         expectedRevision: snapshot.revision,
       });
+      setTitle(nextTitle);
+      setDescription(nextDescription);
       setSnapshot({
         revision: result.revision,
         title: nextTitle,
@@ -429,12 +422,6 @@ function BranchEditForm({
   const baseId = useId();
   const submitRef = useRef(false);
   const currentHypothesis = branch.baseline ? "" : branch.hypothesis;
-  const [snapshot, setSnapshot] = useState(() => ({
-    revision: expectedRevision,
-    headEventId: branch.headEventId,
-    name: branch.name,
-    hypothesis: currentHypothesis,
-  }));
   const [name, setName] = useState(branch.name);
   const [hypothesis, setHypothesis] = useState(currentHypothesis);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -444,38 +431,32 @@ function BranchEditForm({
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
 
-  const isDirty =
-    name !== snapshot.name || hypothesis !== snapshot.hypothesis;
-  const externallyChanged =
-    expectedRevision !== snapshot.revision ||
-    branch.headEventId !== snapshot.headEventId ||
-    branch.name !== snapshot.name ||
-    currentHypothesis !== snapshot.hypothesis;
-  const staleDraft = isDirty && externallyChanged;
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: snapshot.revision is read inside guard to prevent rolling back newer local saves
-  useEffect(() => {
-    if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
-      setName(branch.name);
-      setHypothesis(currentHypothesis);
-      setSnapshot({
-        revision: expectedRevision,
-        headEventId: branch.headEventId,
-        name: branch.name,
-        hypothesis: currentHypothesis,
-      });
+  const latestSnapshot = useMemo(
+    () => ({
+      revision: expectedRevision,
+      headEventId: branch.headEventId,
+      name: branch.name,
+      hypothesis: currentHypothesis,
+    }),
+    [expectedRevision, branch.headEventId, branch.name, currentHypothesis],
+  );
+  const { snapshot, setSnapshot, staleDraft } = useDraftSnapshot({
+    latest: latestSnapshot,
+    isDirty: (snap) => name !== snap.name || hypothesis !== snap.hypothesis,
+    isEqual: (left, right) =>
+      left.revision === right.revision &&
+      left.headEventId === right.headEventId &&
+      left.name === right.name &&
+      left.hypothesis === right.hypothesis,
+    canSync: (current, latest) => latest.revision >= current.revision,
+    onSync: (next) => {
+      setName(next.name);
+      setHypothesis(next.hypothesis);
       setNameError(null);
       setRequestError(null);
       setCanReload(false);
-    }
-  }, [
-    isDirty,
-    externallyChanged,
-    expectedRevision,
-    branch.headEventId,
-    branch.name,
-    currentHypothesis,
-  ]);
+    },
+  });
 
   const nameId = `${baseId}-branch-name`;
   const hypothesisId = `${baseId}-branch-hypothesis`;
@@ -540,6 +521,8 @@ function BranchEditForm({
         expectedRevision: snapshot.revision,
         expectedHeadId: snapshot.headEventId,
       });
+      setName(nextName);
+      setHypothesis(nextHypothesis);
       setSnapshot({
         revision: result.revision,
         headEventId: snapshot.headEventId,

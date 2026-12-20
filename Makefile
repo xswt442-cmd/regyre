@@ -17,11 +17,11 @@ build: export CGO_ENABLED = 0
 build: web
 	go build -o bin/ ./cmd/regyre
 
-web/node_modules: web/package-lock.json
+web/node_modules/.package-lock.json: web/package-lock.json
 	npm --prefix web ci
-	@touch web/node_modules
+	@touch web/node_modules/.package-lock.json
 
-web: web/node_modules
+web: web/node_modules/.package-lock.json
 	npm --prefix web run lint
 	npm --prefix web run typecheck
 	npm --prefix web run test

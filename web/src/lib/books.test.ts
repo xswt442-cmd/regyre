@@ -3,6 +3,7 @@ import {
   ApiError,
   exportBook,
   fetchBooks,
+  getRequestErrorMessage,
   safeHttpUrl,
   setUnauthorizedHandler,
 } from "./books";
@@ -102,5 +103,60 @@ describe("books runtime checks and error mapping", () => {
       code: "unauthorized",
     });
     expect(onUnauthorized).toHaveBeenCalledTimes(2);
+  });
+
+  it("maps all getRequestErrorMessage branches cleanly", () => {
+    expect(
+      getRequestErrorMessage(
+        new ApiError("stale", 409, "conflict", null, 7),
+      ),
+    ).toContain("当前版本 7");
+    expect(
+      getRequestErrorMessage(
+        new ApiError("head moved", 409, "conflict", "head-1", null),
+      ),
+    ).toContain("分支末尾已经变化");
+    expect(
+      getRequestErrorMessage(new ApiError("dup op", 409, "conflict", null, null)),
+    ).toContain("操作编号与已有内容冲突");
+    expect(
+      getRequestErrorMessage(new ApiError("missing", 404, "not_found", null, null)),
+    ).toContain("不存在");
+    expect(
+      getRequestErrorMessage(new ApiError("bad title", 400, "invalid", null, null)),
+    ).toContain("bad title");
+    expect(
+      getRequestErrorMessage(
+        new ApiError("outside", 400, "outside_history", null, null),
+      ),
+    ).toContain("因果来源不在当前分支或本批事件中");
+    expect(
+      getRequestErrorMessage(new ApiError("expired", 401, "unauthorized", null, null)),
+    ).toContain("维护者会话已失效");
+    expect(
+      getRequestErrorMessage(
+        new ApiError("too big", 413, "payload_too_large", null, null),
+      ),
+    ).toContain("体积超出服务端限制");
+    expect(
+      getRequestErrorMessage(new ApiError("slow", 429, "rate_limited", null, null)),
+    ).toContain("请求过于频繁");
+    expect(
+      getRequestErrorMessage(new ApiError("down", 503, "unavailable", null, null)),
+    ).toContain("服务暂时不可用");
+    expect(
+      getRequestErrorMessage(new ApiError("bad origin", 403, "forbidden", null, null)),
+    ).toContain("请求来源未被服务接受");
+    expect(
+      getRequestErrorMessage(new ApiError("bad gateway", 502, "upstream", null, null)),
+    ).toContain("bad gateway");
+    expect(
+      getRequestErrorMessage(new ApiError("", 500, "unknown", null, null)),
+    ).toContain("HTTP 500");
+    expect(getRequestErrorMessage(new TypeError("Failed to fetch"))).toContain(
+      "无法连接服务",
+    );
+    expect(getRequestErrorMessage(new Error("boom"))).toBe("boom");
+    expect(getRequestErrorMessage("unexpected")).toBe("操作失败，请重试。");
   });
 });

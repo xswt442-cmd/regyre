@@ -15,6 +15,7 @@ import {
   AppLink,
   bookPath,
 } from "../lib/routing";
+import { branchName, eventTitle } from "../lib/format";
 import "../styles/agent-handoff.css";
 
 interface AgentHandoffProps {
@@ -39,14 +40,6 @@ interface HandoffState {
 
 interface HandoffPreview extends HandoffState {
   instruction: string;
-}
-
-function eventTitle(event: ChronicleEvent | null): string {
-  return event?.title.trim() || "未命名事件";
-}
-
-function branchName(branch: Branch): string {
-  return branch.name.trim() || "未命名分支";
 }
 
 function handoffState(
@@ -168,6 +161,7 @@ export default function AgentHandoff({
       request.current?.abort();
       setPreview(null);
       setManualCopy(false);
+      setStatus("打开后按当前选中事件和分支末尾生成预览。");
     };
   }, [bookId, branch.id]);
 

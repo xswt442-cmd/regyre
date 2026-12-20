@@ -1156,6 +1156,23 @@ describe("P7.5 security hardening", () => {
     );
   });
 
+  it("returns 404 JSON instead of SPA HTML for missing static assets", async () => {
+    const harness = createHarness({
+      assetResponse: new Response("<html>spa fallback</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    });
+    const response = await harness.fetch(
+      `${canonicalOrigin}/assets/missing-chunk.js`,
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(await response.json()).toEqual({ error: "not_found" });
+    expect(harness.originRequests).toHaveLength(0);
+  });
+
   it("validates Worker build bindings before deploy", () => {
     const base = {
       ACCESS_TEAM_DOMAIN: teamDomain,

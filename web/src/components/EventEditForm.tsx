@@ -2,6 +2,7 @@ import {
   type FormEvent,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -16,6 +17,7 @@ import {
   type MutationResult,
   type Source,
 } from "../lib/books";
+import { useDraftSnapshot } from "../lib/useDraftSnapshot";
 import { generateUuid } from "../lib/uuid";
 
 interface SourceDraft {
@@ -119,9 +121,6 @@ export default function EventEditForm({
 }: EventEditFormProps) {
   const baseId = useId();
   const submitRef = useRef(false);
-  const [snapshot, setSnapshot] = useState<EventSnapshot>(() =>
-    createEventSnapshot(expectedRevision, expectedHeadId, event),
-  );
   const [title, setTitle] = useState(event.title);
   const [body, setBody] = useState(event.body);
   const [displayTime, setDisplayTime] = useState(event.displayTime ?? "");
@@ -136,45 +135,48 @@ export default function EventEditForm({
   const [submitting, setSubmitting] = useState(false);
   const [reloading, setReloading] = useState(false);
 
-  const isDirty =
-    title !== snapshot.title ||
-    body !== snapshot.body ||
-    displayTime !== snapshot.displayTime ||
-    !sameSourceLists(sources, snapshot.sources);
+  const latestSnapshot = useMemo(
+    () => createEventSnapshot(expectedRevision, expectedHeadId, event),
+    [expectedRevision, expectedHeadId, event],
+  );
+  const { snapshot, setSnapshot, externallyChanged, staleDraft } =
+    useDraftSnapshot({
+      latest: latestSnapshot,
+      isDirty: (snap) =>
+        title !== snap.title ||
+        body !== snap.body ||
+        displayTime !== snap.displayTime ||
+        !sameSourceLists(sources, snap.sources),
+      isEqual: (left, right) =>
+        left.revision === right.revision &&
+        left.headId === right.headId &&
+        left.eventId === right.eventId &&
+        left.title === right.title &&
+        left.body === right.body &&
+        left.displayTime === right.displayTime &&
+        sameSourceLists(left.sources, right.sources),
+      onSync: (next) => {
+        setPreview(null);
+        setTitle(next.title);
+        setBody(next.body);
+        setDisplayTime(next.displayTime);
+        setSources(next.sources.map(sourceDraft));
+        setErrors({ sources: {} });
+        setRequestError(null);
+        setCanReload(false);
+      },
+    });
+  useEffect(() => {
+    if (externallyChanged) {
+      setPreview(null);
+    }
+  }, [externallyChanged]);
   const eventContentChanged =
     event.id !== snapshot.eventId ||
     event.title !== snapshot.title ||
     event.body !== snapshot.body ||
     (event.displayTime ?? "") !== snapshot.displayTime ||
     !sameSourceLists(event.sources, snapshot.sources);
-  const externallyChanged =
-    expectedRevision !== snapshot.revision ||
-    expectedHeadId !== snapshot.headId ||
-    eventContentChanged;
-  const staleDraft = isDirty && externallyChanged;
-
-  useEffect(() => {
-    if (!externallyChanged) {
-      return;
-    }
-    setPreview(null);
-    if (!isDirty) {
-      setTitle(event.title);
-      setBody(event.body);
-      setDisplayTime(event.displayTime ?? "");
-      setSources(event.sources.map(sourceDraft));
-      setSnapshot(createEventSnapshot(expectedRevision, expectedHeadId, event));
-      setErrors({ sources: {} });
-      setRequestError(null);
-      setCanReload(false);
-    }
-  }, [
-    isDirty,
-    externallyChanged,
-    expectedRevision,
-    expectedHeadId,
-    event,
-  ]);
 
   const titleId = `${baseId}-title`;
   const bodyId = `${baseId}-body`;

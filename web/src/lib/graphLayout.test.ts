@@ -242,4 +242,87 @@ describe("buildGraphLayout", () => {
     expect(layout?.nodes).toHaveLength(2);
     expect(layout?.lanes).toHaveLength(2);
   });
+
+  it("routes multiple cross-lane causal edges on distinct vertical tracks", () => {
+    const branches: Branch[] = [
+      {
+        id: "base",
+        bookId: "book-1",
+        name: "Base",
+        headEventId: "e2",
+        baseline: true,
+        parentBranchId: null,
+        forkEventId: null,
+        hypothesis: "",
+      },
+      {
+        id: "child",
+        bookId: "book-1",
+        name: "Child",
+        headEventId: "e4",
+        baseline: false,
+        parentBranchId: "base",
+        forkEventId: "e1",
+        hypothesis: "h1",
+      },
+    ];
+    const events: ChronicleEvent[] = [
+      {
+        id: "e1",
+        branchId: "base",
+        predecessorId: null,
+        title: "E1",
+        body: "b",
+        sources: [],
+        kind: "baseline",
+      },
+      {
+        id: "e2",
+        branchId: "base",
+        predecessorId: "e1",
+        title: "E2",
+        body: "b",
+        sources: [],
+        kind: "baseline",
+      },
+      {
+        id: "e3",
+        branchId: "child",
+        predecessorId: "e1",
+        title: "E3",
+        body: "b",
+        sources: [],
+        kind: "speculation",
+      },
+      {
+        id: "e4",
+        branchId: "child",
+        predecessorId: "e3",
+        title: "E4",
+        body: "b",
+        sources: [],
+        kind: "speculation",
+      },
+    ];
+    const layout = buildGraphLayout(
+      makeGraph(branches, events, [
+        {
+          sourceEventId: "e1",
+          targetEventId: "e3",
+          explanation: "First cross-lane edge",
+        },
+        {
+          sourceEventId: "e1",
+          targetEventId: "e4",
+          explanation: "Second cross-lane edge",
+        },
+      ]),
+    );
+    expect(layout?.causalEdges).toHaveLength(2);
+    const paths = layout?.causalEdges.map((edge) => edge.path) ?? [];
+    expect(new Set(paths).size).toBe(2);
+    for (const edge of layout?.causalEdges ?? []) {
+      expect(edge.path).toMatch(/^M /);
+    }
+  });
 });

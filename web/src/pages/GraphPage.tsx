@@ -12,6 +12,11 @@ import GraphCanvas, {
 } from "../components/GraphCanvas";
 import { comparisonPair } from "../lib/comparison";
 import {
+  branchLabel,
+  eventKindLabel,
+  eventTitle,
+} from "../lib/format";
+import {
   fetchGraph,
   forkBranch,
   getRequestErrorMessage,
@@ -54,27 +59,6 @@ interface GraphLocation {
   invalidBranch: boolean;
   invalidEvent: boolean;
   switchedBranch: boolean;
-}
-
-function branchLabel(branch: Branch): string {
-  const name = branch.name.trim() || "未命名分支";
-  return branch.baseline ? `${name}（基线）` : `${name}（推演）`;
-}
-
-function eventTitle(event: ChronicleEvent): string {
-  return event.title.trim() || "未命名事件";
-}
-
-function eventKindLabel(kind: string, activeBranch: Branch | null): string {
-  if (kind === "baseline") {
-    return activeBranch?.baseline ? "基线记录" : "共享基线";
-  }
-
-  if (kind === "speculation") {
-    return "分叉推测";
-  }
-
-  return "推演记录";
 }
 
 function visibleEventIds(
@@ -251,6 +235,7 @@ export default function GraphPage({
   const headingRef = useRef<HTMLHeadingElement>(null);
   const detailHeadingRef = useRef<HTMLHeadingElement>(null);
   const forkButtonRef = useRef<HTMLButtonElement>(null);
+  const forkRefreshControllerRef = useRef<AbortController | null>(null);
   const handoffCloseRef = useRef<HTMLButtonElement>(null);
   const handoffDialogRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<GraphCanvasHandle>(null);
@@ -378,11 +363,22 @@ export default function GraphPage({
     }
   }, [activeBranch?.id, bookId, selectedEventId]);
 
+  const handleNarrowDetailEscape = useCallback(() => {
+    if (forkOpen) {
+      setForkOpen(false);
+      window.requestAnimationFrame(() => {
+        forkButtonRef.current?.focus();
+      });
+      return;
+    }
+    closeDetail();
+  }, [closeDetail, forkOpen]);
+
   useFocusTrap({
-    active: isNarrow && Boolean(selectedEvent) && !handoffOpen && !forkOpen,
+    active: isNarrow && Boolean(selectedEvent) && !handoffOpen,
     containerRef: detailPanelRef,
     initialFocusRef: detailHeadingRef,
-    onEscape: closeDetail,
+    onEscape: handleNarrowDetailEscape,
   });
 
   useEffect(() => {
@@ -436,6 +432,8 @@ export default function GraphPage({
 
     return () => {
       controller.abort();
+      forkRefreshControllerRef.current?.abort();
+      forkRefreshControllerRef.current = null;
     };
   }, [bookId, requestKey]);
 
@@ -630,8 +628,14 @@ export default function GraphPage({
       ),
       { scroll: false },
     );
-    fetchGraph(bookId)
+    forkRefreshControllerRef.current?.abort();
+    const refreshController = new AbortController();
+    forkRefreshControllerRef.current = refreshController;
+    fetchGraph(bookId, refreshController.signal)
       .then((freshGraph) => {
+        if (refreshController.signal.aborted) {
+          return;
+        }
         setState({ status: "ready", data: freshGraph });
       })
       .catch(() => undefined);
@@ -861,6 +865,7 @@ export default function GraphPage({
               </button>
             </div>
             <AgentHandoff
+              key={activeBranch.id}
               defaultOpen
               bookId={bookId}
               bookTitle={graphTitle}
@@ -939,7 +944,9 @@ export default function GraphPage({
               <header className="graph-detail__header">
                 <div>
                   <p className="graph-detail__kind">
-                    {eventKindLabel(selectedEvent.kind, activeBranch)}
+                    {eventKindLabel(selectedEvent.kind, {
+                      baselineBranch: activeBranch?.baseline,
+                    })}
                   </p>
                   <h2
                     id="graph-detail-title"
