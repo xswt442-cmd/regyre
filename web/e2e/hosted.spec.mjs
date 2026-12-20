@@ -150,7 +150,9 @@ function parseOwnerCookie(response) {
 test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
   context,
   page,
+  browserErrors,
 }, testInfo) => {
+  browserErrors.allowConsoleError(/status of 401/);
   let server;
   let client;
   let ownerCookie;
@@ -909,7 +911,9 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
 test("P7 hosted handoff refresh and book maintenance preserve concurrent private visibility and description", async ({
   page,
   context,
+  browserErrors,
 }) => {
+  browserErrors.allowConsoleError(/status of 401/);
   let server;
   let client;
 

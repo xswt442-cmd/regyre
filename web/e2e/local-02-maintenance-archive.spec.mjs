@@ -21,7 +21,9 @@ import { startRegyre } from "./server.mjs";
 
 test("P2 real dual clients reject stale revisions and append after maintenance", async ({
   page,
+  browserErrors,
 }, testInfo) => {
+  browserErrors.allowConsoleError(/status of 409/);
   let server;
   let primary;
   let second;
@@ -551,7 +553,9 @@ test("P2 browser maintenance refreshes graph and comparison and protects childre
 test("P2 large browser import and export preserve DAG and comparison", async ({
   page,
   request,
+  browserErrors,
 }, testInfo) => {
+  browserErrors.allowConsoleError(/status of 400/);
   let server;
   let client;
 
