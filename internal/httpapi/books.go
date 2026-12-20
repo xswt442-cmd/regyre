@@ -244,9 +244,10 @@ func writeResult(w http.ResponseWriter, status int, result any, err error) {
 	case errors.As(err, &conflict):
 		writeJSON(w, http.StatusConflict, struct {
 			errorBody
-			CurrentRevision int64   `json:"currentRevision"`
-			CurrentHeadID   *string `json:"currentHeadId"`
-		}{errorBody{Code: "conflict", Error: err.Error()}, conflict.CurrentRevision, conflict.CurrentHeadID})
+			CurrentRevision      int64   `json:"currentRevision"`
+			CurrentChangeVersion int64   `json:"currentChangeVersion,omitempty"`
+			CurrentHeadID        *string `json:"currentHeadId"`
+		}{errorBody{Code: "conflict", Error: err.Error()}, conflict.CurrentRevision, conflict.CurrentChangeVersion, conflict.CurrentHeadID})
 	default:
 		log.Print(err)
 		writeJSON(w, http.StatusServiceUnavailable, errorBody{Code: "unavailable", Error: "service unavailable"})

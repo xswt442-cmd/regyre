@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/xswt442-cmd/regyre/internal/app"
 	"github.com/xswt442-cmd/regyre/internal/mcpapi"
+	"github.com/xswt442-cmd/regyre/internal/store/sqlite"
 )
 
 func TestServerToolsAndInputSchemas(t *testing.T) {
@@ -287,4 +289,109 @@ func schemaAllowsNull(schema map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func TestMCPImportOptionalFieldsAndForkExpectedRevision(t *testing.T) {
+	ctx := t.Context()
+	db, err := sqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	svc := app.New(sqlite.NewStore(db))
+	session := connect(t, mcpapi.NewServer(svc, "http://127.0.0.1:8080"))
+
+	// Import archive with omitted book.description and baseline branches[].hypothesis.
+	archive := map[string]any{
+		"formatVersion": app.BookArchiveFormatVersion,
+		"book": map[string]any{
+			"id":               "11111111-1111-4111-8111-111111111111",
+			"title":            "Optional Fields",
+			"baselineBranchId": "22222222-2222-4222-8222-222222222222",
+		},
+		"branches": []map[string]any{{
+			"id":             "22222222-2222-4222-8222-222222222222",
+			"bookId":         "11111111-1111-4111-8111-111111111111",
+			"name":           "Baseline",
+			"headEventId":    "33333333-3333-4333-8333-333333333333",
+			"baseline":       true,
+			"parentBranchId": nil,
+			"forkEventId":    nil,
+		}},
+		"events": []map[string]any{{
+			"id":            "33333333-3333-4333-8333-333333333333",
+			"branchId":      "22222222-2222-4222-8222-222222222222",
+			"predecessorId": nil,
+			"title":         "E1",
+			"body":          "B1",
+			"sources":       []any{},
+			"kind":          "baseline",
+		}},
+		"causalEdges": []any{},
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "import_book",
+		Arguments: map[string]any{"archive": archive},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("import_book with omitted optional fields failed: err=%v res=%+v", err, res)
+	}
+	imported := structuredContent(t, res)
+	importedBook, _ := imported["book"].(map[string]any)
+	bookID, _ := importedBook["id"].(string)
+	baselineID, _ := importedBook["baselineBranchId"].(string)
+	readRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "read_context",
+		Arguments: map[string]any{
+			"bookId":   bookID,
+			"branchId": baselineID,
+		},
+	})
+	if err != nil || readRes.IsError {
+		t.Fatalf("read_context after import failed: err=%v res=%+v", err, readRes)
+	}
+	readSC := structuredContent(t, readRes)
+	eventsSlice, _ := readSC["events"].([]any)
+	firstEvent, _ := eventsSlice[0].(map[string]any)
+	eventID, _ := firstEvent["id"].(string)
+
+	// Fork with stale expectedRevision must return conflict.
+	forkRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "fork_branch",
+		Arguments: map[string]any{
+			"bookId":           bookID,
+			"parentBranchId":   baselineID,
+			"eventId":          eventID,
+			"name":             "Alt",
+			"hypothesis":       "h",
+			"expectedRevision": 99,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !forkRes.IsError || structuredContent(t, forkRes)["code"] != "conflict" {
+		t.Fatalf("expected conflict for stale fork_branch, got %+v", forkRes)
+	}
+
+	// delete_book conflict must expose currentChangeVersion.
+	delRes, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "delete_book",
+		Arguments: map[string]any{
+			"bookId":                bookID,
+			"confirm":               true,
+			"expectedRevision":      99,
+			"expectedChangeVersion": 1,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := structuredContent(t, delRes)
+	if !delRes.IsError || sc["code"] != "conflict" || sc["currentChangeVersion"] == nil {
+		t.Fatalf("expected conflict with currentChangeVersion, got %+v", sc)
+	}
 }

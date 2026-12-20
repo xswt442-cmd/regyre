@@ -166,6 +166,25 @@ func (s *Service) ReadContext(
 				result.Branch.Hypothesis = ""
 			}
 		}
+		if input.SnapshotHeadID != nil {
+			for i := range result.Lineage {
+				if result.Lineage[i].HeadEventID != nil {
+					if _, visible := visibleSet[*result.Lineage[i].HeadEventID]; !visible {
+						result.Lineage[i].HeadEventID = nil
+					}
+				}
+				if result.Lineage[i].ForkEventID != nil {
+					if _, visible := visibleSet[*result.Lineage[i].ForkEventID]; !visible {
+						result.Lineage[i].ForkEventID = nil
+					}
+				}
+			}
+			if result.Branch.ForkEventID != nil {
+				if _, visible := visibleSet[*result.Branch.ForkEventID]; !visible {
+					result.Branch.ForkEventID = nil
+				}
+			}
+		}
 
 		startIndex := 0
 		if input.AfterEventID != "" {

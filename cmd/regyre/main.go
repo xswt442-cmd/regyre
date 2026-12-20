@@ -57,7 +57,13 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("usage: regyre [migrate] [--db path] [--addr host:port] [--open] [--container]")
 	}
 
-	config, err := loadServerConfigWithFlags(*container, *addrFlag)
+	var config serverConfig
+	var err error
+	if migrateOnly {
+		config, err = loadMigrateConfig(*container)
+	} else {
+		config, err = loadServerConfigWithFlags(*container, *addrFlag)
+	}
 	if err != nil {
 		return err
 	}
@@ -142,11 +148,10 @@ func run(ctx context.Context, args []string) error {
 
 	bind := config.Addr
 	if *container {
-		_, port, err := net.SplitHostPort(bind)
-		if err != nil || port == "0" {
-			return errors.New("--container requires a fixed port")
+		bind, err = containerBindAddr(bind)
+		if err != nil {
+			return err
 		}
-		bind = net.JoinHostPort("0.0.0.0", port)
 	}
 	listener, err := net.Listen("tcp", bind)
 	if err != nil {
@@ -206,7 +211,11 @@ func run(ctx context.Context, args []string) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdownCtx)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			_ = server.Close()
+			return err
+		}
+		return nil
 	}
 }
 

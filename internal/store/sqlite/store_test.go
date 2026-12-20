@@ -217,3 +217,14 @@ func TestMigrateQuickCheckAndConstraints00005(t *testing.T) {
 		t.Fatalf("expected CHECK constraint failure for array request_payload")
 	}
 }
+
+func TestJSONEqualLargeIntegerPrecision(t *testing.T) {
+	a := []byte(`{"expectedRevision":9007199254740993}`)
+	b := []byte(`{"expectedRevision":9007199254740992}`)
+	if jsonEqual(a, b) {
+		t.Fatalf("jsonEqual lost 64-bit integer precision: treated %s and %s as equal", a, b)
+	}
+	if !jsonEqual(a, []byte(`{"expectedRevision":9007199254740993}`)) {
+		t.Fatalf("jsonEqual rejected identical large integers")
+	}
+}

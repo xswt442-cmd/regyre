@@ -11,10 +11,11 @@ import (
 )
 
 type errorOutput struct {
-	Code            string   `json:"code"`
-	Error           string   `json:"error"`
-	CurrentHeadID   **string `json:"currentHeadId,omitempty"`
-	CurrentRevision *int64   `json:"currentRevision,omitempty"`
+	Code                 string   `json:"code"`
+	Error                string   `json:"error"`
+	CurrentHeadID        **string `json:"currentHeadId,omitempty"`
+	CurrentRevision      *int64   `json:"currentRevision,omitempty"`
+	CurrentChangeVersion *int64   `json:"currentChangeVersion,omitempty"`
 }
 
 func successResult(output any) (*mcp.CallToolResult, error) {
@@ -43,12 +44,17 @@ func errorOutputFor(err error) errorOutput {
 	switch {
 	case errors.As(err, &conflict):
 		revision := conflict.CurrentRevision
-		return errorOutput{
+		output := errorOutput{
 			Code:            "conflict",
 			Error:           err.Error(),
 			CurrentHeadID:   &conflict.CurrentHeadID,
 			CurrentRevision: &revision,
 		}
+		if conflict.CurrentChangeVersion > 0 {
+			changeVersion := conflict.CurrentChangeVersion
+			output.CurrentChangeVersion = &changeVersion
+		}
+		return output
 	case errors.Is(err, app.ErrOutsideHistory):
 		return errorOutput{Code: "outside_history", Error: err.Error()}
 	case errors.Is(err, app.ErrInvalid):

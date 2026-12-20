@@ -53,7 +53,13 @@ func (s *Service) CreateBook(ctx context.Context, title, description string) (Bo
 	if err := validatePersistedText("title", title); err != nil {
 		return Book{}, err
 	}
+	if err := validateTextLength("title", title, maxShortTextLen); err != nil {
+		return Book{}, err
+	}
 	if err := validatePersistedText("description", description); err != nil {
+		return Book{}, err
+	}
+	if err := validateTextLength("description", description, maxMediumTextLen); err != nil {
 		return Book{}, err
 	}
 

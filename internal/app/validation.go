@@ -4,8 +4,22 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
+)
+
+const (
+	maxBatchEvents        = 100
+	maxBatchCausality     = 500
+	maxEventSources       = 50
+	maxArchiveBranches    = 500
+	maxArchiveEvents      = 20000
+	maxArchiveCausalEdges = 50000
+	maxShortTextLen       = 500
+	maxURLLen             = 2048
+	maxMediumTextLen      = 4000
+	maxEventBodyLen       = 200000
 )
 
 func newUUID() string {
@@ -44,6 +58,13 @@ func validatePersistedText(field, value string) error {
 	return nil
 }
 
+func validateTextLength(field, value string, maxLen int) error {
+	if utf8.RuneCountInString(value) > maxLen {
+		return fmt.Errorf("%w: %s exceeds maximum length of %d characters", ErrInvalid, field, maxLen)
+	}
+	return nil
+}
+
 func normalizeAppendInput(input AppendInput) (AppendInput, error) {
 	operationID, expectedHeadID, err := normalizeAppendOperation(input.OperationID, input.ExpectedHeadID)
 	if err != nil {
@@ -71,8 +92,11 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 	if len(input.Events) == 0 {
 		return BatchInput{}, fmt.Errorf("%w: at least one event is required", ErrInvalid)
 	}
-	if len(input.Events) > 100 {
-		return BatchInput{}, fmt.Errorf("%w: at most 100 events are allowed", ErrInvalid)
+	if len(input.Events) > maxBatchEvents {
+		return BatchInput{}, fmt.Errorf("%w: at most %d events are allowed", ErrInvalid, maxBatchEvents)
+	}
+	if len(input.Causality) > maxBatchCausality {
+		return BatchInput{}, fmt.Errorf("%w: at most %d causal edges are allowed", ErrInvalid, maxBatchCausality)
 	}
 
 	normalized := input
@@ -84,6 +108,9 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 			return BatchInput{}, fmt.Errorf("%w: event key is required", ErrInvalid)
 		}
 		if err := validatePersistedText("event key", event.Key); err != nil {
+			return BatchInput{}, err
+		}
+		if err := validateTextLength("event key", event.Key, maxShortTextLen); err != nil {
 			return BatchInput{}, err
 		}
 		if _, exists := keys[event.Key]; exists {
@@ -115,6 +142,9 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 		if err := validatePersistedText("causality explanation", causal.Explanation); err != nil {
 			return BatchInput{}, err
 		}
+		if err := validateTextLength("causality explanation", causal.Explanation, maxMediumTextLen); err != nil {
+			return BatchInput{}, err
+		}
 		causal.Source.EventID = strings.TrimSpace(causal.Source.EventID)
 		causal.Source.Key = strings.TrimSpace(causal.Source.Key)
 		switch {
@@ -138,14 +168,18 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 }
 
 func normalizeAppendOperation(operationID string, expectedHeadID *string) (string, *string, error) {
-	if strings.TrimSpace(operationID) == "" {
+	operationID = strings.TrimSpace(operationID)
+	if operationID == "" {
 		return "", nil, fmt.Errorf("%w: operationId is required", ErrInvalid)
 	}
 	if err := validatePersistedText("operationId", operationID); err != nil {
 		return "", nil, err
 	}
+	if err := validateTextLength("operationId", operationID, maxShortTextLen); err != nil {
+		return "", nil, err
+	}
 	if expectedHeadID != nil {
-		canonical, err := canonicalUUID(*expectedHeadID)
+		canonical, err := canonicalUUID(strings.TrimSpace(*expectedHeadID))
 		if err != nil {
 			return "", nil, fmt.Errorf("%w: expectedHeadId must be a UUID", ErrInvalid)
 		}
@@ -163,15 +197,27 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 	if err := validatePersistedText("event title", normalized.Title); err != nil {
 		return EventInput{}, err
 	}
+	if err := validateTextLength("event title", normalized.Title, maxShortTextLen); err != nil {
+		return EventInput{}, err
+	}
 	if strings.TrimSpace(input.Body) == "" {
 		return EventInput{}, fmt.Errorf("%w: event body is required", ErrInvalid)
 	}
 	if err := validatePersistedText("event body", input.Body); err != nil {
 		return EventInput{}, err
 	}
+	if err := validateTextLength("event body", input.Body, maxEventBodyLen); err != nil {
+		return EventInput{}, err
+	}
 	normalized.DisplayTime = strings.TrimSpace(input.DisplayTime)
 	if err := validatePersistedText("event displayTime", normalized.DisplayTime); err != nil {
 		return EventInput{}, err
+	}
+	if err := validateTextLength("event displayTime", normalized.DisplayTime, maxShortTextLen); err != nil {
+		return EventInput{}, err
+	}
+	if len(input.Sources) > maxEventSources {
+		return EventInput{}, fmt.Errorf("%w: at most %d sources are allowed per event", ErrInvalid, maxEventSources)
 	}
 	normalized.Sources = make([]Source, len(input.Sources))
 	for index, source := range input.Sources {
@@ -181,6 +227,12 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 			return EventInput{}, fmt.Errorf("%w: source label is required", ErrInvalid)
 		}
 		if err := validatePersistedText("source label", source.Label); err != nil {
+			return EventInput{}, err
+		}
+		if err := validateTextLength("source label", source.Label, maxShortTextLen); err != nil {
+			return EventInput{}, err
+		}
+		if err := validateTextLength("source URL", source.URL, maxURLLen); err != nil {
 			return EventInput{}, err
 		}
 		if source.URL != "" {

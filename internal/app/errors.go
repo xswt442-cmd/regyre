@@ -9,9 +9,10 @@ var (
 )
 
 type ConflictError struct {
-	CurrentRevision int64
-	Message         string
-	CurrentHeadID   *string
+	CurrentRevision      int64
+	CurrentChangeVersion int64
+	Message              string
+	CurrentHeadID        *string
 }
 
 func (e *ConflictError) Error() string {

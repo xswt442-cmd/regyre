@@ -48,6 +48,30 @@ func loopbackOriginAddr(addr string) string {
 	return addr
 }
 
+func loadMigrateConfig(container bool) (serverConfig, error) {
+	mode := os.Getenv("REGYRE_MODE")
+	if mode != "" && mode != "local" && mode != "hosted" {
+		return serverConfig{}, errors.New("REGYRE_MODE must be local or hosted")
+	}
+	if container && mode == "hosted" {
+		return serverConfig{}, errors.New("--container cannot be used in hosted mode")
+	}
+	return serverConfig{Hosted: mode == "hosted"}, nil
+}
+
+func containerBindAddr(addr string) (string, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "0" {
+		return "", errors.New("--container requires a fixed port")
+	}
+	ip := net.ParseIP(host)
+	bindHost := "0.0.0.0"
+	if ip != nil && ip.To4() == nil {
+		bindHost = "::"
+	}
+	return net.JoinHostPort(bindHost, port), nil
+}
+
 func loadServerConfigWithFlags(container bool, addrOverride string) (serverConfig, error) {
 	mode := os.Getenv("REGYRE_MODE")
 	if mode != "" && mode != "local" && mode != "hosted" {
@@ -119,6 +143,9 @@ func loadServerConfigWithFlags(container bool, addrOverride string) (serverConfi
 	ownerPassword := os.Getenv("REGYRE_OWNER_PASSWORD")
 	if ownerPassword == exampleOwnerPassword {
 		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD must not use the example value in hosted mode")
+	}
+	if strings.TrimSpace(ownerPassword) == "" {
+		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD is required in hosted mode")
 	}
 	if utf8.RuneCountInString(ownerPassword) < 20 {
 		return serverConfig{}, errors.New("REGYRE_OWNER_PASSWORD must be at least 20 characters in hosted mode")

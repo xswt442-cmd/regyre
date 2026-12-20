@@ -283,6 +283,49 @@ func TestLoopbackOriginAddr(t *testing.T) {
 	}
 }
 
+func TestContainerBindAddrAndMigrateHosted(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"127.0.0.1:8080", "0.0.0.0:8080", false},
+		{"0.0.0.0:8080", "0.0.0.0:8080", false},
+		{"[::1]:8080", "[::]:8080", false},
+		{"[::]:9090", "[::]:9090", false},
+		{"127.0.0.1:0", "", true},
+	}
+	for _, tc := range tests {
+		got, err := containerBindAddr(tc.in)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("containerBindAddr(%q) = (%q, %v), want (%q, err=%v)", tc.in, got, err, tc.want, tc.wantErr)
+		}
+	}
+
+	clearServerConfigEnvironment(t)
+	t.Setenv("REGYRE_MODE", "hosted")
+	cfg, err := loadMigrateConfig(false)
+	if err != nil || !cfg.Hosted {
+		t.Fatalf("loadMigrateConfig(false) in hosted mode = (%+v, %v)", cfg, err)
+	}
+	if _, err := loadMigrateConfig(true); err == nil {
+		t.Fatal("expected error for --container in hosted migrate mode")
+	}
+}
+
+func TestLoadServerConfigRejectsWhitespaceOwnerPassword(t *testing.T) {
+	setValidHostedEnvironment(t)
+	ws := strings.Repeat(" ", 20)
+	t.Setenv("REGYRE_OWNER_PASSWORD", ws)
+	_, err := loadServerConfig()
+	if err == nil {
+		t.Fatal("expected error for whitespace-only owner password")
+	}
+	if strings.Contains(err.Error(), ws) {
+		t.Fatalf("error leaked password: %v", err)
+	}
+}
+
 func setValidHostedEnvironment(t *testing.T) {
 	t.Helper()
 	clearServerConfigEnvironment(t)

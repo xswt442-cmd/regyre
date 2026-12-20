@@ -20,13 +20,13 @@ func (s *Service) Append(
 	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return AppendResult{}, err
 	}
+	input, err := normalizeAppendInput(input)
+	if err != nil {
+		return AppendResult{}, err
+	}
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return AppendResult{}, fmt.Errorf("encode append operation: %w", err)
-	}
-	input, err = normalizeAppendInput(input)
-	if err != nil {
-		return AppendResult{}, err
 	}
 
 	batchResult, err := s.appendNormalizedBatch(ctx, bookID, branchID, BatchInput{
@@ -57,13 +57,13 @@ func (s *Service) AppendBatch(
 	if err := canonicalizeUUID("branchId", &branchID); err != nil {
 		return BatchResult{}, err
 	}
+	input, err := normalizeBatchInput(input)
+	if err != nil {
+		return BatchResult{}, err
+	}
 	payload, err := json.Marshal(input)
 	if err != nil {
 		return BatchResult{}, fmt.Errorf("encode append operation: %w", err)
-	}
-	input, err = normalizeBatchInput(input)
-	if err != nil {
-		return BatchResult{}, err
 	}
 	return s.appendNormalizedBatch(ctx, bookID, branchID, input, payload, false)
 }
@@ -100,7 +100,11 @@ func (s *Service) appendNormalizedBatch(
 				finalResult, err = replayAppendResult(single, storedResult, hasStoredResult, revision, branch.HeadEventID)
 				return err
 			}
-			return &ConflictError{CurrentRevision: revision, CurrentHeadID: branch.HeadEventID}
+			return &ConflictError{
+				CurrentRevision: revision,
+				CurrentHeadID:   branch.HeadEventID,
+				Message:         "operationId was already used with a different payload",
+			}
 		}
 
 		if input.ExpectedRevision < 1 {

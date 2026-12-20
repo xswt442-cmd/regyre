@@ -56,7 +56,13 @@ func (s *Service) UpdateBook(
 	if err := validatePersistedText("title", input.Title); err != nil {
 		return MutationResult{}, err
 	}
+	if err := validateTextLength("title", input.Title, maxShortTextLen); err != nil {
+		return MutationResult{}, err
+	}
 	if err := validatePersistedText("description", input.Description); err != nil {
+		return MutationResult{}, err
+	}
+	if err := validateTextLength("description", input.Description, maxMediumTextLen); err != nil {
 		return MutationResult{}, err
 	}
 	input.Visibility = strings.TrimSpace(input.Visibility)
@@ -108,8 +114,14 @@ func (s *Service) UpdateBranch(
 	if err := validatePersistedText("branch name", input.Name); err != nil {
 		return MutationResult{}, err
 	}
+	if err := validateTextLength("branch name", input.Name, maxShortTextLen); err != nil {
+		return MutationResult{}, err
+	}
 	input.Hypothesis = strings.TrimSpace(input.Hypothesis)
 	if err := validatePersistedText("hypothesis", input.Hypothesis); err != nil {
+		return MutationResult{}, err
+	}
+	if err := validateTextLength("hypothesis", input.Hypothesis, maxMediumTextLen); err != nil {
 		return MutationResult{}, err
 	}
 	expectedHeadID, err := normalizeExpectedHeadID(input.ExpectedHeadID)
@@ -343,12 +355,14 @@ func (s *Service) DeleteBook(
 		}
 		revision = versions.Revision
 		if conflict := checkMutationVersion(revision, input.ExpectedRevision, nil); conflict != nil {
+			conflict.CurrentChangeVersion = versions.ChangeVersion
 			return conflict
 		}
 		if versions.ChangeVersion != input.ExpectedChangeVersion {
 			return &ConflictError{
-				CurrentRevision: revision,
-				Message:         "book history or branches changed; read the book again before deleting",
+				CurrentRevision:      revision,
+				CurrentChangeVersion: versions.ChangeVersion,
+				Message:              "book history or branches changed; read the book again before deleting",
 			}
 		}
 		return repo.DeleteBook(ctx, bookID)

@@ -64,9 +64,10 @@ type AppendResult struct {
 }
 
 type ForkInput struct {
-	Name       string `json:"name"`
-	Hypothesis string `json:"hypothesis"`
-	EventID    string `json:"eventId"`
+	Name             string `json:"name"`
+	Hypothesis       string `json:"hypothesis"`
+	EventID          string `json:"eventId"`
+	ExpectedRevision int64  `json:"expectedRevision,omitempty"`
 }
 
 type ContextInput struct {

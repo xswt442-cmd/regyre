@@ -34,11 +34,12 @@ type listBranchesInput struct {
 }
 
 type forkBranchInput struct {
-	BookID         string `json:"bookId" jsonschema:"Stable book ID."`
-	ParentBranchID string `json:"parentBranchId" jsonschema:"Branch whose visible history contains eventId."`
-	EventID        string `json:"eventId" jsonschema:"Visible event ID where the new branch forks."`
-	Name           string `json:"name" jsonschema:"Name of the new branch. Required."`
-	Hypothesis     string `json:"hypothesis" jsonschema:"Changed condition or hypothesis for the new branch. Required."`
+	BookID           string `json:"bookId" jsonschema:"Stable book ID."`
+	ParentBranchID   string `json:"parentBranchId" jsonschema:"Branch whose visible history contains eventId."`
+	EventID          string `json:"eventId" jsonschema:"Visible event ID where the new branch forks."`
+	Name             string `json:"name" jsonschema:"Name of the new branch. Required."`
+	Hypothesis       string `json:"hypothesis" jsonschema:"Changed condition or hypothesis for the new branch. Required."`
+	ExpectedRevision *int64 `json:"expectedRevision,omitempty" jsonschema:"Optional book revision from read_context or list_books to detect concurrent edits."`
 }
 
 type readContextInput struct {
@@ -107,8 +108,35 @@ type exportBookInput struct {
 	Format string `json:"format" jsonschema:"Export format: json for a lossless archive or markdown for readable text."`
 }
 
+type importArchiveBookInput struct {
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	Description      string `json:"description,omitempty"`
+	BaselineBranchID string `json:"baselineBranchId"`
+	Visibility       string `json:"visibility,omitempty"`
+}
+
+type importArchiveBranchInput struct {
+	ID             string  `json:"id"`
+	BookID         string  `json:"bookId"`
+	Name           string  `json:"name"`
+	HeadEventID    *string `json:"headEventId"`
+	Baseline       bool    `json:"baseline"`
+	ParentBranchID *string `json:"parentBranchId"`
+	ForkEventID    *string `json:"forkEventId"`
+	Hypothesis     string  `json:"hypothesis,omitempty"`
+}
+
+type importArchiveInput struct {
+	FormatVersion string                     `json:"formatVersion"`
+	Book          importArchiveBookInput     `json:"book"`
+	Branches      []importArchiveBranchInput `json:"branches"`
+	Events        []app.Event                `json:"events"`
+	CausalEdges   []app.CausalEdge           `json:"causalEdges"`
+}
+
 type importBookInput struct {
-	Archive app.BookArchive `json:"archive" jsonschema:"Complete regyre.book.v1 archive to validate and import atomically."`
+	Archive importArchiveInput `json:"archive" jsonschema:"Complete regyre.book.v1 archive to validate and import atomically."`
 }
 
 type bookWithReaderURL struct {
@@ -306,10 +334,18 @@ func (s *serverTools) listBranches(ctx context.Context, input listBranchesInput)
 }
 
 func (s *serverTools) forkBranch(ctx context.Context, input forkBranchInput) (any, error) {
+	expectedRevision := int64(0)
+	if input.ExpectedRevision != nil {
+		if *input.ExpectedRevision < 1 {
+			return nil, fmt.Errorf("%w: expectedRevision must be a positive integer", app.ErrInvalid)
+		}
+		expectedRevision = *input.ExpectedRevision
+	}
 	branch, err := s.service.Fork(ctx, input.BookID, input.ParentBranchID, app.ForkInput{
-		Name:       input.Name,
-		Hypothesis: input.Hypothesis,
-		EventID:    input.EventID,
+		Name:             input.Name,
+		Hypothesis:       input.Hypothesis,
+		EventID:          input.EventID,
+		ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
 		return nil, err
@@ -441,7 +477,32 @@ func (s *serverTools) exportBook(ctx context.Context, input exportBookInput) (an
 }
 
 func (s *serverTools) importBook(ctx context.Context, input importBookInput) (any, error) {
-	book, err := s.service.ImportBook(ctx, input.Archive)
+	branches := make([]app.Branch, len(input.Archive.Branches))
+	for i, branch := range input.Archive.Branches {
+		branches[i] = app.Branch{
+			ID:             branch.ID,
+			BookID:         branch.BookID,
+			Name:           branch.Name,
+			HeadEventID:    branch.HeadEventID,
+			Baseline:       branch.Baseline,
+			ParentBranchID: branch.ParentBranchID,
+			ForkEventID:    branch.ForkEventID,
+			Hypothesis:     branch.Hypothesis,
+		}
+	}
+	book, err := s.service.ImportBook(ctx, app.BookArchive{
+		FormatVersion: input.Archive.FormatVersion,
+		Book: app.ArchiveBook{
+			ID:               input.Archive.Book.ID,
+			Title:            input.Archive.Book.Title,
+			Description:      input.Archive.Book.Description,
+			BaselineBranchID: input.Archive.Book.BaselineBranchID,
+			Visibility:       input.Archive.Book.Visibility,
+		},
+		Branches:    branches,
+		Events:      input.Archive.Events,
+		CausalEdges: input.Archive.CausalEdges,
+	})
 	if err != nil {
 		return nil, err
 	}

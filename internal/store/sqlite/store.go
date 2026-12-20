@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -742,10 +743,14 @@ func (r *repo) InsertFork(ctx context.Context, branch app.Branch, now time.Time)
 
 func jsonEqual(a, b []byte) bool {
 	var left, right any
-	if err := json.Unmarshal(a, &left); err != nil {
+	leftDec := json.NewDecoder(bytes.NewReader(a))
+	leftDec.UseNumber()
+	if err := leftDec.Decode(&left); err != nil {
 		return false
 	}
-	if err := json.Unmarshal(b, &right); err != nil {
+	rightDec := json.NewDecoder(bytes.NewReader(b))
+	rightDec.UseNumber()
+	if err := rightDec.Decode(&right); err != nil {
 		return false
 	}
 	return reflect.DeepEqual(left, right)

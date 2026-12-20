@@ -188,7 +188,13 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 	if err := validatePersistedText("book title", title); err != nil {
 		return BookArchive{}, err
 	}
+	if err := validateTextLength("book title", title, maxShortTextLen); err != nil {
+		return BookArchive{}, err
+	}
 	if err := validatePersistedText("book description", input.Book.Description); err != nil {
+		return BookArchive{}, err
+	}
+	if err := validateTextLength("book description", input.Book.Description, maxMediumTextLen); err != nil {
 		return BookArchive{}, err
 	}
 	baselineBranchID, err := canonicalUUID(strings.TrimSpace(input.Book.BaselineBranchID))
@@ -205,11 +211,20 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 	if len(input.Branches) == 0 {
 		return BookArchive{}, fmt.Errorf("%w: at least one branch is required", ErrInvalid)
 	}
+	if len(input.Branches) > maxArchiveBranches {
+		return BookArchive{}, fmt.Errorf("%w: at most %d branches are allowed", ErrInvalid, maxArchiveBranches)
+	}
 	if input.Events == nil {
 		return BookArchive{}, fmt.Errorf("%w: events array is required", ErrInvalid)
 	}
+	if len(input.Events) > maxArchiveEvents {
+		return BookArchive{}, fmt.Errorf("%w: at most %d events are allowed", ErrInvalid, maxArchiveEvents)
+	}
 	if input.CausalEdges == nil {
 		return BookArchive{}, fmt.Errorf("%w: causalEdges array is required", ErrInvalid)
+	}
+	if len(input.CausalEdges) > maxArchiveCausalEdges {
+		return BookArchive{}, fmt.Errorf("%w: at most %d causal edges are allowed", ErrInvalid, maxArchiveCausalEdges)
 	}
 
 	branches := make([]Branch, len(input.Branches))
@@ -234,8 +249,14 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 		if err := validatePersistedText("branch name", branch.Name); err != nil {
 			return BookArchive{}, err
 		}
+		if err := validateTextLength("branch name", branch.Name, maxShortTextLen); err != nil {
+			return BookArchive{}, err
+		}
 		branch.Hypothesis = strings.TrimSpace(branch.Hypothesis)
 		if err := validatePersistedText("branch hypothesis", branch.Hypothesis); err != nil {
+			return BookArchive{}, err
+		}
+		if err := validateTextLength("branch hypothesis", branch.Hypothesis, maxMediumTextLen); err != nil {
 			return BookArchive{}, err
 		}
 		branch.HeadEventID, err = normalizeArchiveOptionalUUID("headEventId", branch.HeadEventID)
@@ -484,6 +505,9 @@ func normalizeBookArchive(input BookArchive) (BookArchive, error) {
 			return BookArchive{}, fmt.Errorf("%w: causal explanation is required", ErrInvalid)
 		}
 		if err := validatePersistedText("causal explanation", edge.Explanation); err != nil {
+			return BookArchive{}, err
+		}
+		if err := validateTextLength("causal explanation", edge.Explanation, maxMediumTextLen); err != nil {
 			return BookArchive{}, err
 		}
 		identity := edge.SourceEventID + "\x00" + edge.TargetEventID
@@ -757,24 +781,26 @@ func (archive BookArchive) Markdown() string {
 
 	branchByID := make(map[string]Branch, len(archive.Branches))
 	eventByID := make(map[string]Event, len(archive.Events))
+	eventsByBranch := make(map[string][]Event, len(archive.Branches))
 	for _, branch := range archive.Branches {
 		branchByID[branch.ID] = branch
 	}
 	for _, event := range archive.Events {
 		eventByID[event.ID] = event
+		eventsByBranch[event.BranchID] = append(eventsByBranch[event.BranchID], event)
 	}
 
 	for _, branch := range archive.Branches {
 		if !branch.Baseline {
 			continue
 		}
-		writeArchiveBranch(&output, branch, branchByID, eventByID, archive.Events)
+		writeArchiveBranch(&output, branch, branchByID, eventByID, eventsByBranch[branch.ID])
 	}
 	for _, branch := range archive.Branches {
 		if branch.Baseline {
 			continue
 		}
-		writeArchiveBranch(&output, branch, branchByID, eventByID, archive.Events)
+		writeArchiveBranch(&output, branch, branchByID, eventByID, eventsByBranch[branch.ID])
 	}
 
 	output.WriteString("## 显式因果\n\n")
@@ -782,15 +808,27 @@ func (archive BookArchive) Markdown() string {
 		output.WriteString("_无显式因果边。_\n\n")
 	} else {
 		for _, edge := range archive.CausalEdges {
-			source := eventByID[edge.SourceEventID]
-			target := eventByID[edge.TargetEventID]
+			source, hasSource := eventByID[edge.SourceEventID]
+			sourceTitle := edge.SourceEventID
+			sourceID := edge.SourceEventID
+			if hasSource {
+				sourceTitle = source.Title
+				sourceID = source.ID
+			}
+			target, hasTarget := eventByID[edge.TargetEventID]
+			targetTitle := edge.TargetEventID
+			targetID := edge.TargetEventID
+			if hasTarget {
+				targetTitle = target.Title
+				targetID = target.ID
+			}
 			fmt.Fprintf(
 				&output,
 				"- **%s** (`%s`) → **%s** (`%s`)：%s\n",
-				sanitizeMarkdownLine(source.Title),
-				source.ID,
-				sanitizeMarkdownLine(target.Title),
-				target.ID,
+				sanitizeMarkdownLine(sourceTitle),
+				sourceID,
+				sanitizeMarkdownLine(targetTitle),
+				targetID,
 				sanitizeMarkdownLine(edge.Explanation),
 			)
 		}
@@ -837,31 +875,46 @@ func writeArchiveBranch(
 	branch Branch,
 	branchByID map[string]Branch,
 	eventByID map[string]Event,
-	events []Event,
+	branchEvents []Event,
 ) {
 	if branch.Baseline {
 		fmt.Fprintf(output, "## 基线分支：%s\n\n", sanitizeMarkdownLine(branch.Name))
 	} else {
 		fmt.Fprintf(output, "## 子分支：%s\n\n", sanitizeMarkdownLine(branch.Name))
-		fmt.Fprintf(output, "- 父分支：%s\n", sanitizeMarkdownLine(branchByID[*branch.ParentBranchID].Name))
-		forkEvent := eventByID[*branch.ForkEventID]
-		fmt.Fprintf(output, "- 分叉事件：%s (`%s`)\n", sanitizeMarkdownLine(forkEvent.Title), forkEvent.ID)
+		if branch.ParentBranchID != nil {
+			if parent, ok := branchByID[*branch.ParentBranchID]; ok {
+				fmt.Fprintf(output, "- 父分支：%s\n", sanitizeMarkdownLine(parent.Name))
+			} else {
+				fmt.Fprintf(output, "- 父分支：`%s`\n", *branch.ParentBranchID)
+			}
+		} else {
+			output.WriteString("- 父分支：未知\n")
+		}
+		if branch.ForkEventID != nil {
+			if forkEvent, ok := eventByID[*branch.ForkEventID]; ok {
+				fmt.Fprintf(output, "- 分叉事件：%s (`%s`)\n", sanitizeMarkdownLine(forkEvent.Title), forkEvent.ID)
+			} else {
+				fmt.Fprintf(output, "- 分叉事件：`%s`\n", *branch.ForkEventID)
+			}
+		} else {
+			output.WriteString("- 分叉事件：未知\n")
+		}
 		fmt.Fprintf(output, "- 假设：%s\n", sanitizeMarkdownLine(branch.Hypothesis))
 	}
 	fmt.Fprintf(output, "- 分支 ID：`%s`\n", branch.ID)
 	if branch.HeadEventID == nil {
 		output.WriteString("- 末尾事件：无\n\n")
-	} else {
-		headEvent := eventByID[*branch.HeadEventID]
+	} else if headEvent, ok := eventByID[*branch.HeadEventID]; ok {
 		fmt.Fprintf(output, "- 末尾事件：%s (`%s`)\n\n", sanitizeMarkdownLine(headEvent.Title), headEvent.ID)
+	} else {
+		fmt.Fprintf(output, "- 末尾事件：`%s`\n\n", *branch.HeadEventID)
 	}
 
-	wroteEvent := false
-	for _, event := range events {
-		if event.BranchID != branch.ID {
-			continue
-		}
-		wroteEvent = true
+	if len(branchEvents) == 0 {
+		output.WriteString("_该分支尚无独立事件。_\n\n")
+		return
+	}
+	for _, event := range branchEvents {
 		fmt.Fprintf(output, "### %s\n\n", sanitizeMarkdownLine(event.Title))
 		fmt.Fprintf(output, "- 事件 ID：`%s`\n", event.ID)
 		fmt.Fprintf(output, "- 类型：`%s`\n", event.Kind)
@@ -871,8 +924,5 @@ func writeArchiveBranch(
 		output.WriteString("\n")
 		output.WriteString(event.Body)
 		output.WriteString("\n\n")
-	}
-	if !wroteEvent {
-		output.WriteString("_该分支尚无独立事件。_\n\n")
 	}
 }
