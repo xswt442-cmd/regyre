@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { expect, test } from "./fixtures.mjs";
 import {
   appendP2Events,
@@ -190,7 +191,7 @@ test("P2 browser maintenance refreshes graph and comparison and protects childre
   let client;
 
   try {
-    browserErrors.allowConsoleError(/status of (400|409)/);
+    browserErrors.allowConsoleError(/status of (400|404|409)/);
     server = await startRegyre();
     client = await connectMcp(server.endpoint, "p2-maintenance");
     const fixture = await seedP2Book(

@@ -323,17 +323,26 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
     await expect(firstNode).toBeFocused();
 
     await page.keyboard.press("ArrowRight");
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.activeElement?.getAttribute("data-event-id") ?? null,
+        ),
+      )
+      .not.toBe(firstId);
     const movedId = await page.evaluate(
       () => document.activeElement?.getAttribute("data-event-id") ?? null,
     );
     expect(movedId).toBeTruthy();
-    expect(movedId).not.toBe(firstId);
 
     await page.keyboard.press("ArrowLeft");
-    const backId = await page.evaluate(
-      () => document.activeElement?.getAttribute("data-event-id") ?? null,
-    );
-    expect(backId).toBe(firstId);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.activeElement?.getAttribute("data-event-id") ?? null,
+        ),
+      )
+      .toBe(firstId);
 
     // Zoom in so viewport overflows horizontally, then drag background.
     const zoomIn = page.getByRole("button", { name: "放大关系图", exact: true });

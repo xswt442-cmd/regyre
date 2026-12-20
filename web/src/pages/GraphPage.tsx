@@ -386,6 +386,22 @@ export default function GraphPage({
   });
 
   useEffect(() => {
+    if (isNarrow || !selectedEvent || handoffOpen || forkOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeDetail();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [closeDetail, forkOpen, handoffOpen, isNarrow, selectedEvent]);
+
+  useEffect(() => {
     void requestKey;
     const controller = new AbortController();
     setState({ status: "loading" });
