@@ -328,6 +328,9 @@ export default function ShelfPage() {
 
     fetchBooks(controller.signal)
       .then((books) => {
+        if (controller.signal.aborted) {
+          return;
+        }
         setState({ status: "success", books });
       })
       .catch((error: unknown) => {

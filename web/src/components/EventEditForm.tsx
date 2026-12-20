@@ -16,6 +16,7 @@ import {
   type MutationResult,
   type Source,
 } from "../lib/books";
+import { generateUuid } from "../lib/uuid";
 
 interface SourceDraft {
   key: string;
@@ -48,7 +49,7 @@ interface EventEditFormProps {
 
 function sourceDraft(source: Source): SourceDraft {
   return {
-    key: crypto.randomUUID(),
+    key: generateUuid(),
     label: source.label,
     url: source.url ?? "",
   };
@@ -229,7 +230,7 @@ export default function EventEditForm({
   function addSource(): void {
     setSources((current) => [
       ...current,
-      { key: crypto.randomUUID(), label: "", url: "" },
+      { key: generateUuid(), label: "", url: "" },
     ]);
     clearPreview();
   }

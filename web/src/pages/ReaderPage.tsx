@@ -10,6 +10,7 @@ import EventComposer from "../components/EventComposer";
 import ForkForm from "../components/ForkForm";
 import { comparisonPair } from "../lib/comparison";
 import {
+  ApiError,
   appendEvent,
   appendEvents,
   fetchBook,
@@ -628,7 +629,7 @@ export default function ReaderPage({
       if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
         return result;
       }
-      throw error;
+      setNotice(`事件已保存，但刷新当前分支失败。${getRequestErrorMessage(error)}`);
     } finally {
       if (reloadControllerRef.current === controller) {
         reloadControllerRef.current = null;
@@ -652,6 +653,12 @@ export default function ReaderPage({
       targetBranchId,
       input,
     );
+    setForkEventId(null);
+    const nextPath = bookPath(
+      targetBookId,
+      branch.id,
+      branch.headEventId ?? input.eventId,
+    );
     const { epoch, controller } = beginBranchSnapshotRequest();
     try {
       const [book, branches] = await Promise.all([
@@ -669,13 +676,18 @@ export default function ReaderPage({
         book,
         branches,
       });
-      setForkEventId(null);
       setNotice(
         `已创建分支“${branch.name.trim() || "未命名分支"}”并切换过去。`,
       );
-      navigate(
-        bookPath(targetBookId, branch.id, branch.headEventId ?? input.eventId),
+      navigate(nextPath);
+    } catch (error) {
+      if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
+        return;
+      }
+      setNotice(
+        `已创建分支“${branch.name.trim() || "未命名分支"}”，但刷新列表失败。${getRequestErrorMessage(error)}`,
       );
+      navigate(nextPath);
     } finally {
       if (reloadControllerRef.current === controller) {
         reloadControllerRef.current = null;
@@ -709,25 +721,50 @@ export default function ReaderPage({
   }
 
   async function handleBranchDeleted(): Promise<void> {
-    const [book, branches] = await Promise.all([
-      fetchBook(bookId),
-      fetchBranches(bookId),
-    ]);
-    const baseline =
-      branches.find((branch) => branch.id === book.baselineBranchId) ??
-      branches.find((branch) => branch.baseline);
-
-    if (!baseline) {
-      throw new Error("删除分支后没有可打开的书基线。");
-    }
-
+    const targetBookId = bookId;
+    invalidateBranchSnapshots();
+    const { controller } = beginBranchSnapshotRequest();
     setMaintenanceOpen(false);
     setEditEventId(null);
-    setBookState({ status: "ready", book, branches });
-    setBranchState({ status: "idle" });
-    saveLastLocation(bookId, baseline.id, baseline.headEventId);
-    setNotice("分支及其独有记录已删除。");
-    navigate(bookPath(bookId, baseline.id), { replace: true });
+    try {
+      const [book, branches] = await Promise.all([
+        fetchBook(targetBookId, controller.signal),
+        fetchBranches(targetBookId, controller.signal),
+      ]);
+      if (controller.signal.aborted) {
+        return;
+      }
+      const baseline =
+        branches.find((branch) => branch.id === book.baselineBranchId) ??
+        branches.find((branch) => branch.baseline);
+
+      if (!baseline) {
+        setNotice("分支已删除，但未找到可打开的基线分支。");
+        navigate(bookPath(targetBookId), { replace: true });
+        return;
+      }
+
+      setBookState({ status: "ready", book, branches });
+      setBranchState({ status: "idle" });
+      saveLastLocation(targetBookId, baseline.id, baseline.headEventId);
+      setNotice("分支及其独有记录已删除。");
+      navigate(bookPath(targetBookId, baseline.id), { replace: true });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      if (error instanceof ApiError && error.code === "not_found") {
+        clearLastLocation(targetBookId);
+        navigate("/", { replace: true });
+        return;
+      }
+      setNotice(`分支已删除，但刷新基线失败。${getRequestErrorMessage(error)}`);
+      navigate(bookPath(targetBookId), { replace: true });
+    } finally {
+      if (reloadControllerRef.current === controller) {
+        reloadControllerRef.current = null;
+      }
+    }
   }
 
   async function handleBookDeleted(): Promise<void> {

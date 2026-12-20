@@ -377,6 +377,9 @@ export default function GraphPage({
 
     fetchGraph(bookId, controller.signal)
       .then((graph) => {
+        if (controller.signal.aborted) {
+          return;
+        }
         setState({ status: "ready", data: graph });
       })
       .catch((error: unknown) => {

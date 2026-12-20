@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef } from "react";
 import logoUrl from "../../logo/transparent-bg/regyre-logo-128.png";
 import GraphPage from "./pages/GraphPage";
 import ComparePage from "./pages/ComparePage";
@@ -6,6 +6,7 @@ import ReaderPage from "./pages/ReaderPage";
 import ShelfPage from "./pages/ShelfPage";
 import {
   AppLink,
+  navigate,
   useDocumentTitle,
   useLocation,
 } from "./lib/routing";
@@ -50,7 +51,7 @@ function decodePathSegment(value: string): string | null {
 }
 
 function AppShell() {
-  const { mode, authenticated, openLogin, logout } = useSession();
+  const { mode, authenticated, loggingOut, openLogin, logout } = useSession();
   const location = useLocation();
   const queryIndex = location.indexOf("?");
   const pathname =
@@ -129,11 +130,12 @@ function AppShell() {
               <button
                 className="header-link header-session-button"
                 type="button"
+                disabled={loggingOut}
                 onClick={() => {
                   void logout();
                 }}
               >
-                退出登录
+                {loggingOut ? "正在退出…" : "退出登录"}
               </button>
             )}
           </nav>
@@ -144,12 +146,63 @@ function AppShell() {
   );
 }
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error("Unhandled UI error:", error, info.componentStack);
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return (
+        <main className="page" id="main-content">
+          <section className="state-panel state-panel--error" role="alert">
+            <h1>页面渲染出现异常</h1>
+            <p>当前界面发生意外错误，请刷新页面或返回书架重试。</p>
+            <div className="state-panel__actions">
+              <button
+                type="button"
+                className="button button--primary"
+                onClick={() => window.location.reload()}
+              >
+                刷新页面
+              </button>
+              <button
+                type="button"
+                className="button button--secondary"
+                onClick={() => {
+                  this.setState({ hasError: false });
+                  navigate("/");
+                }}
+              >
+                返回书架
+              </button>
+            </div>
+          </section>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <AppearanceProvider>
-      <SessionProvider>
-        <AppShell />
-      </SessionProvider>
-    </AppearanceProvider>
+    <ErrorBoundary>
+      <AppearanceProvider>
+        <SessionProvider>
+          <AppShell />
+        </SessionProvider>
+      </AppearanceProvider>
+    </ErrorBoundary>
   );
 }

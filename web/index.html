@@ -20,10 +20,11 @@
           var f = localStorage.getItem("regyre-font");
           var sf = localStorage.getItem("regyre-surface");
           var m = localStorage.getItem("regyre-motion");
-          var scheme = schemes[s] ? s : "parchment";
-          var font = fonts[f] ? f : "sans";
-          var surface = surfaces[sf] ? sf : "drafting";
-          var motion = motions[m] ? m : "calm";
+          var has = Object.prototype.hasOwnProperty;
+          var scheme = s && has.call(schemes, s) ? s : "parchment";
+          var font = f && has.call(fonts, f) ? f : "sans";
+          var surface = sf && has.call(surfaces, sf) ? sf : "drafting";
+          var motion = m && has.call(motions, m) ? m : "calm";
           var root = document.documentElement;
           root.classList.add("scheme-" + scheme, "font-" + font, "surface-" + surface, "motion-" + motion);
           var meta = document.querySelector('meta[name="theme-color"]');

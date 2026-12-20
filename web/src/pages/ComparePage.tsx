@@ -473,6 +473,7 @@ function ComparisonSidePanel({
 
       {canWrite && (
         <AgentHandoff
+          key={branch.branch.id}
           bookId={bookId}
           bookTitle={graph.book.title.trim() || "未命名史书"}
           branch={branch.branch}
@@ -631,7 +632,9 @@ export default function ComparePage({
           <p>
             {anchorEvent
               ? `《${eventTitle(anchorEvent)}》之后目前只有一个可比分支。`
-              : `起点 ${anchorId} 之后目前只有一个可比分支。`}
+              : anchorId.trim()
+                ? `起点 ${anchorId} 之后目前只有一个可比分支。`
+                : "当前地址缺少有效的比较起点。"}
           </p>
           <p className="state-panel__hint">
             {canWrite
@@ -756,7 +759,7 @@ export default function ComparePage({
             </h2>
           </div>
           <p>
-            {comparison.shared.length} 个共享事件，沿两条分支各显示一次。
+            {comparison.shared.length} 个共享事件，仅在上方显示一次。
           </p>
         </header>
 

@@ -222,6 +222,9 @@ function isBook(value: unknown): value is Book {
     typeof value.id === "string" &&
     typeof value.title === "string" &&
     typeof value.description === "string" &&
+    (value.visibility === undefined ||
+      value.visibility === "private" ||
+      value.visibility === "public") &&
     typeof value.updatedAt === "string" &&
     typeof value.revision === "number" &&
     Number.isInteger(value.revision) &&
@@ -422,12 +425,18 @@ function errorCodeForStatus(status: number): string {
   switch (status) {
     case 400:
       return "invalid";
+    case 401:
+      return "unauthorized";
     case 403:
       return "forbidden";
     case 404:
       return "not_found";
     case 409:
       return "conflict";
+    case 413:
+      return "payload_too_large";
+    case 429:
+      return "rate_limited";
     case 500:
     case 502:
     case 503:
@@ -436,6 +445,12 @@ function errorCodeForStatus(status: number): string {
     default:
       return "http_error";
   }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -451,7 +466,7 @@ async function readJson(response: Response): Promise<unknown> {
     if (error instanceof SyntaxError) {
       if (!response.ok) {
         return {
-          error: text,
+          error: "",
           code: errorCodeForStatus(response.status),
         };
       }
@@ -479,6 +494,9 @@ async function requestJson(
   const payload = await readJson(response);
 
   if (!response.ok) {
+    if (response.status === 401) {
+      unauthorizedHandler?.();
+    }
     if (isErrorPayload(payload)) {
       throw new ApiError(
         payload.error,
@@ -490,9 +508,9 @@ async function requestJson(
     }
 
     throw new ApiError(
-      `服务返回了 ${response.status}。`,
+      "",
       response.status,
-      "http_error",
+      errorCodeForStatus(response.status),
       null,
       null,
     );
@@ -805,6 +823,9 @@ export async function exportBook(
   const content = await response.text();
 
   if (!response.ok) {
+    if (response.status === 401) {
+      unauthorizedHandler?.();
+    }
     let payload: unknown = null;
 
     try {
@@ -826,9 +847,9 @@ export async function exportBook(
     }
 
     throw new ApiError(
-      `服务返回了 ${response.status}。`,
+      "",
       response.status,
-      "http_error",
+      errorCodeForStatus(response.status),
       null,
       null,
     );
@@ -903,12 +924,20 @@ export function getRequestErrorMessage(error: unknown): string {
         return `提交内容未通过服务端校验。${error.message}`;
       case "outside_history":
         return "因果来源不在当前分支或本批事件中。草稿仍在，请修正后重试。";
+      case "unauthorized":
+        return "维护者会话已失效，请重新登录后再试（草稿已保留）。";
+      case "payload_too_large":
+        return "提交内容体积超出服务端限制，请精简后重试。";
+      case "rate_limited":
+        return "请求过于频繁，请稍后再试。";
       case "unavailable":
         return "服务暂时不可用。检查服务与数据库连接后重试。";
       case "forbidden":
         return "请求来源未被服务接受，请检查访问地址。";
       default:
-        return `服务返回错误。${error.message}`;
+        return error.message
+          ? `服务返回错误。${error.message}`
+          : `服务返回错误（HTTP ${error.status}）。`;
     }
   }
 

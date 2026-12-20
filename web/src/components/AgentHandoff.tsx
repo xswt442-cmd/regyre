@@ -162,6 +162,14 @@ export default function AgentHandoff({
   const request = useRef<AbortController | null>(null);
   const autoTriggered = useRef(false);
   useEffect(() => {
+    return () => {
+      request.current?.abort();
+      setPreview(null);
+      setManualCopy(false);
+    };
+  }, [bookId, branch.id]);
+
+  useEffect(() => {
     if (defaultOpen && !autoTriggered.current) {
       autoTriggered.current = true;
       void updatePreview();

@@ -17,6 +17,7 @@ import {
   type EventInput,
   type Source,
 } from "../lib/books";
+import { generateUuid } from "../lib/uuid";
 
 interface SourceDraft {
   key: string;
@@ -83,12 +84,12 @@ const emptyErrors: ComposerErrors = {
 };
 
 function createOperationId(): string {
-  return crypto.randomUUID();
+  return generateUuid();
 }
 
 function createSourceDraft(): SourceDraft {
   return {
-    key: crypto.randomUUID(),
+    key: generateUuid(),
     label: "",
     url: "",
   };
@@ -96,7 +97,7 @@ function createSourceDraft(): SourceDraft {
 
 function createEventDraft(): EventDraft {
   return {
-    key: crypto.randomUUID(),
+    key: generateUuid(),
     title: "",
     body: "",
     displayTime: "",
@@ -106,7 +107,7 @@ function createEventDraft(): EventDraft {
 
 function createCausalDraft(): CausalDraft {
   return {
-    key: crypto.randomUUID(),
+    key: generateUuid(),
     sourceRef: "",
     targetKey: "",
     explanation: "",
@@ -494,10 +495,24 @@ export default function EventComposer({
       Pick<CausalDraft, "sourceRef" | "targetKey" | "explanation">
     >,
   ): void {
+    let clearedSource = false;
     setCausalityDraft((current) =>
-      current.map((edge) =>
-        edge.key === edgeKey ? { ...edge, ...patch } : edge,
-      ),
+      current.map((edge) => {
+        if (edge.key !== edgeKey) {
+          return edge;
+        }
+        const nextEdge = { ...edge, ...patch };
+        if (patch.targetKey !== undefined && nextEdge.sourceRef.startsWith("key:")) {
+          const sourceKey = nextEdge.sourceRef.slice(4);
+          const nextTargetIndex = draft.findIndex((item) => item.key === patch.targetKey);
+          const sourceIndex = draft.findIndex((item) => item.key === sourceKey);
+          if (nextTargetIndex !== -1 && (sourceIndex === -1 || sourceIndex >= nextTargetIndex)) {
+            nextEdge.sourceRef = "";
+            clearedSource = true;
+          }
+        }
+        return nextEdge;
+      }),
     );
     setErrors((current) => {
       const edgeErrors = current.causality[edgeKey];
@@ -513,7 +528,7 @@ export default function EventComposer({
           [edgeKey]: {
             ...edgeErrors,
             source:
-              patch.sourceRef !== undefined
+              patch.sourceRef !== undefined || clearedSource
                 ? undefined
                 : edgeErrors.source,
             target:

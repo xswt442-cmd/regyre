@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { setUnauthorizedHandler } from "./books";
 import { clearAllLastLocations } from "./routing";
 
 export type AppMode = "local" | "hosted";
@@ -20,6 +21,7 @@ interface SessionState {
 
 interface SessionContextValue extends SessionState {
   canWrite: boolean;
+  loggingOut: boolean;
   openLogin: () => void;
   logout: () => Promise<void>;
 }
@@ -53,6 +55,8 @@ async function probeSession(signal: AbortSignal): Promise<SessionState> {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<SessionState | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
 
@@ -60,7 +64,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController();
     probeSession(controller.signal)
       .then((next) => {
-        if (!controller.signal.aborted) setState(next);
+        if (!controller.signal.aborted) {
+          setSessionExpired(false);
+          setState(next);
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setError("无法确认当前会话，请检查服务连接。");
@@ -68,14 +75,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => controller.abort();
   }, [attempt]);
 
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setState((current) => {
+        if (!current || current.mode !== "hosted") {
+          return current;
+        }
+        setSessionExpired(true);
+        setLoginOpen(true);
+        return { ...current, authenticated: false };
+      });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
   function refresh() {
     setState(null);
+    setSessionExpired(false);
     setError("");
     setAttempt((n) => n + 1);
   }
 
   async function logout() {
-    setState(null);
+    if (loggingOut) {
+      return;
+    }
+    setLoggingOut(true);
     try {
       const response = await fetch("/api/session", {
         method: "DELETE",
@@ -86,10 +111,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return;
       }
       clearAllLastLocations();
+      setSessionExpired(false);
       setState({ mode: "hosted", authenticated: false });
-    } catch (cause) {
-      if (!(cause instanceof TypeError)) throw cause;
+    } catch {
       setError("无法连接服务，尚未确认退出。");
+    } finally {
+      setLoggingOut(false);
     }
   }
 
@@ -116,15 +143,34 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }
   return (
     <SessionContext.Provider
-      value={{ ...state, canWrite: state.authenticated, openLogin: () => setLoginOpen(true), logout }}
+      value={{
+        ...state,
+        canWrite: state.authenticated || sessionExpired,
+        loggingOut,
+        openLogin: () => setLoginOpen(true),
+        logout,
+      }}
     >
       {children}
       {loginOpen && (
         <OwnerLoginDialog
-          onClose={() => setLoginOpen(false)}
+          notice={
+            sessionExpired
+              ? "维护者会话已失效，请重新登录后继续提交（草稿已保留）。"
+              : undefined
+          }
+          onClose={() => {
+            setSessionExpired(false);
+            setLoginOpen(false);
+          }}
           onLoggedIn={() => {
             setLoginOpen(false);
-            refresh();
+            if (sessionExpired) {
+              setSessionExpired(false);
+              setState({ mode: "hosted", authenticated: true });
+            } else {
+              refresh();
+            }
           }}
         />
       )}
@@ -133,11 +179,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 }
 
 interface OwnerLoginDialogProps {
+  notice?: string;
   onClose: () => void;
   onLoggedIn: () => void;
 }
 
-function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
+function OwnerLoginDialog({ notice, onClose, onLoggedIn }: OwnerLoginDialogProps) {
   const baseId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -280,6 +327,11 @@ function OwnerLoginDialog({ onClose, onLoggedIn }: OwnerLoginDialogProps) {
           </button>
         </header>
         <form className="maintenance-form" onSubmit={handleSubmit} noValidate>
+          {notice && (
+            <p className="field-hint" role="status">
+              {notice}
+            </p>
+          )}
           <div className="field">
             <label htmlFor={`${baseId}-email`}>邮箱</label>
             <input

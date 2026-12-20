@@ -61,7 +61,7 @@ function branchDeleteError(error: unknown): string {
       return `无法删除分支：${error.message}`;
     }
 
-    return `无法删除分支：${error.message}`;
+    return getRequestErrorMessage(error);
   }
 
   return getRequestErrorMessage(error);
@@ -156,7 +156,7 @@ function BookEditForm({
   const staleDraft = isDirty && externallyChanged;
 
   useEffect(() => {
-    if (!isDirty && externallyChanged) {
+    if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
       setTitle(book.title);
       setDescription(book.description);
       setVisibility(currentVisibility);
@@ -250,8 +250,13 @@ function BookEditForm({
         description: nextDescription,
         visibility,
       });
-      await onSaved(result);
-      setStatus("史书信息已保存。");
+      try {
+        await onSaved(result);
+        setStatus("史书信息已保存。");
+      } catch (refreshError) {
+        setStatus(`史书信息已保存，但刷新当前视图失败。${getRequestErrorMessage(refreshError)}`);
+        setCanReload(true);
+      }
     } catch (error) {
       setRequestError(getRequestErrorMessage(error));
       setCanReload(isConflict(error));
@@ -448,7 +453,7 @@ function BranchEditForm({
   const staleDraft = isDirty && externallyChanged;
 
   useEffect(() => {
-    if (!isDirty && externallyChanged) {
+    if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
       setName(branch.name);
       setHypothesis(currentHypothesis);
       setSnapshot({
@@ -539,8 +544,13 @@ function BranchEditForm({
         name: nextName,
         hypothesis: nextHypothesis,
       });
-      await onSaved(result);
-      setStatus("分支信息已保存。");
+      try {
+        await onSaved(result);
+        setStatus("分支信息已保存。");
+      } catch (refreshError) {
+        setStatus(`分支信息已保存，但刷新当前视图失败。${getRequestErrorMessage(refreshError)}`);
+        setCanReload(true);
+      }
     } catch (error) {
       setRequestError(getRequestErrorMessage(error));
       setCanReload(isConflict(error));
@@ -937,7 +947,7 @@ function DeleteCard({
                 className="button button--danger"
                 type="button"
                 onClick={() => void removeBranch()}
-                disabled={deleting !== null}
+                disabled={deleting !== null || staleDeleteConfirm}
               >
                 {deleting === "branch" ? "正在删除…" : "确认删除分支"}
               </button>
