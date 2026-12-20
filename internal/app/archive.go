@@ -28,6 +28,9 @@ type BookArchive struct {
 }
 
 func (s *Service) ExportBook(ctx context.Context, bookID string) (BookArchive, error) {
+	if IsPublicRead(ctx) {
+		return BookArchive{}, ErrUnauthorized
+	}
 	if err := canonicalizeUUID("bookId", &bookID); err != nil {
 		return BookArchive{}, err
 	}

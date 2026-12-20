@@ -1,5 +1,6 @@
 import {
   createRemoteJWKSet,
+  errors,
   jwtVerify,
   type JWTVerifyGetKey,
   type JWTPayload,
@@ -37,7 +38,12 @@ export async function verifyMachineRequest(
     try {
       return await getKey(...args);
     } catch (error) {
-      keyFailure = true;
+      if (
+        !(error instanceof errors.JWKSNoMatchingKey) &&
+        !(error instanceof errors.JWKSMultipleMatchingKeys)
+      ) {
+        keyFailure = true;
+      }
       throw error;
     }
   };

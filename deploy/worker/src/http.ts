@@ -86,6 +86,9 @@ export const spaContentSecurityPolicy = [
   "object-src 'none'",
 ].join("; ");
 
+const strictTransportSecurityValue = "max-age=31536000; includeSubDomains";
+const hashedAssetPathPattern = /^\/assets\/[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$/i;
+
 export function sanitizeResponse(
   upstream: Response,
   currentUrl: URL,
@@ -120,12 +123,26 @@ export function sanitizeResponse(
     );
   }
 
-  for (const [name, value] of noStoreHeaders()) {
-    headers.set(name, value);
+  const contentType = headers.get("Content-Type")?.toLowerCase() ?? "";
+  const isHtml =
+    contentType.startsWith("text/html") || contentType.includes("text/html;");
+  const isImmutableAsset =
+    upstream.status === 200 &&
+    !isHtml &&
+    hashedAssetPathPattern.test(currentUrl.pathname);
+
+  if (isImmutableAsset) {
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.delete("Pragma");
+  } else {
+    for (const [name, value] of noStoreHeaders()) {
+      headers.set(name, value);
+    }
   }
   for (const cookie of sessionCookies) {
     headers.append("Set-Cookie", cookie);
   }
+  headers.set("Strict-Transport-Security", strictTransportSecurityValue);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");
@@ -133,8 +150,7 @@ export function sanitizeResponse(
     "Permissions-Policy",
     "camera=(), geolocation=(), microphone=()",
   );
-  const contentType = headers.get("Content-Type")?.toLowerCase() ?? "";
-  if (contentType.startsWith("text/html") || contentType.includes("text/html;")) {
+  if (isHtml) {
     headers.set("Content-Security-Policy", spaContentSecurityPolicy);
   }
   headers.set("X-Regyre-Worker-Version", version);
@@ -201,6 +217,7 @@ function noStoreHeaders(): Headers {
   const headers = new Headers();
   headers.set("Cache-Control", "no-store");
   headers.set("Pragma", "no-cache");
+  headers.set("Strict-Transport-Security", strictTransportSecurityValue);
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
   headers.set("Referrer-Policy", "no-referrer");

@@ -25,6 +25,15 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 		}
 		return checkOwner(r)
 	}
+	requireOwner := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if app.IsPublicRead(r.Context()) {
+				writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
+				return
+			}
+			next(w, r)
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := service.ListBooks(r.Context())
@@ -32,7 +41,7 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 			Books []app.Book `json:"books"`
 		}{Books: books}, err)
 	})
-	mux.HandleFunc("POST /api/books", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/books", requireOwner(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			Title       string `json:"title"`
 			Description string `json:"description"`
@@ -42,7 +51,7 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 		}
 		book, err := service.CreateBook(r.Context(), input.Title, input.Description)
 		writeResult(w, http.StatusCreated, book, err)
-	})
+	}))
 	mux.HandleFunc("GET /api/books/{book}", func(w http.ResponseWriter, r *http.Request) {
 		book, err := service.GetBook(r.Context(), r.PathValue("book"))
 		writeResult(w, http.StatusOK, book, err)
@@ -61,13 +70,13 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 		history, err := service.ReadBranch(r.Context(), r.PathValue("book"), r.PathValue("branch"))
 		writeResult(w, http.StatusOK, history, err)
 	})
-	mux.HandleFunc("PATCH /api/books/{book}", updateBook(service))
-	mux.HandleFunc("DELETE /api/books/{book}", deleteBook(service))
-	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}", updateBranch(service))
-	mux.HandleFunc("DELETE /api/books/{book}/branches/{branch}", deleteBranch(service))
-	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}/events/{event}", updateEvent(service))
-	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/events", appendEvents(service))
-	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/forks", forkBranch(service))
+	mux.HandleFunc("PATCH /api/books/{book}", requireOwner(updateBook(service)))
+	mux.HandleFunc("DELETE /api/books/{book}", requireOwner(deleteBook(service)))
+	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}", requireOwner(updateBranch(service)))
+	mux.HandleFunc("DELETE /api/books/{book}/branches/{branch}", requireOwner(deleteBranch(service)))
+	mux.HandleFunc("PATCH /api/books/{book}/branches/{branch}/events/{event}", requireOwner(updateEvent(service)))
+	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/events", requireOwner(appendEvents(service)))
+	mux.HandleFunc("POST /api/books/{book}/branches/{branch}/forks", requireOwner(forkBranch(service)))
 	mux.HandleFunc("GET /api/books/{book}/branches/{branch}/context", func(w http.ResponseWriter, r *http.Request) {
 		input, ok := parseContextInput(w, r)
 		if !ok {
@@ -76,13 +85,14 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 		result, err := service.ReadContext(r.Context(), r.PathValue("book"), r.PathValue("branch"), input)
 		writeResult(w, http.StatusOK, result, err)
 	})
-	mux.HandleFunc("GET /api/books/{book}/export", exportBook(service))
-	mux.HandleFunc("POST /api/books/import", importBook(service))
+	mux.HandleFunc("GET /api/books/{book}/export", requireOwner(exportBook(service)))
+	mux.HandleFunc("POST /api/books/import", requireOwner(importBook(service)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := 5 * time.Second
 		if r.URL.Path == "/api/books/import" || strings.HasSuffix(r.URL.Path, "/export") {
 			timeout = 60 * time.Second
 		}
+		setConnectionDeadlines(w, timeout)
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		r = r.WithContext(ctx)
@@ -94,7 +104,7 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 		}
 		if !isOwner {
 			r = r.WithContext(app.PublicRead(ctx))
-			if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasSuffix(r.URL.Path, "/export") {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "owner session required"})
 				return
 			}
@@ -237,6 +247,8 @@ func writeResult(w http.ResponseWriter, status int, result any, err error) {
 		writeJSON(w, status, result)
 	case errors.Is(err, app.ErrInvalid):
 		writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: err.Error()})
+	case errors.Is(err, app.ErrUnauthorized):
+		writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: err.Error()})
 	case errors.Is(err, app.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, errorBody{Code: "not_found", Error: "record not found"})
 	case errors.Is(err, app.ErrOutsideHistory):

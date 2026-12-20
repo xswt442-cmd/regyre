@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -20,10 +21,17 @@ const (
 	ownerSessionLifetime   = 30 * 24 * time.Hour
 
 	maxLoginFailures       = 5
+	maxGlobalLoginFailures = 15
 	loginFailureWindow     = 15 * time.Minute
 	loginBlockDuration     = 5 * time.Minute
 	maxLoginFailureEntries = 1024
 )
+
+var globalLoginBackoffs = [...]time.Duration{
+	1 * time.Minute,
+	5 * time.Minute,
+	15 * time.Minute,
+}
 
 func (g *Gateway) sessionHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -31,6 +39,7 @@ func (g *Gateway) sessionHandler() http.Handler {
 	mux.HandleFunc("GET /api/session", g.readSession)
 	mux.HandleFunc("DELETE /api/session", g.logout)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setConnectionDeadlines(w, 5*time.Second)
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		mux.ServeHTTP(w, r.WithContext(ctx))
@@ -241,18 +250,35 @@ func (g *Gateway) ownerSessionKey() [sha256.Size]byte {
 func (g *Gateway) loginBlocked(key string, now time.Time) (time.Duration, bool) {
 	g.loginMu.Lock()
 	defer g.loginMu.Unlock()
-	if g.loginFailures == nil {
-		return 0, false
+
+	var retryAfter time.Duration
+	blocked := false
+
+	if !g.globalLogin.blockedUntil.IsZero() {
+		if now.Before(g.globalLogin.blockedUntil) {
+			retryAfter = g.globalLogin.blockedUntil.Sub(now)
+			blocked = true
+		} else {
+			g.globalLogin.blockedUntil = time.Time{}
+			g.globalLogin.windowStart = time.Time{}
+			g.globalLogin.failures = 0
+		}
 	}
-	state, exists := g.loginFailures[key]
-	if !exists || state.blockedUntil.IsZero() {
-		return 0, false
+
+	if g.loginFailures != nil {
+		if state, exists := g.loginFailures[key]; exists && !state.blockedUntil.IsZero() {
+			if !now.Before(state.blockedUntil) {
+				delete(g.loginFailures, key)
+			} else {
+				remaining := state.blockedUntil.Sub(now)
+				if remaining > retryAfter {
+					retryAfter = remaining
+				}
+				blocked = true
+			}
+		}
 	}
-	if !now.Before(state.blockedUntil) {
-		delete(g.loginFailures, key)
-		return 0, false
-	}
-	return state.blockedUntil.Sub(now), true
+	return retryAfter, blocked
 }
 
 func (g *Gateway) recordLoginFailure(key string, now time.Time) {
@@ -290,25 +316,52 @@ func (g *Gateway) recordLoginFailure(key string, now time.Time) {
 		state.blockedUntil = now.Add(loginBlockDuration)
 	}
 	g.loginFailures[key] = state
+
+	if g.globalLogin.windowStart.IsZero() || now.Sub(g.globalLogin.windowStart) > loginFailureWindow {
+		g.globalLogin.windowStart = now
+		g.globalLogin.failures = 1
+	} else {
+		g.globalLogin.failures++
+	}
+	if g.globalLogin.failures >= maxGlobalLoginFailures {
+		backoffIdx := g.globalLogin.strikes
+		if backoffIdx >= len(globalLoginBackoffs) {
+			backoffIdx = len(globalLoginBackoffs) - 1
+		}
+		g.globalLogin.blockedUntil = now.Add(globalLoginBackoffs[backoffIdx])
+		g.globalLogin.strikes++
+		g.globalLogin.failures = 0
+		g.globalLogin.windowStart = time.Time{}
+	}
 }
 
 func (g *Gateway) clearLoginFailures(key string) {
 	g.loginMu.Lock()
 	defer g.loginMu.Unlock()
 	delete(g.loginFailures, key)
+	g.globalLogin = globalLoginState{}
 }
 
 func loginClientKey(r *http.Request) string {
-	if ip := trustedClientIP(r.Context()); ip != "" {
-		return ip
+	raw := trustedClientIP(r.Context())
+	if raw == "" {
+		if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
+			raw = host
+		} else {
+			raw = strings.TrimSpace(r.RemoteAddr)
+		}
 	}
-	if host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr)); err == nil && host != "" {
-		return host
+	if raw == "" {
+		return "default"
 	}
-	if trimmed := strings.TrimSpace(r.RemoteAddr); trimmed != "" {
-		return trimmed
+	if addr, err := netip.ParseAddr(raw); err == nil {
+		addr = addr.Unmap()
+		if addr.Is6() {
+			return netip.PrefixFrom(addr, 64).Masked().String()
+		}
+		return addr.String()
 	}
-	return "default"
+	return raw
 }
 
 func ownerSessionCookie(r *http.Request) (string, bool) {

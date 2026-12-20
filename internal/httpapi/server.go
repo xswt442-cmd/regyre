@@ -36,6 +36,8 @@ func Handler(
 		mux.Handle("/api/session", gateway.protect("owner", gateway.sessionHandler()))
 		mux.Handle("/api/", gateway.protect("owner", booksAPI(service, true, gateway.checkOwnerSession)))
 		mux.Handle("/mcp", gateway.protect("agent", mcpHandler))
+		// Origin /readyz requires gateway authentication (Host + secret + owner client header);
+		// the Cloudflare Worker enforces the owner session gate on external /readyz requests.
 		mux.Handle("GET /readyz", gateway.protect("owner", ready))
 		return gateway.protectBoundary(mux)
 	}
@@ -47,9 +49,23 @@ func Handler(
 	mux.Handle("/mcp", sameOrigin(mcpHandler))
 	mux.Handle("GET /readyz", ready)
 	if webFS != nil {
-		mux.Handle("GET /assets/", http.FileServer(http.FS(webFS)))
+		fileServer := http.FileServer(http.FS(webFS))
+		mux.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/") {
+				http.NotFound(w, r)
+				return
+			}
+			rel := strings.TrimPrefix(r.URL.Path, "/")
+			info, err := fs.Stat(webFS, rel)
+			if err != nil || info.IsDir() {
+				http.NotFound(w, r)
+				return
+			}
+			fileServer.ServeHTTP(w, r)
+		}))
 		index := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 			http.ServeFileFS(w, r, webFS, "index.html")
 		}
 		mux.HandleFunc("GET /{$}", index)
@@ -80,6 +96,13 @@ func writeJSON(w http.ResponseWriter, status int, data any) {
 	}
 }
 
+func setConnectionDeadlines(w http.ResponseWriter, timeout time.Duration) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(timeout)
+	_ = rc.SetReadDeadline(deadline)
+	_ = rc.SetWriteDeadline(deadline)
+}
+
 func localHostOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
@@ -91,6 +114,8 @@ func localHostOnly(next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
 }

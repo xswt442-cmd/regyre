@@ -14,6 +14,35 @@ export interface RuntimeConfig {
 
 export class ConfigurationError extends Error {}
 
+export interface BuildBindingValues {
+  ACCESS_TEAM_DOMAIN: string;
+  MACHINE_AUD: string;
+  CANONICAL_ORIGIN: string;
+  ORIGIN_BASE_URL: string;
+  VERSION: string;
+}
+
+export function validateBuildBindings(values: BuildBindingValues): BuildBindingValues {
+  const teamDomain = canonicalHttpsOrigin(values.ACCESS_TEAM_DOMAIN, "ACCESS_TEAM_DOMAIN");
+  const machineAudience = requiredValue(values.MACHINE_AUD, "MACHINE_AUD");
+  if (!isAccessAudience(machineAudience)) {
+    throw new ConfigurationError("MACHINE_AUD must be a lowercase hexadecimal Access AUD");
+  }
+  const canonicalOrigin = canonicalHttpsOrigin(values.CANONICAL_ORIGIN, "CANONICAL_ORIGIN");
+  const originBaseUrl = canonicalHttpsOrigin(values.ORIGIN_BASE_URL, "ORIGIN_BASE_URL");
+  if (canonicalOrigin === originBaseUrl) {
+    throw new ConfigurationError("CANONICAL_ORIGIN and ORIGIN_BASE_URL must be distinct");
+  }
+  const version = requiredValue(values.VERSION, "VERSION");
+  return {
+    ACCESS_TEAM_DOMAIN: teamDomain,
+    MACHINE_AUD: machineAudience,
+    CANONICAL_ORIGIN: canonicalOrigin,
+    ORIGIN_BASE_URL: originBaseUrl,
+    VERSION: version,
+  };
+}
+
 export function loadRuntimeConfig(env: Env): RuntimeConfig {
   const teamDomain = canonicalHttpsOrigin(env.ACCESS_TEAM_DOMAIN, "ACCESS_TEAM_DOMAIN");
   const machineAudience = requiredValue(env.MACHINE_AUD, "MACHINE_AUD");

@@ -1,5 +1,6 @@
 import {
   createLocalJWKSet,
+  errors as joseErrors,
   exportJWK,
   generateKeyPair,
   SignJWT,
@@ -13,6 +14,7 @@ import {
   it,
 } from "vitest";
 
+import { validateBuildBindings } from "../src/config.js";
 import { spaContentSecurityPolicy, spaCspScriptHash } from "../src/http.js";
 import { createWorker } from "../src/index.js";
 import type { Env } from "../src/types.js";
@@ -1063,5 +1065,114 @@ describe("P7.5 security hardening", () => {
     );
     expect(response.status).toBe(404);
     expect(harness.originRequests).toHaveLength(0);
+  });
+
+  it("returns 401 (not 503) when JWKS has no matching kid and 503 on key fetch failure", async () => {
+    const token = await signMachineToken();
+    const noMatchHarness = createHarness({
+      getKey: async () => {
+        throw new joseErrors.JWKSNoMatchingKey();
+      },
+    });
+    const noMatchResponse = await noMatchHarness.fetch(`${canonicalOrigin}/mcp`, {
+      method: "POST",
+      headers: {
+        "CF-Access-Jwt-Assertion": token,
+        Origin: canonicalOrigin,
+      },
+      body: "{}",
+    });
+    expect(noMatchResponse.status).toBe(401);
+    expect(await noMatchResponse.json()).toEqual({
+      error: "invalid_access_assertion",
+    });
+
+    const failureHarness = createHarness({
+      getKey: async () => {
+        throw new Error("jwks network error");
+      },
+    });
+    const failureResponse = await failureHarness.fetch(`${canonicalOrigin}/mcp`, {
+      method: "POST",
+      headers: {
+        "CF-Access-Jwt-Assertion": token,
+        Origin: canonicalOrigin,
+      },
+      body: "{}",
+    });
+    expect(failureResponse.status).toBe(503);
+    expect(await failureResponse.json()).toEqual({
+      error: "access_verification_unavailable",
+    });
+  });
+
+  it("returns 404 for unknown non-static paths and invalid /books/ subpaths without probing origin", async () => {
+    const bookUuid = "11111111-1111-4111-8111-111111111111";
+    for (const pathname of [
+      "/books/",
+      `/books/${bookUuid}/extra`,
+      "/unknown-route",
+      "/assets/",
+    ]) {
+      const harness = createHarness({
+        assetResponse: new Response("<html>not found shell</html>", {
+          headers: { "Content-Type": "text/html" },
+        }),
+      });
+      const response = await harness.fetch(`${canonicalOrigin}${pathname}`);
+      expect(response.status, pathname).toBe(404);
+      expect(harness.originRequests, pathname).toHaveLength(0);
+    }
+  });
+
+  it("caches content-hashed /assets/* responses immutably while keeping HTML and API no-store with HSTS", async () => {
+    const jsHarness = createHarness({
+      assetResponse: new Response("export {};", {
+        status: 200,
+        headers: { "Content-Type": "application/javascript; charset=utf-8" },
+      }),
+    });
+    const jsResponse = await jsHarness.fetch(
+      `${canonicalOrigin}/assets/index-Ab12Cd34.js`,
+    );
+    expect(jsResponse.status).toBe(200);
+    expect(jsResponse.headers.get("Cache-Control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(jsResponse.headers.get("Strict-Transport-Security")).toBe(
+      "max-age=31536000; includeSubDomains",
+    );
+
+    const htmlHarness = createHarness({
+      assetResponse: new Response("<html>home</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      }),
+    });
+    const htmlResponse = await htmlHarness.fetch(`${canonicalOrigin}/`);
+    expect(htmlResponse.headers.get("Cache-Control")).toBe("no-store");
+    expect(htmlResponse.headers.get("Strict-Transport-Security")).toBe(
+      "max-age=31536000; includeSubDomains",
+    );
+  });
+
+  it("validates Worker build bindings before deploy", () => {
+    const base = {
+      ACCESS_TEAM_DOMAIN: teamDomain,
+      MACHINE_AUD: machineAudience,
+      CANONICAL_ORIGIN: canonicalOrigin,
+      ORIGIN_BASE_URL: originBaseUrl,
+      VERSION: "0.0.3",
+    };
+    expect(validateBuildBindings(base).CANONICAL_ORIGIN).toBe(canonicalOrigin);
+    expect(() =>
+      validateBuildBindings({ ...base, MACHINE_AUD: "not-hex" }),
+    ).toThrow();
+    expect(() =>
+      validateBuildBindings({ ...base, CANONICAL_ORIGIN: "http://insecure.example.com" }),
+    ).toThrow();
+    expect(() =>
+      validateBuildBindings({ ...base, ORIGIN_BASE_URL: canonicalOrigin }),
+    ).toThrow();
   });
 });

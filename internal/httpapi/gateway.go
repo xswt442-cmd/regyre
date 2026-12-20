@@ -41,6 +41,13 @@ type loginAttemptState struct {
 	blockedUntil time.Time
 }
 
+type globalLoginState struct {
+	failures     int
+	strikes      int
+	windowStart  time.Time
+	blockedUntil time.Time
+}
+
 type Gateway struct {
 	PublicOrigin  string
 	OriginHost    string
@@ -52,6 +59,7 @@ type Gateway struct {
 	memEpoch      atomic.Int64
 	loginMu       sync.Mutex
 	loginFailures map[string]loginAttemptState
+	globalLogin   globalLoginState
 	now           func() time.Time
 }
 

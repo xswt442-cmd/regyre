@@ -243,12 +243,38 @@ function classifyRoute(pathname: string, method: string): Route {
   if (pathname === "/readyz") {
     return { kind: "proxy", identity: "owner", sessionGate: true };
   }
+  if (pathname === "/") {
+    return { kind: "assets" };
+  }
+  if (isStaticAssetPath(pathname)) {
+    return { kind: "assets" };
+  }
   const parsedBook = parseBookSegment(pathname);
-  return {
-    kind: "assets",
-    bookSegment: parsedBook.segment,
-    bookBlocked: parsedBook.blocked,
-  };
+  if (parsedBook.segment !== undefined || parsedBook.blocked === true) {
+    return {
+      kind: "assets",
+      bookSegment: parsedBook.segment,
+      bookBlocked: parsedBook.blocked,
+    };
+  }
+  return { kind: "assets", bookBlocked: true };
+}
+
+const staticRootFiles = new Set([
+  "/favicon.ico",
+  "/favicon.svg",
+  "/robots.txt",
+  "/apple-touch-icon.png",
+]);
+
+function isStaticAssetPath(pathname: string): boolean {
+  if (staticRootFiles.has(pathname)) {
+    return true;
+  }
+  if (pathname.startsWith("/assets/") && !pathname.endsWith("/")) {
+    return !pathname.includes("..");
+  }
+  return false;
 }
 
 function requiresOwnerSession(pathname: string, method: string): boolean {
@@ -285,11 +311,14 @@ function parseBookSegment(pathname: string): {
   segment?: string;
   blocked?: boolean;
 } {
+  if (!pathname.startsWith("/books/")) {
+    return {};
+  }
   const match = /^\/books\/([^/]+)(?:\/(?:graph|compare))?\/?$/.exec(
     pathname,
   );
   if (!match) {
-    return {};
+    return { blocked: true };
   }
   const segment = match[1];
   if (segment === undefined || !canonicalUuidPattern.test(segment)) {
