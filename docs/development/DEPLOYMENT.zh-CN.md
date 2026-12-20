@@ -29,11 +29,11 @@ regyre 有本地单二进制和私有托管两种部署形态。两种形态使�
 
 本地二进制内嵌 Web 产物。构建时先执行 `npm --prefix web run build`，再用 `CGO_ENABLED=0` 构建 Go 程序。启动日志会列出监听地址、MCP 地址和数据库位置。
 
-`regyre migrate` 执行迁移后退出。正常启动也会在监听前执行同一组迁移。
+`regyre migrate` 执行迁移后退出。正常启动也会在监听前执行同一组迁移。托管模式下运行 `regyre migrate` 只需提供 `REGYRE_MODE=hosted` 和 `DATABASE_URL`，无需 HTTP 监听或维护者认证变量。
 
 ## 本地容器
 
-`deploy/selfhost/compose.yaml` 启动应用与 PostgreSQL 17。镜像在 Node 和 Go 构建阶段生成内嵌前端的无 CGO 二进制，运行时使用非 root 用户。应用通过 Compose 网络连接 PostgreSQL，数据库不发布宿主机端口。
+`deploy/selfhost/compose.yaml` 启动应用与 PostgreSQL 17。镜像在 Node 和 Go 构建阶段生成内嵌前端的无 CGO 二进制，打包系统 CA 根证书（`/etc/ssl/certs/ca-certificates.crt`）以支持 TLS PostgreSQL 连接，并以非 root 用户运行。Compose 默认启用只读根文件系统（`read_only: true`）、`cap_drop: [ALL]`、`no-new-privileges:true` 及内置 `regyre healthcheck` 健康检查。应用通过 Compose 网络连接 PostgreSQL，数据库不发布宿主机端口。
 
 ```sh
 docker compose -f deploy/selfhost/compose.yaml up --build -d
@@ -133,13 +133,15 @@ Worker 只向 Go 转发会话 Cookie `__Host-regyre`，并保留 MCP 协议头�
 
 维护者点击“维护者登录”，向 `/api/session` 提交邮箱和密码。成功后得到 30 天有效期的安全 Cookie。登录后可见全部史书并恢复写入、修订、删除、导入、导出和交接功能。
 
-修改 `REGYRE_OWNER_EMAIL`、`REGYRE_OWNER_PASSWORD` 或 `REGYRE_GATEWAY_SECRET` 后重启 Go，旧会话全部失效。轮换单个 Agent 时只替换它在 Access 中的机器凭据。轮换回源密钥时同步更新 Worker 与 Go。
+修改 `REGYRE_OWNER_EMAIL`、`REGYRE_OWNER_PASSWORD` 或 `REGYRE_GATEWAY_SECRET` 后重启 Go，或通过有效会话调用 `DELETE /api/session` 轮换 `epoch`，旧会话均会失效。轮换单个 Agent 时只替换它在 Access 中的机器凭据。轮换回源密钥时同步更新 Worker 与 Go。
+
+建议在 Cloudflare WAF 中为 `POST /api/session` 配置边缘限流规则，与源站内置的单 IP 限流（IPv6 按 `/64` 前缀聚合）和全局滑动窗口退避配合使用。
 
 史书导入始终以 `private` 落库。维护者须在导入成功后单独打开“维护史书”并确认公开。MCP 工具不能代替这一步。
 
 ## 运维检查
 
-本地和托管服务都提供 `GET /readyz`。数据库可用时返回 `{"ready":true}`，检查失败时返回 `503` 和 `{"ready":false}`。托管模式的 `/readyz` 还需要维护者会话和受信网关头。
+本地和托管服务都提供 `GET /readyz`。数据库可用时返回 `{"ready":true}`，检查失败时返回 `503` 和 `{"ready":false}`。托管模式下，Worker 的 `/readyz` 要求有效维护者会话；Go 源站的 `/readyz` 仅校验受信网关头（`Host`、`X-Regyre-Gateway-Secret` 和 `X-Regyre-Client`）。容器健康检查直接执行 `regyre healthcheck`。
 
 SQLite 在每次迁移后执行外键和完整性检查。停止应用后备份数据库文件及其同目录中的 WAL 文件即可保留完整状态。PostgreSQL 使用常规数据库备份与恢复流程。
 

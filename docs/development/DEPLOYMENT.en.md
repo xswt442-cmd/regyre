@@ -29,11 +29,11 @@ The first start creates the database directory, runs migrations, and checks SQLi
 
 The local binary embeds the Web build. Build with `npm --prefix web run build`, then build Go with `CGO_ENABLED=0`. Startup logs report the listening address, MCP address, and database location.
 
-`regyre migrate` runs migrations and exits. Normal startup runs the same migrations before listening.
+`regyre migrate` runs migrations and exits. Normal startup runs the same migrations before listening. In hosted mode, `regyre migrate` requires only `REGYRE_MODE=hosted` and `DATABASE_URL`, with no HTTP listener or maintainer auth variables.
 
 ## Local container
 
-`deploy/selfhost/compose.yaml` starts the application and PostgreSQL 17. The image produces a CGO-free binary with embedded frontend assets in Node and Go build stages, then runs as a non-root user. The application reaches PostgreSQL over the Compose network, and the database publishes no host port.
+`deploy/selfhost/compose.yaml` starts the application and PostgreSQL 17. The image produces a CGO-free binary with embedded frontend assets in Node and Go build stages, copies system CA root certificates (`/etc/ssl/certs/ca-certificates.crt`) for TLS PostgreSQL connections, and runs as a non-root user. Compose enables a read-only root filesystem (`read_only: true`), `cap_drop: [ALL]`, `no-new-privileges:true`, and the built-in `regyre healthcheck` probe. The application reaches PostgreSQL over the Compose network, and the database publishes no host port.
 
 ```sh
 docker compose -f deploy/selfhost/compose.yaml up --build -d
@@ -133,13 +133,15 @@ Anonymous browsers reach the home page and public books without a login wall. Wh
 
 The maintainer selects “维护者登录” (Maintainer sign-in) and submits an email and password to `/api/session`. Success sets a 30-day secure cookie. After sign-in, every book is visible and writes, revisions, deletions, imports, exports, and handoffs are available.
 
-Changing `REGYRE_OWNER_EMAIL`, `REGYRE_OWNER_PASSWORD`, or `REGYRE_GATEWAY_SECRET` and restarting Go invalidates every existing session. To rotate one agent, replace only its Access machine credential. To rotate the origin secret, update the Worker and Go together.
+Changing `REGYRE_OWNER_EMAIL`, `REGYRE_OWNER_PASSWORD`, or `REGYRE_GATEWAY_SECRET` and restarting Go, or calling `DELETE /api/session` with a valid session to rotate `epoch`, invalidates every existing session. To rotate one agent, replace only its Access machine credential. To rotate the origin secret, update the Worker and Go together.
+
+Configure Cloudflare WAF edge rate limiting for `POST /api/session` alongside the origin's per-IP rate limit (aggregating IPv6 by `/64` prefix) and global sliding-window backoff.
 
 Every imported book is stored as `private`. After a successful import, the maintainer must open “维护史书” (Maintain book) and confirm publication separately. An MCP tool cannot replace this step.
 
 ## Operations
 
-Both local and hosted services expose `GET /readyz`. A reachable database returns `{"ready":true}`, and a failed check returns `503` with `{"ready":false}`. Hosted `/readyz` also requires a maintainer session and trusted gateway headers.
+Both local and hosted services expose `GET /readyz`. A reachable database returns `{"ready":true}`, and a failed check returns `503` with `{"ready":false}`. In hosted mode, Worker `/readyz` requires an authenticated maintainer session, whereas the Go origin `/readyz` verifies trusted gateway headers (`Host`, `X-Regyre-Gateway-Secret`, and `X-Regyre-Client`). Container health checks run `regyre healthcheck` directly.
 
 SQLite runs foreign-key and integrity checks after each migration. To back up SQLite, stop the application and preserve the database file and any WAL files in the same directory. PostgreSQL uses its normal backup and restore process.
 

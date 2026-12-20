@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.0.3]
+
+### 简体中文
+
+**优化**
+
+- 优化上下文分页与共享事件影响分支查询，减少大书读取与写入时的数据库开销。
+- 收紧 SQLite 并发与双存储约束校验，避免重复启动校验和跨分支引用不一致。
+- 关系图滚动时不再触发整图重绘，并在全部缩放级别保留泳道标签。
+
+**修复**
+
+- 规范化幂等追加请求参数，统一 HTTP 与 MCP 的导入可选字段，并补充批次与归档规模上限。
+- 托管模式下退出维护者会话会轮换服务端会话版本，使其他设备上的旧会话同步失效。
+- 会话过期返回 401 时保留当前编辑草稿，重新完成认证后可直接继续提交。
+- 强化边缘响应安全头、静态资源缓存策略、密钥扫描规则与只读容器健康检查。
+
+### English
+
+**Changed**
+
+- Reduced database work during context pagination and shared-event impact analysis for larger books.
+- Tightened SQLite concurrency handling and dual-store constraints while avoiding redundant startup checks.
+- Eliminated full graph re-renders on scroll and kept lane labels visible across all zoom levels.
+
+**Fixed**
+
+- Normalized idempotent append payloads, aligned optional HTTP and MCP import fields, and enforced batch and archive size limits.
+- Ending a maintainer session in hosted mode rotates the server session epoch, invalidating older sessions on other devices.
+- Preserved unsaved composer drafts when a request receives 401 so submission can resume after re-authenticating.
+- Hardened edge security headers, static asset caching, secret scanning rules, and read-only container health checks.
+
 ## [0.0.2] - 2026-12-13
 
 ### 简体中文

@@ -27,7 +27,7 @@
 
 托管模式下，向 `/api/session` 发送包含 `email` 和 `password` 的 JSON `POST`。成功返回 `204 No Content`，并设置有效期为 30 天的 `__Host-regyre` Cookie。Cookie 使用 `Path=/`、`Secure`、`HttpOnly` 和 `SameSite=Lax`，不设置 Domain。
 
-`GET /api/session` 在托管模式返回 `204` 或 `401`。`DELETE /api/session` 清除当前浏览器的 Cookie 并返回 `204`。登录和退出要求浏览器写入场景所需的同源 Origin。读取会话可以省略 Origin，提供时必须与公开 Origin 相同。
+`GET /api/session` 在托管模式返回 `204` 或 `401`。`DELETE /api/session` 在携带有效维护者会话时会轮换服务端会话 `epoch`（使同一维护者在其他设备或浏览器上的旧会话同时失效），并清除当前浏览器 Cookie 后返回 `204`。登录和退出要求浏览器写入场景所需的同源 Origin。读取会话可以省略 Origin，提供时必须与公开 Origin 相同。
 
 本地模式的 `GET /api/session` 返回 `200` 和以下对象。其他会话方法在本地模式没有登录用途。
 
@@ -50,7 +50,7 @@
 | `GET` | `/api/books/{book}/branches/{branch}` | 无 | `History` |
 | `GET` | `/api/books/{book}/branches/{branch}/context` | 查询参数 | `BranchContext` |
 | `POST` | `/api/books/{book}/branches/{branch}/events` | `AppendRequest` | `201 AppendResult` 或 `BatchResult` |
-| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `201 Branch` |
+| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput`（可选 `expectedRevision`） | `201 Branch` |
 | `PATCH` | `/api/books/{book}` | `BookEdit` | `MutationResult` |
 | `PATCH` | `/api/books/{book}/branches/{branch}` | `BranchEdit` | `MutationResult` |
 | `PATCH` | `/api/books/{book}/branches/{branch}/events/{event}` | `EventEdit` | `MutationResult` |
@@ -213,7 +213,7 @@ BookArchive {
 
 修改共享事件时，首次请求返回 `confirmationRequired: true`、当前 `revision` 和完整 `affectedBranches`，此时不写入。调用方核对后，将同一集合的分支 ID 作为 `confirmedBranchIds` 重提。集合变化时服务端再次返回确认结果。
 
-冲突响应包含当前修订版本和当前末尾。客户端应保留草稿，重新读取后再提交。相同操作 ID 和相同载荷的重试返回首次结果，相同操作 ID 搭配不同载荷返回 `409 conflict`。
+冲突响应包含当前修订版本和当前末尾；整书删除等涉及变更版本的冲突还会返回 `currentChangeVersion`。客户端应保留草稿，重新读取后再提交。相同操作 ID 和相同载荷（按规范化后比较）的重试返回首次结果，相同操作 ID 搭配不同载荷返回 `409 conflict`。
 
 基线分支不能设置假设或删除。子分支必须保留非空假设。存在子分支或其他依赖时不能删除父分支。删除史书会级联清理分支、事件、来源、因果边和操作记录。
 
@@ -233,7 +233,9 @@ BookArchive {
 
 来源 URL 可以省略。提供时必须使用带主机名的 `http` 或 `https` URL。标题、正文、来源标签、操作 ID 和因果解释去除首尾空白后不能为空。
 
-批次 `key` 在批次内唯一。因果来源使用快照中可见的 `eventId` 或本批更早的 `key`。`targetKey` 必须指向本批事件。应用拒绝跨书来源、快照外来源、自环、反向依赖和重复因果边。
+批次 `key` 在批次内唯一。单次批次最多包含 100 条事件和 500 条因果边，每条事件最多包含 50 条来源。因果来源使用快照中可见的 `eventId` 或本批更早的 `key`。`targetKey` 必须指向本批事件。应用拒绝跨书来源、快照外来源、自环、反向依赖和重复因果边。
+
+文本长度上限按 Unicode 字符数计算：标题、操作 ID、批次键、展示时间和来源标签最多 500，来源 URL 最多 2048，因果解释最多 4000，事件正文最多 200000。
 
 整批失败时全部回滚。成功结果包含稳定事件 ID、新末尾和实际写入的因果边。
 
@@ -257,7 +259,7 @@ BookArchive {
 
 `GET /api/books/{book}/export?format=json` 返回原始 `BookArchive`。`format=markdown` 返回 UTF-8 `text/markdown`。
 
-`POST /api/books/import` 接受原始 `BookArchive`。导入校验格式版本、字段、UUID、引用、唯一基线、前驱无环、因果无环、分支末尾和可见性。任一错误都会回滚整次导入。
+`POST /api/books/import` 接受原始 `BookArchive`。导入校验格式版本、字段、规模上限（最多 500 条分支、20000 条事件和 50000 条因果边）、UUID、引用、唯一基线、前驱无环、因果无环、分支末尾和可见性。HTTP 与 MCP 的导入输入已统一为可省略 `book.description` 与 `branches[].hypothesis`；接口响应仍返回完整字符串字段。任一错误都会回滚整次导入。
 
 导入会为书、分支和事件分配新 ID，并重映射全部引用。响应返回新书和相对阅读链接。归档中的 `visibility` 可以是 `private` 或 `public`，导入后的新书始终为 `private`。
 
@@ -278,6 +280,7 @@ HTTP 错误采用以下结构。
   "code": "conflict",
   "error": "branch head conflict",
   "currentRevision": 2,
+  "currentChangeVersion": 5,
   "currentHeadId": "uuid-or-null"
 }
 ```
@@ -308,7 +311,7 @@ MCP 返回绝对阅读链接。本地链接使用实际监听地址，托管链�
 | `list_books` | 无 | `{ books: Array<Book & { readerUrl }> }` |
 | `create_book` | `title`、可选 `description` | `{ book, readerUrl }` |
 | `list_branches` | `bookId` | `{ branches: Branch[] }` |
-| `fork_branch` | `bookId, parentBranchId, eventId, name, hypothesis` | `{ branch, readerUrl }` |
+| `fork_branch` | `bookId, parentBranchId, eventId, name, hypothesis, expectedRevision?` | `{ branch, readerUrl }` |
 | `read_context` | `bookId, branchId` 及分页参数 | `BranchContext & { readerUrl }` |
 | `append_events` | `bookId, branchId, operationId, expectedRevision, expectedHeadId, events, causality?` | `BatchResult & { readerUrl, eventUrls }` |
 | `update_book` | `bookId, title, description, expectedRevision` | `MutationResult` |
@@ -329,7 +332,7 @@ MCP 返回绝对阅读链接。本地链接使用实际监听地址，托管链�
 
 ## MCP 错误
 
-应用错误作为工具结果返回，并设置 `isError: true`。文本内容和结构化内容都包含 `{ code, error }`。冲突还包含 `currentRevision` 和 `currentHeadId`。
+应用错误作为工具结果返回，并设置 `isError: true`。文本内容和结构化内容都包含 `{ code, error }`。冲突还包含 `currentRevision`、`currentHeadId` 以及存在时的 `currentChangeVersion`。
 
 错误代码包括 `invalid`、`not_found`、`outside_history`、`conflict` 和 `unavailable`。工具参数结构校验失败也返回 `invalid`。
 

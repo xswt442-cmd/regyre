@@ -27,7 +27,7 @@ Business API requests use a 5-second timeout, and responses set `Cache-Control: 
 
 In hosted mode, send a JSON `POST` containing `email` and `password` to `/api/session`. Success returns `204 No Content` and sets a 30-day `__Host-regyre` cookie. The cookie uses `Path=/`, `Secure`, `HttpOnly`, and `SameSite=Lax`, with no Domain.
 
-`GET /api/session` returns `204` or `401` in hosted mode. `DELETE /api/session` clears the current browser cookie and returns `204`. Login and logout require the same-origin Origin used by browser writes. A session read may omit Origin, and a supplied Origin must equal the public Origin.
+`GET /api/session` returns `204` or `401` in hosted mode. When called with a valid maintainer session, `DELETE /api/session` rotates the server-side session `epoch` (invalidating existing sessions on other devices or browsers), clears the current browser cookie, and returns `204`. Login and logout require the same-origin Origin used by browser writes. A session read may omit Origin, and a supplied Origin must equal the public Origin.
 
 In local mode, `GET /api/session` returns `200` with the following object. Other session methods have no login purpose in local mode.
 
@@ -50,7 +50,7 @@ In local mode, `GET /api/session` returns `200` with the following object. Other
 | `GET` | `/api/books/{book}/branches/{branch}` | None | `History` |
 | `GET` | `/api/books/{book}/branches/{branch}/context` | Query parameters | `BranchContext` |
 | `POST` | `/api/books/{book}/branches/{branch}/events` | `AppendRequest` | `201 AppendResult` or `BatchResult` |
-| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` | `201 Branch` |
+| `POST` | `/api/books/{book}/branches/{branch}/forks` | `ForkInput` (optional `expectedRevision`) | `201 Branch` |
 | `PATCH` | `/api/books/{book}` | `BookEdit` | `MutationResult` |
 | `PATCH` | `/api/books/{book}/branches/{branch}` | `BranchEdit` | `MutationResult` |
 | `PATCH` | `/api/books/{book}/branches/{branch}/events/{event}` | `EventEdit` | `MutationResult` |
@@ -213,7 +213,7 @@ The book-wide `revision` starts at 1. Editing a book, branch, or event and delet
 
 When an edit affects a shared event, the first request returns `confirmationRequired: true`, the current `revision`, and the complete `affectedBranches` without writing. After review, repeat the request with the exact branch IDs in `confirmedBranchIds`. If the set changes, the server returns another confirmation result.
 
-A conflict response contains the current revision and head. The client should keep its draft and read again before submitting. The same operation ID with the same payload returns the first result. The same operation ID with a different payload returns `409 conflict`.
+A conflict response contains the current revision and head, plus `currentChangeVersion` when applicable (such as stale book deletion). The client should keep its draft and read again before submitting. The same operation ID with the same normalized payload returns the first result. The same operation ID with a different payload returns `409 conflict`.
 
 The baseline branch cannot have a hypothesis or be deleted. A child branch must keep a nonblank hypothesis. A branch with children or other dependencies cannot be deleted. Deleting a book cascades through branches, events, sources, causal edges, and operation records.
 
@@ -233,7 +233,9 @@ An append uses the `revision` and branch head returned by the same read. The app
 
 Source URLs are optional. A supplied URL must use `http` or `https` and include a hostname. Titles, bodies, source labels, operation IDs, and causal explanations cannot be blank after trimming surrounding whitespace.
 
-Batch `key` values are unique within the batch. A causal source uses a visible snapshot `eventId` or an earlier `key` in the same batch. `targetKey` must name a batch event. The application rejects cross-book sources, sources outside the snapshot, self-links, reverse dependencies, and duplicate causal links.
+Batch `key` values are unique within the batch. A batch accepts at most 100 events and 500 causal links, and each event accepts at most 50 sources. A causal source uses a visible snapshot `eventId` or an earlier `key` in the same batch. `targetKey` must name a batch event. The application rejects cross-book sources, sources outside the snapshot, self-links, reverse dependencies, and duplicate causal links.
+
+Text length limits are counted in Unicode characters: titles, operation IDs, batch keys, display times, and source labels allow up to 500, source URLs up to 2048, causal explanations up to 4000, and event bodies up to 200000.
 
 Any batch failure rolls back every write. A successful result contains stable event IDs, the new head, and the causal edges actually written.
 
@@ -257,7 +259,7 @@ Events return from root to head. `nextAfterEventId` is the next-page cursor and 
 
 `GET /api/books/{book}/export?format=json` returns the raw `BookArchive`. `format=markdown` returns UTF-8 `text/markdown`.
 
-`POST /api/books/import` accepts a raw `BookArchive`. Import validates the format version, fields, UUIDs, references, single baseline, acyclic predecessors, acyclic causality, branch heads, and visibility. Any error rolls back the entire import.
+`POST /api/books/import` accepts a raw `BookArchive`. Import validates the format version, fields, scale limits (at most 500 branches, 20000 events, and 50000 causal links), UUIDs, references, single baseline, acyclic predecessors, acyclic causality, branch heads, and visibility. Both HTTP and MCP import inputs treat `book.description` and `branches[].hypothesis` as optional, while API responses still include those string fields. Any error rolls back the entire import.
 
 Import assigns new book, branch, and event IDs and remaps every reference. The response returns the new book and a relative reader link. The archive `visibility` may be `private` or `public`, and the imported book is always `private`.
 
@@ -278,6 +280,7 @@ HTTP errors use the following structure.
   "code": "conflict",
   "error": "branch head conflict",
   "currentRevision": 2,
+  "currentChangeVersion": 5,
   "currentHeadId": "uuid-or-null"
 }
 ```
@@ -308,7 +311,7 @@ MCP returns absolute reader links. Local links use the actual listening address,
 | `list_books` | None | `{ books: Array<Book & { readerUrl }> }` |
 | `create_book` | `title`, optional `description` | `{ book, readerUrl }` |
 | `list_branches` | `bookId` | `{ branches: Branch[] }` |
-| `fork_branch` | `bookId, parentBranchId, eventId, name, hypothesis` | `{ branch, readerUrl }` |
+| `fork_branch` | `bookId, parentBranchId, eventId, name, hypothesis, expectedRevision?` | `{ branch, readerUrl }` |
 | `read_context` | `bookId, branchId`, and pagination parameters | `BranchContext & { readerUrl }` |
 | `append_events` | `bookId, branchId, operationId, expectedRevision, expectedHeadId, events, causality?` | `BatchResult & { readerUrl, eventUrls }` |
 | `update_book` | `bookId, title, description, expectedRevision` | `MutationResult` |
@@ -329,7 +332,7 @@ The `update_book` input schema has no `visibility` field. An agent can update th
 
 ## MCP errors
 
-Application errors are returned as tool results with `isError: true`. Both text and structured content contain `{ code, error }`. Conflicts also contain `currentRevision` and `currentHeadId`.
+Application errors are returned as tool results with `isError: true`. Both text and structured content contain `{ code, error }`. Conflicts also contain `currentRevision`, `currentHeadId`, and `currentChangeVersion` when present.
 
 Error codes are `invalid`, `not_found`, `outside_history`, `conflict`, and `unavailable`. Tool argument schema validation failures also return `invalid`.
 

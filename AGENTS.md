@@ -16,11 +16,11 @@ Use [domain-modeling](.agents/skills/domain-modeling/SKILL.md) when changing dom
 
 Start the application and its dedicated PostgreSQL instance using the [README](README.en.md).
 
-With GNU Make, use `make run`, `make migrate`, `make test`, `make race`, `make build` and `make docs`. Run `node scripts/scan-secrets.mjs` on tracked files and `node --test scripts/scan-secrets.test.mjs` for its unit tests. Use `go test -race -p 1 -count=1 ./...` on a native host with CGO and a C compiler. Run `npm --prefix web run lint` after installing the web dependencies.
+With GNU Make, use `make run`, `make migrate`, `make test`, `make race`, `make build` and `make docs`. `make web` installs `web/node_modules` only when `web/package-lock.json` is newer, then runs `lint`, `typecheck`, `test`, and `build`. Run `node scripts/scan-secrets.mjs` on tracked files and `node --test scripts/scan-secrets.test.mjs` for its unit tests. Use `go test -race -p 1 -count=1 ./...` on a native host with CGO and a C compiler. Run `npm --prefix web run lint` after installing the web dependencies.
 
 - Run `git diff --check` for tracked changes and `gofmt -l cmd internal` for Go formatting. The formatter should list no files.
 - Run `go vet ./...`, `go test -p 1 -count=1 ./...` and `go build -o bin/regyre ./cmd/regyre` for the backend. Set `REGYRE_TEST_DATABASE_URL` to a dedicated test database to include PostgreSQL integration tests, which migrate it and write test records.
-- Run `npm --prefix web ci`, `npm --prefix web run typecheck`, and `npm --prefix web run build` for the frontend before running Go vet/test/build (`web/embed.go` embeds `web/dist`).
+- Run `npm --prefix web ci`, `npm --prefix web run typecheck`, `npm --prefix web run test`, and `npm --prefix web run build` for the frontend before running Go vet/test/build (`web/embed.go` embeds `web/dist`).
 - Check documentation with `node .agents/skills/mydocs/scripts/lint-docs.mjs README.md README.en.md docs --strict` and `node .agents/skills/myshuohua/scripts/lint-shuohua.mjs README.md README.en.md CHANGELOG.md docs --strict`.
 
 For end-to-end verification, build the frontend and install Chromium with `npm --prefix web exec -- playwright install chromium`. With Compose running, create an empty test database and run the suite. This PowerShell example uses a separate database from the main application.
@@ -35,7 +35,7 @@ npm --prefix web run test:e2e
 
 Use a fresh database on each run. The suite builds and restarts Go on port 8083, calls Streamable HTTP MCP, and exercises the built application in Chromium. Set `REGYRE_BROWSER_CHANNEL=msedge` to use installed Microsoft Edge. Test artifacts are stored in `testplace/e2e-results/`.
 
-Set `REGYRE_E2E_HOSTED_DATABASE_URL` to a separate empty database for the hosted gateway suite. Run `npm --prefix web run test:e2e -- hosted.spec.mjs` for that suite or `npm --prefix web run test:e2e -- regyre.spec.mjs` for the local flow. To run both in one command, set both database variables.
+Set `REGYRE_E2E_HOSTED_DATABASE_URL` to a separate empty database for the hosted gateway suite. Run `npm --prefix web run test:e2e -- hosted.spec.mjs` for that suite or `npm --prefix web run test:e2e -- local-*.spec.mjs` for the local flows. To run both in one command, set both database variables.
 
 Run `npm --prefix deploy/worker ci`, `npm --prefix deploy/worker run typecheck` and `npm --prefix deploy/worker test`. After the web build, use the non-production bindings in [CI](.github/workflows/ci.yml) for `npm --prefix deploy/worker run build:worker`. Compare its static assets with `web/dist`.
 

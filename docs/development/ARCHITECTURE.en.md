@@ -58,7 +58,7 @@ Branch ancestry uses `parentBranchId` and `forkEventId`. Event order uses `prede
 
 After a child branch forks at parent event B, B is the child's initial head. The child inherits the chronicle from the root through B. Events appended to the parent after B do not enter the child.
 
-The reader follows predecessors from the head to the root and returns events in root-to-head order. A context read can pin a `snapshotHeadId` and paginate with `nextAfterEventId`. A head or event outside that snapshot cannot be used for an append.
+The reader follows predecessors from the head to the root and returns events in root-to-head order. A context read can pin a `snapshotHeadId` and paginate with `nextAfterEventId`. When `snapshotHeadId` matches the branch head, it skips the redundant visibility scan and fetches events, sources, and causality in batches. A head or event outside that snapshot cannot be used for an append.
 
 `activeHypotheses` lists, in branch creation order, hypotheses whose fork points are visible in the current snapshot. A hypothesis whose fork point is outside the snapshot does not apply.
 
@@ -66,7 +66,7 @@ The reader follows predecessors from the head to the root and returns events in 
 
 The book-wide revision starts at 1. Editing a book, branch, or event and deleting a branch advance the revision. Appending and forking do not, while `changeVersion` advances on every mutation (including appends and forks) so whole-book deletion rejects stale requests.
 
-Editing a shared event affects every visible history that contains it. The first edit returns the affected branches and requires confirmation of the exact set before writing. A changed set requires another confirmation.
+Editing a shared event affects every visible history that contains it, computed by a forward `UNION ALL` traversal over event predecessors. The first edit returns the affected branches and requires confirmation of the exact set before writing. A changed set requires another confirmation.
 
 An append transaction locks the book and branch, compares the expected revision and head, and writes events, sources, causal edges, the new head, and the operation result. The same operation ID with the same payload returns the first result. The same operation ID with a different payload returns a conflict.
 
@@ -98,7 +98,7 @@ JSON export uses `regyre.book.v1` and contains the book, topologically ordered b
 
 Markdown export produces a readable archive organized by book metadata, baseline events, child branches, explicit causality, and sources.
 
-SQLite supports the local single binary. PostgreSQL supports hosted mode and deployments that require an external database. Migrations run when the application starts. `regyre migrate` runs them without opening a listener.
+SQLite supports the local single binary. PostgreSQL supports hosted mode and deployments that require an external database. Migrations run when the application starts. `regyre migrate` runs them without opening a listener. The repository validates parity with Go dual-store tests, frontend Vitest unit tests, and Playwright end-to-end tests.
 
 ## Current limits
 
