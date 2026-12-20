@@ -115,123 +115,138 @@ export function createWorker(
       }
 
       if (route.kind === "assets") {
-        if (request.method !== "GET" && request.method !== "HEAD") {
-          logEvent(
-            requestLog(route.kind, 405, identity, config.version, "method_not_allowed"),
-          );
-          return jsonError(405, "method_not_allowed", config.version);
-        }
-
-        let assetStatus: 404 | undefined;
-        if (route.bookBlocked === true) {
-          assetStatus = 404;
-        } else if (route.bookSegment !== undefined) {
-          const access = await fetchBookAccess(
-            route.bookSegment,
-            config,
-            request.headers,
-            fetchOrigin,
-          );
-          if (access === "unavailable") {
-            logEvent(
-              requestLog(
-                route.kind,
-                502,
-                identity,
-                config.version,
-                "book_access_check_failed",
-              ),
-            );
-            return jsonError(502, "upstream_unavailable", config.version);
-          }
-          if (access === "not_found") {
-            assetStatus = 404;
-          }
-        }
-
-        try {
-          const asset = await config.assets.fetch(sanitizeAssetRequest(request));
-          const sanitized = sanitizeResponse(
-            asset,
-            url,
-            config.canonicalOrigin,
-            config.originBaseUrl,
-            config.version,
-          );
-          const contentType =
-            sanitized.headers.get("Content-Type")?.toLowerCase() ?? "";
-          const missingStaticAsset =
-            route.staticAsset === true &&
-            sanitized.status === 200 &&
-            contentType.includes("text/html");
-          const response = missingStaticAsset
-            ? jsonError(404, "not_found", config.version)
-            : assetStatus === undefined ||
-                sanitized.status === assetStatus ||
-                sanitized.status < 200 ||
-                sanitized.status >= 300
-              ? sanitized
-              : new Response(sanitized.body, {
-                  status: assetStatus,
-                  statusText: "Not Found",
-                  headers: sanitized.headers,
-                });
-          logEvent(
-            requestLog(route.kind, response.status, identity, config.version),
-          );
-          return response;
-        } catch {
-          logEvent(
-            requestLog(route.kind, 500, identity, config.version, "asset_error"),
-          );
-          return jsonError(500, "asset_unavailable", config.version);
-        }
+        return handleAssetRequest(request, url, route, config, identity, fetchOrigin);
       }
 
-      if (route.kind === "proxy" && route.sessionGate === true) {
+      return handleProxyRequest(request, route, config, identity, fetchOrigin);
+    },
+  };
+}
+
+async function handleAssetRequest(
+  request: Request,
+  url: URL,
+  route: Extract<Route, { kind: "assets" }>,
+  config: RuntimeConfig,
+  identity: AccessIdentity,
+  fetchOrigin: OriginFetcher,
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    logEvent(
+      requestLog(route.kind, 405, identity, config.version, "method_not_allowed"),
+    );
+    return jsonError(405, "method_not_allowed", config.version);
+  }
+
+  let assetStatus: 404 | undefined;
+  if (route.bookBlocked === true) {
+    assetStatus = 404;
+  } else if (route.bookSegment !== undefined) {
+    const access = await fetchBookAccess(
+      route.bookSegment,
+      config,
+      request.headers,
+      fetchOrigin,
+    );
+    if (access === "unavailable") {
+      logEvent(
+        requestLog(
+          route.kind,
+          502,
+          identity,
+          config.version,
+          "book_access_check_failed",
+        ),
+      );
+      return jsonError(502, "upstream_unavailable", config.version);
+    }
+    if (access === "not_found") {
+      assetStatus = 404;
+    }
+  }
+
+  try {
+    const asset = await config.assets.fetch(sanitizeAssetRequest(request));
+    const sanitized = sanitizeResponse(
+      asset,
+      url,
+      config.canonicalOrigin,
+      config.originBaseUrl,
+      config.version,
+    );
+    const contentType =
+      sanitized.headers.get("Content-Type")?.toLowerCase() ?? "";
+    const missingStaticAsset =
+      route.staticAsset === true &&
+      sanitized.status === 200 &&
+      contentType.includes("text/html");
+    const response = missingStaticAsset
+      ? jsonError(404, "not_found", config.version)
+      : assetStatus === undefined ||
+          sanitized.status === assetStatus ||
+          sanitized.status < 200 ||
+          sanitized.status >= 300
+        ? sanitized
+        : new Response(sanitized.body, {
+            status: assetStatus,
+            statusText: "Not Found",
+            headers: sanitized.headers,
+          });
+    logEvent(requestLog(route.kind, response.status, identity, config.version));
+    return response;
+  } catch {
+    logEvent(requestLog(route.kind, 500, identity, config.version, "asset_error"));
+    return jsonError(500, "asset_unavailable", config.version);
+  }
+}
+
+async function handleProxyRequest(
+  request: Request,
+  route: Extract<Route, { kind: "proxy" }>,
+  config: RuntimeConfig,
+  identity: AccessIdentity,
+  fetchOrigin: OriginFetcher,
+): Promise<Response> {
+  if (route.sessionGate === true) {
+    const session = await checkOwnerSession(request, config, fetchOrigin);
+    if (session === "required") {
+      logEvent(
+        requestLog(route.kind, 401, identity, config.version, "session_required"),
+      );
+      return jsonError(401, "session_required", config.version);
+    }
+    if (session === "unavailable") {
+      logEvent(
+        requestLog(route.kind, 502, identity, config.version, "session_check_failed"),
+      );
+      return jsonError(502, "session_check_failed", config.version);
+    }
+  }
+
+  const response = await proxyRequest(
+    request,
+    config,
+    route.identity,
+    fetchOrigin,
+    async (nextUrl, nextMethod) => {
+      const nextRoute = classifyRoute(nextUrl.pathname, nextMethod);
+      if (nextRoute.kind !== "proxy" || nextRoute.identity !== route.identity) {
+        return jsonError(502, "upstream_redirect_disallowed", config.version);
+      }
+      if (nextRoute.sessionGate === true) {
         const session = await checkOwnerSession(request, config, fetchOrigin);
         if (session === "required") {
-          logEvent(
-            requestLog(route.kind, 401, identity, config.version, "session_required"),
-          );
           return jsonError(401, "session_required", config.version);
         }
         if (session === "unavailable") {
-          logEvent(
-            requestLog(route.kind, 502, identity, config.version, "session_check_failed"),
-          );
           return jsonError(502, "session_check_failed", config.version);
         }
       }
-
-      const response = await proxyRequest(
-        request,
-        config,
-        route.identity,
-        fetchOrigin,
-        async (nextUrl, nextMethod) => {
-          const nextRoute = classifyRoute(nextUrl.pathname, nextMethod);
-          if (nextRoute.kind !== "proxy" || nextRoute.identity !== route.identity) {
-            return jsonError(502, "upstream_redirect_disallowed", config.version);
-          }
-          if (nextRoute.sessionGate === true) {
-            const session = await checkOwnerSession(request, config, fetchOrigin);
-            if (session === "required") {
-              return jsonError(401, "session_required", config.version);
-            }
-            if (session === "unavailable") {
-              return jsonError(502, "session_check_failed", config.version);
-            }
-          }
-          return null;
-        },
-      );
-      logEvent(
-        requestLog(route.kind, response.status, identity, config.version),
-      );
-      return response;
+      return null;
     },
-  };
+  );
+  logEvent(requestLog(route.kind, response.status, identity, config.version));
+  return response;
 }
 
 function classifyRoute(pathname: string, method: string): Route {

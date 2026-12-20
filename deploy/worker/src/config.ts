@@ -44,18 +44,7 @@ export function validateBuildBindings(values: BuildBindingValues): BuildBindingV
 }
 
 export function loadRuntimeConfig(env: Env): RuntimeConfig {
-  const teamDomain = canonicalHttpsOrigin(env.ACCESS_TEAM_DOMAIN, "ACCESS_TEAM_DOMAIN");
-  const machineAudience = requiredValue(env.MACHINE_AUD, "MACHINE_AUD");
-  if (!isAccessAudience(machineAudience)) {
-    throw new ConfigurationError("MACHINE_AUD must be a lowercase hexadecimal Access AUD");
-  }
-
-  const canonicalOrigin = canonicalHttpsOrigin(env.CANONICAL_ORIGIN, "CANONICAL_ORIGIN");
-  const originBaseUrl = canonicalHttpsOrigin(env.ORIGIN_BASE_URL, "ORIGIN_BASE_URL");
-  if (canonicalOrigin === originBaseUrl) {
-    throw new ConfigurationError("CANONICAL_ORIGIN and ORIGIN_BASE_URL must be distinct");
-  }
-
+  const bindings = validateBuildBindings(env);
   const gatewaySecret = requiredValue(env.GATEWAY_SECRET, "GATEWAY_SECRET");
   if (!/^[0-9a-f]{64}$/.test(gatewaySecret)) {
     throw new ConfigurationError("GATEWAY_SECRET must be 64 lowercase hexadecimal characters");
@@ -66,17 +55,17 @@ export function loadRuntimeConfig(env: Env): RuntimeConfig {
 
   return {
     assets: env.ASSETS,
-    teamDomain,
-    machineAudience,
-    canonicalOrigin,
-    originBaseUrl,
+    teamDomain: bindings.ACCESS_TEAM_DOMAIN,
+    machineAudience: bindings.MACHINE_AUD,
+    canonicalOrigin: bindings.CANONICAL_ORIGIN,
+    originBaseUrl: bindings.ORIGIN_BASE_URL,
     originAccessClientId: requiredValue(env.ORIGIN_ACCESS_CLIENT_ID, "ORIGIN_ACCESS_CLIENT_ID"),
     originAccessClientSecret: requiredValue(
       env.ORIGIN_ACCESS_CLIENT_SECRET,
       "ORIGIN_ACCESS_CLIENT_SECRET",
     ),
     gatewaySecret,
-    version: requiredValue(env.VERSION, "VERSION"),
+    version: bindings.VERSION,
   };
 }
 

@@ -332,7 +332,7 @@ async function callMCPAppend(session, arguments_) {
   return structuredToolResult(mcpResult(response, "MCP append_events"), "append_events");
 }
 
-async function verifyWorkflow() {
+async function verifyBookAndBranches() {
   const title = `regyre smoke ${Date.now()}`;
   const book = await jsonRequest("POST", "/api/books", {
     title,
@@ -448,6 +448,10 @@ async function verifyWorkflow() {
   );
   assert(deleted.revision > revised.revision, "branch deletion did not advance the book revision");
 
+  return { title, bookID, baselineID, forkID: fork.id, rootEventID, childHeadID };
+}
+
+async function verifyArchiveRoundTrip(bookID, title) {
   const exportedResponse = await request(
     "GET",
     `/api/books/${bookID}/export?format=json`,
@@ -475,15 +479,18 @@ async function verifyWorkflow() {
   assert(importedGraph.branches.length === 2, "imported graph lost a branch");
   assert(importedGraph.events.length === 3, "imported graph lost an event");
   assert(importedGraph.causality.length === 1, "imported graph lost a causal edge");
+  return imported.book.id;
+}
 
+async function verifyMCPHandoff(bookID, forkID, childHeadID) {
   const beforeMCP = await jsonRequest(
     "GET",
-    `/api/books/${bookID}/branches/${fork.id}`,
+    `/api/books/${bookID}/branches/${forkID}`,
   );
   const session = await initializeMCP();
   const mcpAppend = await callMCPAppend(session, {
     bookId: bookID,
-    branchId: fork.id,
+    branchId: forkID,
     operationId: "smoke-mcp-handoff",
     expectedRevision: beforeMCP.revision,
     expectedHeadId: childHeadID,
@@ -503,22 +510,31 @@ async function verifyWorkflow() {
 
   const afterMCP = await jsonRequest(
     "GET",
-    `/api/books/${bookID}/branches/${fork.id}`,
+    `/api/books/${bookID}/branches/${forkID}`,
   );
   assert(
     afterMCP.events.some((event) => event.title === "MCP handoff continuation"),
     "HTTP history does not show the MCP continuation",
   );
   assert(afterMCP.branch.headEventId === mcpAppend.headEventId, "MCP append did not advance the branch head");
-
   return {
-    bookID,
-    baselineID,
-    forkID: fork.id,
-    rootEventID,
     mcpEventID: mcpAppend.headEventId,
-    importedBookID: imported.book.id,
     readerPath: new URL(mcpAppend.readerUrl).pathname + new URL(mcpAppend.readerUrl).search,
+  };
+}
+
+async function verifyWorkflow() {
+  const state = await verifyBookAndBranches();
+  const importedBookID = await verifyArchiveRoundTrip(state.bookID, state.title);
+  const mcp = await verifyMCPHandoff(state.bookID, state.forkID, state.childHeadID);
+  return {
+    bookID: state.bookID,
+    baselineID: state.baselineID,
+    forkID: state.forkID,
+    rootEventID: state.rootEventID,
+    mcpEventID: mcp.mcpEventID,
+    importedBookID,
+    readerPath: mcp.readerPath,
   };
 }
 

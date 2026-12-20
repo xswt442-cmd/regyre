@@ -71,16 +71,23 @@ func (g *Gateway) currentTime() time.Time {
 	return time.Now()
 }
 
+func (g *Gateway) verifyGatewayBoundary(w http.ResponseWriter, r *http.Request) bool {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if !strings.EqualFold(r.Host, g.OriginHost) {
+		writeJSON(w, http.StatusForbidden, errorBody{Code: "forbidden", Error: "invalid Host"})
+		return false
+	}
+	secrets := r.Header.Values(gatewaySecretHeader)
+	if len(secrets) != 1 || subtle.ConstantTimeCompare([]byte(secrets[0]), []byte(g.Secret)) != 1 {
+		writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "gateway authentication required"})
+		return false
+	}
+	return true
+}
+
 func (g *Gateway) protectBoundary(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !strings.EqualFold(r.Host, g.OriginHost) {
-			writeJSON(w, http.StatusForbidden, errorBody{Code: "forbidden", Error: "invalid Host"})
-			return
-		}
-		secrets := r.Header.Values(gatewaySecretHeader)
-		if len(secrets) != 1 || subtle.ConstantTimeCompare([]byte(secrets[0]), []byte(g.Secret)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "gateway authentication required"})
+		if !g.verifyGatewayBoundary(w, r) {
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -89,14 +96,7 @@ func (g *Gateway) protectBoundary(next http.Handler) http.Handler {
 
 func (g *Gateway) protect(client string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !strings.EqualFold(r.Host, g.OriginHost) {
-			writeJSON(w, http.StatusForbidden, errorBody{Code: "forbidden", Error: "invalid Host"})
-			return
-		}
-		secrets := r.Header.Values(gatewaySecretHeader)
-		if len(secrets) != 1 || subtle.ConstantTimeCompare([]byte(secrets[0]), []byte(g.Secret)) != 1 {
-			writeJSON(w, http.StatusUnauthorized, errorBody{Code: "unauthorized", Error: "gateway authentication required"})
+		if !g.verifyGatewayBoundary(w, r) {
 			return
 		}
 		clients := r.Header.Values(gatewayClientHeader)

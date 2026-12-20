@@ -286,73 +286,17 @@ func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
 		return app.BookArchive{}, "book id, title, and baselineBranchId are required"
 	}
 
-	branches := make([]app.Branch, len(raw.Branches))
-	for i, b := range raw.Branches {
-		if b.ID == nil || b.BookID == nil || b.Name == nil || b.Baseline == nil {
-			return app.BookArchive{}, "branch id, bookId, name, and baseline are required"
-		}
-		headEventID, ok := decodeOptionalStringField(b.HeadEventID)
-		if !ok {
-			return app.BookArchive{}, "branch headEventId must be a string or null"
-		}
-		parentBranchID, ok := decodeOptionalStringField(b.ParentBranchID)
-		if !ok {
-			return app.BookArchive{}, "branch parentBranchId must be a string or null"
-		}
-		forkEventID, ok := decodeOptionalStringField(b.ForkEventID)
-		if !ok {
-			return app.BookArchive{}, "branch forkEventId must be a string or null"
-		}
-		branches[i] = app.Branch{
-			ID:             *b.ID,
-			BookID:         *b.BookID,
-			Name:           *b.Name,
-			HeadEventID:    headEventID,
-			Baseline:       *b.Baseline,
-			ParentBranchID: parentBranchID,
-			ForkEventID:    forkEventID,
-			Hypothesis:     b.Hypothesis,
-		}
+	branches, msg := decodeArchiveBranches(raw.Branches)
+	if msg != "" {
+		return app.BookArchive{}, msg
 	}
-
-	events := make([]app.Event, len(raw.Events))
-	for i, e := range raw.Events {
-		if e.ID == nil || e.BranchID == nil || e.Title == nil || e.Body == nil || e.Sources == nil || e.Kind == nil {
-			return app.BookArchive{}, "event id, branchId, title, body, sources, and kind are required"
-		}
-		predecessorID, ok := decodeOptionalStringField(e.PredecessorID)
-		if !ok {
-			return app.BookArchive{}, "event predecessorId must be a string or null"
-		}
-		sources := make([]app.Source, len(e.Sources))
-		for j, s := range e.Sources {
-			if s.Label == nil {
-				return app.BookArchive{}, "source label is required"
-			}
-			sources[j] = app.Source{Label: *s.Label, URL: s.URL}
-		}
-		events[i] = app.Event{
-			ID:            *e.ID,
-			BranchID:      *e.BranchID,
-			PredecessorID: predecessorID,
-			Title:         *e.Title,
-			Body:          *e.Body,
-			DisplayTime:   e.DisplayTime,
-			Sources:       sources,
-			Kind:          *e.Kind,
-		}
+	events, msg := decodeArchiveEvents(raw.Events)
+	if msg != "" {
+		return app.BookArchive{}, msg
 	}
-
-	edges := make([]app.CausalEdge, len(raw.CausalEdges))
-	for i, c := range raw.CausalEdges {
-		if c.SourceEventID == nil || c.TargetEventID == nil || c.Explanation == nil {
-			return app.BookArchive{}, "causalEdge sourceEventId, targetEventId, and explanation are required"
-		}
-		edges[i] = app.CausalEdge{
-			SourceEventID: *c.SourceEventID,
-			TargetEventID: *c.TargetEventID,
-			Explanation:   *c.Explanation,
-		}
+	edges, msg := decodeArchiveCausalEdges(raw.CausalEdges)
+	if msg != "" {
+		return app.BookArchive{}, msg
 	}
 
 	return app.BookArchive{
@@ -368,6 +312,109 @@ func validateArchiveRequest(raw archiveRequest) (app.BookArchive, string) {
 		Events:      events,
 		CausalEdges: edges,
 	}, ""
+}
+
+func decodeArchiveBranches(rawBranches []struct {
+	ID             *string         `json:"id"`
+	BookID         *string         `json:"bookId"`
+	Name           *string         `json:"name"`
+	HeadEventID    json.RawMessage `json:"headEventId"`
+	Baseline       *bool           `json:"baseline"`
+	ParentBranchID json.RawMessage `json:"parentBranchId"`
+	ForkEventID    json.RawMessage `json:"forkEventId"`
+	Hypothesis     string          `json:"hypothesis,omitempty"`
+}) ([]app.Branch, string) {
+	branches := make([]app.Branch, len(rawBranches))
+	for i, b := range rawBranches {
+		if b.ID == nil || b.BookID == nil || b.Name == nil || b.Baseline == nil {
+			return nil, "branch id, bookId, name, and baseline are required"
+		}
+		headEventID, ok := decodeOptionalStringField(b.HeadEventID)
+		if !ok {
+			return nil, "branch headEventId must be a string or null"
+		}
+		parentBranchID, ok := decodeOptionalStringField(b.ParentBranchID)
+		if !ok {
+			return nil, "branch parentBranchId must be a string or null"
+		}
+		forkEventID, ok := decodeOptionalStringField(b.ForkEventID)
+		if !ok {
+			return nil, "branch forkEventId must be a string or null"
+		}
+		branches[i] = app.Branch{
+			ID:             *b.ID,
+			BookID:         *b.BookID,
+			Name:           *b.Name,
+			HeadEventID:    headEventID,
+			Baseline:       *b.Baseline,
+			ParentBranchID: parentBranchID,
+			ForkEventID:    forkEventID,
+			Hypothesis:     b.Hypothesis,
+		}
+	}
+	return branches, ""
+}
+
+func decodeArchiveEvents(rawEvents []struct {
+	ID            *string         `json:"id"`
+	BranchID      *string         `json:"branchId"`
+	PredecessorID json.RawMessage `json:"predecessorId"`
+	Title         *string         `json:"title"`
+	Body          *string         `json:"body"`
+	DisplayTime   string          `json:"displayTime,omitempty"`
+	Sources       []struct {
+		Label *string `json:"label"`
+		URL   string  `json:"url,omitempty"`
+	} `json:"sources"`
+	Kind *string `json:"kind"`
+}) ([]app.Event, string) {
+	events := make([]app.Event, len(rawEvents))
+	for i, e := range rawEvents {
+		if e.ID == nil || e.BranchID == nil || e.Title == nil || e.Body == nil || e.Sources == nil || e.Kind == nil {
+			return nil, "event id, branchId, title, body, sources, and kind are required"
+		}
+		predecessorID, ok := decodeOptionalStringField(e.PredecessorID)
+		if !ok {
+			return nil, "event predecessorId must be a string or null"
+		}
+		sources := make([]app.Source, len(e.Sources))
+		for j, s := range e.Sources {
+			if s.Label == nil {
+				return nil, "source label is required"
+			}
+			sources[j] = app.Source{Label: *s.Label, URL: s.URL}
+		}
+		events[i] = app.Event{
+			ID:            *e.ID,
+			BranchID:      *e.BranchID,
+			PredecessorID: predecessorID,
+			Title:         *e.Title,
+			Body:          *e.Body,
+			DisplayTime:   e.DisplayTime,
+			Sources:       sources,
+			Kind:          *e.Kind,
+		}
+	}
+	return events, ""
+}
+
+func decodeArchiveCausalEdges(rawEdges []struct {
+	SourceEventID *string `json:"sourceEventId"`
+	TargetEventID *string `json:"targetEventId"`
+	Explanation   *string `json:"explanation"`
+}) ([]app.CausalEdge, string) {
+	edges := make([]app.CausalEdge, len(rawEdges))
+	for i, c := range rawEdges {
+		if c.SourceEventID == nil || c.TargetEventID == nil || c.Explanation == nil {
+			return nil, "causalEdge sourceEventId, targetEventId, and explanation are required"
+		}
+		edges[i] = app.CausalEdge{
+			SourceEventID: *c.SourceEventID,
+			TargetEventID: *c.TargetEventID,
+			Explanation:   *c.Explanation,
+		}
+	}
+	return edges, ""
 }
 
 func bookReaderURL(book app.Book) string {
