@@ -848,7 +848,7 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
   page,
   browserErrors,
 }, testInfo) => {
-  browserErrors.allowConsoleError(/status of 500/);
+  browserErrors.allowConsoleError(/status of (401|500)/);
   let server;
   let failSessionProbe = true;
 
@@ -890,9 +890,8 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
       page.getByRole("button", { name: "维护者登录", exact: true }),
     ).toBeVisible();
 
-    await mkdir(evidenceDirectory, { recursive: true });
     await writeFile(
-      join(evidenceDirectory, "p4-session-recovery.json"),
+      testInfo.outputPath("p4-session-recovery.json"),
       JSON.stringify({
         firstProbeStatus: 500,
         retryProbeStatus: 401,
@@ -1100,15 +1099,17 @@ test("Hosted 401 session expiration prompts re-login while preserving composer d
     });
     const book = created.book;
 
-    await page.goto(`${server.origin}/books/${book.id}`, {
-      waitUntil: "domcontentloaded",
-    });
+    await page.goto(server.origin, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "维护者登录", exact: true }).click();
     const loginDialog = page.getByRole("dialog");
     await loginDialog.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
     await loginDialog.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
     await loginDialog.getByRole("button", { name: "登录", exact: true }).click();
     await expect(loginDialog).toHaveCount(0);
+
+    await page.goto(`${server.origin}/books/${book.id}`, {
+      waitUntil: "domcontentloaded",
+    });
 
     const composer = page.locator(".composer");
     await expect(composer).toBeVisible();
@@ -1130,7 +1131,7 @@ test("Hosted 401 session expiration prompts re-login while preserving composer d
       }),
     });
     expect(secondLogin.status).toBe(204);
-    const cookieHeader = parseOwnerCookie(secondLogin.headers).header;
+    const cookieHeader = parseOwnerCookie(secondLogin);
     const logoutResponse = await server.gatewayRequest("/api/session", {
       method: "DELETE",
       headers: {

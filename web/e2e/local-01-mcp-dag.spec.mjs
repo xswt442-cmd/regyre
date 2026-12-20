@@ -10,6 +10,7 @@ import { callSuccess, connectMcp, resumeMcp, seedMcp } from "./mcp-flow.mjs";
 import { startRegyre } from "./server.mjs";
 
 test("P6 real MCP, persistence, DAG geometry, and recovery", async ({
+  context,
   page,
   request,
   browserErrors,

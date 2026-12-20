@@ -119,13 +119,13 @@ test("EventComposer supports batch events and clears invalid causal source on ta
 
     await composer.getByRole("button", { name: "添加同批事件", exact: true }).click();
 
-    const eventSections = composer.locator(".event-draft");
+    const eventSections = composer.locator(".batch-event");
     await expect(eventSections).toHaveCount(2);
 
     await eventSections.nth(0).getByLabel("事件标题", { exact: true }).fill("批内第一事件");
     await eventSections.nth(0).getByLabel("事件正文", { exact: true }).fill("第一事件正文。");
-    await eventSections.nth(1).getByLabel("事件标题", { exact: true }).fill("批内第二事件");
-    await eventSections.nth(1).getByLabel("事件正文", { exact: true }).fill("第二事件正文。");
+    await eventSections.nth(1).getByLabel("事件 2标题", { exact: true }).fill("批内第二事件");
+    await eventSections.nth(1).getByLabel("事件 2正文", { exact: true }).fill("第二事件正文。");
 
     await composer.getByRole("button", { name: "添加因果边", exact: true }).click();
     const targetSelect = composer.getByLabel("因果目标 1", { exact: true });

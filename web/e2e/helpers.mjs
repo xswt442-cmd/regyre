@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { callSuccess } from "./mcp-flow.mjs";
 
