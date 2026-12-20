@@ -407,6 +407,9 @@ func TestP2ArchiveHTTP(t *testing.T) {
 func TestP2HostedGatewayReadWriteProtection(t *testing.T) {
 	service, db := p2TestService(t)
 	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, "TRUNCATE TABLE books CASCADE"); err != nil {
+		t.Fatal(err)
+	}
 	book, err := service.CreateBook(ctx, "Gateway P2", "")
 	if err != nil {
 		t.Fatal(err)
