@@ -9,7 +9,7 @@ import {
   p5VisualMetrics,
   seedP2Book,
 } from "./helpers.mjs";
-import { connectMcp } from "./mcp-flow.mjs";
+import { callSuccess, connectMcp } from "./mcp-flow.mjs";
 import { startRegyre } from "./server.mjs";
 
 test("P5 three-axis appearance, anti-FOUC reload, and graph handoff drawer", async ({

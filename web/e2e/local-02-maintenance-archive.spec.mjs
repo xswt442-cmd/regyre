@@ -9,12 +9,13 @@ import {
   confirmationDialog,
   downloadText,
   fetchGraph,
+  graphGeometry,
   graphSignature,
   importArchive,
   openMaintenance,
   seedP2Book,
 } from "./helpers.mjs";
-import { connectMcp } from "./mcp-flow.mjs";
+import { callSuccess, connectMcp } from "./mcp-flow.mjs";
 import { startRegyre } from "./server.mjs";
 
 test("P2 real dual clients reject stale revisions and append after maintenance", async ({

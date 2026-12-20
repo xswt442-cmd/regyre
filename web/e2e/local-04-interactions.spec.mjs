@@ -68,7 +68,9 @@ test("ForkForm validates and creates a branch from an event in the browser", asy
       `${server.origin}/books/${book.id}?branch=${book.baselineBranchId}&event=${rootId}`,
       { waitUntil: "domcontentloaded" },
     );
-    await page.getByRole("button", { name: /从这里分叉|分叉/ }).first().click();
+    await page
+      .getByRole("button", { name: "从《初始分叉事件》分叉", exact: true })
+      .click();
 
     const forkForm = page.locator(".fork-form");
     await expect(forkForm).toBeVisible();
@@ -154,7 +156,7 @@ test("EventComposer supports batch events and clears invalid causal source on ta
       .getByLabel("因果说明 1", { exact: true })
       .fill("第一事件直接推动第二事件发生。");
 
-    await composer.getByRole("button", { name: "保存事件", exact: true }).click();
+    await composer.getByRole("button", { name: "保存批次", exact: true }).click();
     await expect(page.getByRole("heading", { name: "批内第一事件", exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "批内第二事件", exact: true })).toBeVisible();
 
@@ -315,8 +317,8 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
     const viewport = page.locator(".graph-viewport");
     await expect(viewport).toBeVisible();
 
-    const firstNode = page.locator("button[data-event-id]").first();
-    const firstId = await firstNode.getAttribute("data-event-id");
+    const firstId = appended.eventIds.e1;
+    const firstNode = page.locator(`button[data-event-id="${firstId}"]`);
     await firstNode.focus();
     await expect(firstNode).toBeFocused();
 
