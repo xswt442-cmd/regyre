@@ -167,23 +167,7 @@ func (s *Service) ReadContext(
 			}
 		}
 		if result.SnapshotHeadID != nil {
-			for i := range result.Lineage {
-				if result.Lineage[i].HeadEventID != nil {
-					if _, visible := visibleSet[*result.Lineage[i].HeadEventID]; !visible {
-						result.Lineage[i].HeadEventID = nil
-					}
-				}
-				if result.Lineage[i].ForkEventID != nil {
-					if _, visible := visibleSet[*result.Lineage[i].ForkEventID]; !visible {
-						result.Lineage[i].ForkEventID = nil
-					}
-				}
-			}
-			if result.Branch.ForkEventID != nil {
-				if _, visible := visibleSet[*result.Branch.ForkEventID]; !visible {
-					result.Branch.ForkEventID = nil
-				}
-			}
+			trimContextLineage(&result, visibleSet)
 		}
 
 		startIndex := 0
@@ -202,70 +186,105 @@ func (s *Service) ReadContext(
 		}
 
 		if result.SnapshotHeadID != nil {
-			endIndex := startIndex + input.Limit
-			if endIndex > len(orderedIDs) {
-				endIndex = len(orderedIDs)
-			}
-			var pageIDs []string
-			if startIndex < len(orderedIDs) {
-				pageIDs = orderedIDs[startIndex:endIndex]
-			}
-
-			fetchIDs := make([]string, 0, len(pageIDs)+1)
-			seenFetch := make(map[string]struct{}, len(pageIDs)+1)
-			for _, id := range pageIDs {
-				fetchIDs = append(fetchIDs, id)
-				seenFetch[id] = struct{}{}
-			}
-			if input.EventID != "" {
-				if _, ok := seenFetch[input.EventID]; !ok {
-					fetchIDs = append(fetchIDs, input.EventID)
-					seenFetch[input.EventID] = struct{}{}
-				}
-			}
-
-			if len(fetchIDs) > 0 {
-				loadedEvents, err := repo.LoadEventsByIDs(ctx, fetchIDs)
-				if err != nil {
-					return err
-				}
-				eventByID := make(map[string]Event, len(loadedEvents))
-				for _, event := range loadedEvents {
-					eventByID[event.ID] = event
-				}
-				for _, id := range pageIDs {
-					if event, ok := eventByID[id]; ok {
-						result.Events = append(result.Events, event)
-					}
-				}
-				if input.EventID != "" {
-					selected, ok := eventByID[input.EventID]
-					if !ok {
-						return ErrOutsideHistory
-					}
-					result.SelectedEvent = &selected
-				}
-			}
-
-			if endIndex < len(orderedIDs) && len(result.Events) > 0 {
-				nextAfterEventID := result.Events[len(result.Events)-1].ID
-				result.NextAfterEventID = &nextAfterEventID
-			}
-
-			if len(fetchIDs) > 0 {
-				edges, err := repo.LoadCausalEdgesByTargets(ctx, fetchIDs)
-				if err != nil {
-					return err
-				}
-				for _, edge := range edges {
-					if _, ok := visibleSet[edge.SourceEventID]; ok {
-						result.Causality = append(result.Causality, edge)
-					}
-				}
+			if err := loadContextPage(ctx, repo, input, orderedIDs, visibleSet, startIndex, &result); err != nil {
+				return err
 			}
 		}
 
 		return nil
 	})
 	return result, err
+}
+
+func trimContextLineage(result *BranchContext, visibleSet map[string]struct{}) {
+	for i := range result.Lineage {
+		if result.Lineage[i].HeadEventID != nil {
+			if _, visible := visibleSet[*result.Lineage[i].HeadEventID]; !visible {
+				result.Lineage[i].HeadEventID = nil
+			}
+		}
+		if result.Lineage[i].ForkEventID != nil {
+			if _, visible := visibleSet[*result.Lineage[i].ForkEventID]; !visible {
+				result.Lineage[i].ForkEventID = nil
+			}
+		}
+	}
+	if result.Branch.ForkEventID != nil {
+		if _, visible := visibleSet[*result.Branch.ForkEventID]; !visible {
+			result.Branch.ForkEventID = nil
+		}
+	}
+}
+
+func loadContextPage(
+	ctx context.Context,
+	repo ReadRepo,
+	input ContextInput,
+	orderedIDs []string,
+	visibleSet map[string]struct{},
+	startIndex int,
+	result *BranchContext,
+) error {
+	endIndex := startIndex + input.Limit
+	if endIndex > len(orderedIDs) {
+		endIndex = len(orderedIDs)
+	}
+	var pageIDs []string
+	if startIndex < len(orderedIDs) {
+		pageIDs = orderedIDs[startIndex:endIndex]
+	}
+
+	fetchIDs := make([]string, 0, len(pageIDs)+1)
+	seenFetch := make(map[string]struct{}, len(pageIDs)+1)
+	for _, id := range pageIDs {
+		fetchIDs = append(fetchIDs, id)
+		seenFetch[id] = struct{}{}
+	}
+	if input.EventID != "" {
+		if _, ok := seenFetch[input.EventID]; !ok {
+			fetchIDs = append(fetchIDs, input.EventID)
+			seenFetch[input.EventID] = struct{}{}
+		}
+	}
+
+	if len(fetchIDs) > 0 {
+		loadedEvents, err := repo.LoadEventsByIDs(ctx, fetchIDs)
+		if err != nil {
+			return err
+		}
+		eventByID := make(map[string]Event, len(loadedEvents))
+		for _, event := range loadedEvents {
+			eventByID[event.ID] = event
+		}
+		for _, id := range pageIDs {
+			if event, ok := eventByID[id]; ok {
+				result.Events = append(result.Events, event)
+			}
+		}
+		if input.EventID != "" {
+			selected, ok := eventByID[input.EventID]
+			if !ok {
+				return ErrOutsideHistory
+			}
+			result.SelectedEvent = &selected
+		}
+	}
+
+	if endIndex < len(orderedIDs) && len(result.Events) > 0 {
+		nextAfterEventID := result.Events[len(result.Events)-1].ID
+		result.NextAfterEventID = &nextAfterEventID
+	}
+
+	if len(fetchIDs) > 0 {
+		edges, err := repo.LoadCausalEdgesByTargets(ctx, fetchIDs)
+		if err != nil {
+			return err
+		}
+		for _, edge := range edges {
+			if _, ok := visibleSet[edge.SourceEventID]; ok {
+				result.Causality = append(result.Causality, edge)
+			}
+		}
+	}
+	return nil
 }

@@ -136,24 +136,9 @@ func (s *Service) UpdateBranch(
 	var revision int64
 	var updatedBranch Branch
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		versions, err := repo.LockBook(ctx, bookID)
+		_, branch, err := lockAndCheckBranch(ctx, repo, bookID, branchID, input.ExpectedRevision, expectedHeadID)
 		if err != nil {
 			return err
-		}
-		currentRev := versions.Revision
-		branch, err := repo.LockBranch(ctx, bookID, branchID)
-		if err != nil {
-			return err
-		}
-		if conflict := checkMutationVersion(currentRev, input.ExpectedRevision, branch.HeadEventID); conflict != nil {
-			return conflict
-		}
-		if !optionalStringsEqual(expectedHeadID, branch.HeadEventID) {
-			return &ConflictError{
-				CurrentRevision: currentRev,
-				CurrentHeadID:   branch.HeadEventID,
-				Message:         "branch head changed; read the branch again",
-			}
 		}
 		if branch.Baseline && input.Hypothesis != "" {
 			return fmt.Errorf("%w: the baseline branch cannot have a hypothesis", ErrInvalid)
@@ -207,24 +192,9 @@ func (s *Service) UpdateEvent(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var result MutationResult
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		versions, err := repo.LockBook(ctx, bookID)
+		revision, branch, err := lockAndCheckBranch(ctx, repo, bookID, branchID, input.ExpectedRevision, expectedHeadID)
 		if err != nil {
 			return err
-		}
-		revision := versions.Revision
-		branch, err := repo.LockBranch(ctx, bookID, branchID)
-		if err != nil {
-			return err
-		}
-		if conflict := checkMutationVersion(revision, input.ExpectedRevision, branch.HeadEventID); conflict != nil {
-			return conflict
-		}
-		if !optionalStringsEqual(expectedHeadID, branch.HeadEventID) {
-			return &ConflictError{
-				CurrentRevision: revision,
-				CurrentHeadID:   branch.HeadEventID,
-				Message:         "branch head changed; read the branch again",
-			}
 		}
 		if branch.HeadEventID == nil {
 			return fmt.Errorf("%w: event is not visible on the branch", ErrOutsideHistory)
@@ -287,24 +257,9 @@ func (s *Service) DeleteBranch(
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	var revision int64
 	err = s.store.WriteTx(ctx, func(repo WriteRepo) error {
-		versions, err := repo.LockBook(ctx, bookID)
+		currentRev, branch, err := lockAndCheckBranch(ctx, repo, bookID, branchID, input.ExpectedRevision, expectedHeadID)
 		if err != nil {
 			return err
-		}
-		currentRev := versions.Revision
-		branch, err := repo.LockBranch(ctx, bookID, branchID)
-		if err != nil {
-			return err
-		}
-		if conflict := checkMutationVersion(currentRev, input.ExpectedRevision, branch.HeadEventID); conflict != nil {
-			return conflict
-		}
-		if !optionalStringsEqual(expectedHeadID, branch.HeadEventID) {
-			return &ConflictError{
-				CurrentRevision: currentRev,
-				CurrentHeadID:   branch.HeadEventID,
-				Message:         "branch head changed; read the branch again",
-			}
 		}
 		if branch.Baseline {
 			return fmt.Errorf("%w: the baseline branch cannot be deleted", ErrInvalid)
@@ -394,6 +349,34 @@ func normalizeBranchIDSet(values []string) (map[string]struct{}, error) {
 		result[canonical] = struct{}{}
 	}
 	return result, nil
+}
+
+func lockAndCheckBranch(
+	ctx context.Context,
+	repo WriteRepo,
+	bookID, branchID string,
+	expectedRevision int64,
+	expectedHeadID *string,
+) (int64, Branch, error) {
+	versions, err := repo.LockBook(ctx, bookID)
+	if err != nil {
+		return 0, Branch{}, err
+	}
+	branch, err := repo.LockBranch(ctx, bookID, branchID)
+	if err != nil {
+		return 0, Branch{}, err
+	}
+	if conflict := checkMutationVersion(versions.Revision, expectedRevision, branch.HeadEventID); conflict != nil {
+		return 0, Branch{}, conflict
+	}
+	if !optionalStringsEqual(expectedHeadID, branch.HeadEventID) {
+		return 0, Branch{}, &ConflictError{
+			CurrentRevision: versions.Revision,
+			CurrentHeadID:   branch.HeadEventID,
+			Message:         "branch head changed; read the branch again",
+		}
+	}
+	return versions.Revision, branch, nil
 }
 
 func checkMutationVersion(

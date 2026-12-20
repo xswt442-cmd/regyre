@@ -65,6 +65,27 @@ func validateTextLength(field, value string, maxLen int) error {
 	return nil
 }
 
+func normalizeRequiredText(field, value string, maxLen int) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "", fmt.Errorf("%w: %s is required", ErrInvalid, field)
+	}
+	if err := validatePersistedText(field, value); err != nil {
+		return "", err
+	}
+	if err := validateTextLength(field, value, maxLen); err != nil {
+		return "", err
+	}
+	return value, nil
+}
+
+func validateOptionalText(field, value string, maxLen int) error {
+	if err := validatePersistedText(field, value); err != nil {
+		return err
+	}
+	return validateTextLength(field, value, maxLen)
+}
+
 func normalizeAppendInput(input AppendInput) (AppendInput, error) {
 	operationID, expectedHeadID, err := normalizeAppendOperation(input.OperationID, input.ExpectedHeadID)
 	if err != nil {
@@ -103,16 +124,11 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 	normalized.Events = make([]BatchEvent, len(input.Events))
 	keys := make(map[string]struct{}, len(input.Events))
 	for index, event := range input.Events {
-		event.Key = strings.TrimSpace(event.Key)
-		if event.Key == "" {
-			return BatchInput{}, fmt.Errorf("%w: event key is required", ErrInvalid)
-		}
-		if err := validatePersistedText("event key", event.Key); err != nil {
+		key, err := normalizeRequiredText("event key", event.Key, maxShortTextLen)
+		if err != nil {
 			return BatchInput{}, err
 		}
-		if err := validateTextLength("event key", event.Key, maxShortTextLen); err != nil {
-			return BatchInput{}, err
-		}
+		event.Key = key
 		if _, exists := keys[event.Key]; exists {
 			return BatchInput{}, fmt.Errorf("%w: duplicate event key %q", ErrInvalid, event.Key)
 		}
@@ -135,16 +151,11 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 		if err := validatePersistedText("causality targetKey", causal.TargetKey); err != nil {
 			return BatchInput{}, err
 		}
-		causal.Explanation = strings.TrimSpace(causal.Explanation)
-		if causal.Explanation == "" {
-			return BatchInput{}, fmt.Errorf("%w: causality explanation is required", ErrInvalid)
-		}
-		if err := validatePersistedText("causality explanation", causal.Explanation); err != nil {
+		explanation, err := normalizeRequiredText("causality explanation", causal.Explanation, maxMediumTextLen)
+		if err != nil {
 			return BatchInput{}, err
 		}
-		if err := validateTextLength("causality explanation", causal.Explanation, maxMediumTextLen); err != nil {
-			return BatchInput{}, err
-		}
+		causal.Explanation = explanation
 		causal.Source.EventID = strings.TrimSpace(causal.Source.EventID)
 		causal.Source.Key = strings.TrimSpace(causal.Source.Key)
 		switch {
@@ -168,14 +179,8 @@ func normalizeBatchInput(input BatchInput) (BatchInput, error) {
 }
 
 func normalizeAppendOperation(operationID string, expectedHeadID *string) (string, *string, error) {
-	operationID = strings.TrimSpace(operationID)
-	if operationID == "" {
-		return "", nil, fmt.Errorf("%w: operationId is required", ErrInvalid)
-	}
-	if err := validatePersistedText("operationId", operationID); err != nil {
-		return "", nil, err
-	}
-	if err := validateTextLength("operationId", operationID, maxShortTextLen); err != nil {
+	operationID, err := normalizeRequiredText("operationId", operationID, maxShortTextLen)
+	if err != nil {
 		return "", nil, err
 	}
 	if expectedHeadID != nil {
@@ -190,30 +195,19 @@ func normalizeAppendOperation(operationID string, expectedHeadID *string) (strin
 
 func normalizeEventInput(input EventInput) (EventInput, error) {
 	normalized := input
-	normalized.Title = strings.TrimSpace(input.Title)
-	if normalized.Title == "" {
-		return EventInput{}, fmt.Errorf("%w: event title is required", ErrInvalid)
-	}
-	if err := validatePersistedText("event title", normalized.Title); err != nil {
+	title, err := normalizeRequiredText("event title", input.Title, maxShortTextLen)
+	if err != nil {
 		return EventInput{}, err
 	}
-	if err := validateTextLength("event title", normalized.Title, maxShortTextLen); err != nil {
-		return EventInput{}, err
-	}
+	normalized.Title = title
 	if strings.TrimSpace(input.Body) == "" {
 		return EventInput{}, fmt.Errorf("%w: event body is required", ErrInvalid)
 	}
-	if err := validatePersistedText("event body", input.Body); err != nil {
-		return EventInput{}, err
-	}
-	if err := validateTextLength("event body", input.Body, maxEventBodyLen); err != nil {
+	if err := validateOptionalText("event body", input.Body, maxEventBodyLen); err != nil {
 		return EventInput{}, err
 	}
 	normalized.DisplayTime = strings.TrimSpace(input.DisplayTime)
-	if err := validatePersistedText("event displayTime", normalized.DisplayTime); err != nil {
-		return EventInput{}, err
-	}
-	if err := validateTextLength("event displayTime", normalized.DisplayTime, maxShortTextLen); err != nil {
+	if err := validateOptionalText("event displayTime", normalized.DisplayTime, maxShortTextLen); err != nil {
 		return EventInput{}, err
 	}
 	if len(input.Sources) > maxEventSources {
@@ -221,18 +215,13 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 	}
 	normalized.Sources = make([]Source, len(input.Sources))
 	for index, source := range input.Sources {
-		source.Label = strings.TrimSpace(source.Label)
+		label, err := normalizeRequiredText("source label", source.Label, maxShortTextLen)
+		if err != nil {
+			return EventInput{}, err
+		}
+		source.Label = label
 		source.URL = strings.TrimSpace(source.URL)
-		if source.Label == "" {
-			return EventInput{}, fmt.Errorf("%w: source label is required", ErrInvalid)
-		}
-		if err := validatePersistedText("source label", source.Label); err != nil {
-			return EventInput{}, err
-		}
-		if err := validateTextLength("source label", source.Label, maxShortTextLen); err != nil {
-			return EventInput{}, err
-		}
-		if err := validateTextLength("source URL", source.URL, maxURLLen); err != nil {
+		if err := validateOptionalText("source URL", source.URL, maxURLLen); err != nil {
 			return EventInput{}, err
 		}
 		if source.URL != "" {
@@ -240,9 +229,6 @@ func normalizeEventInput(input EventInput) (EventInput, error) {
 			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 				return EventInput{}, fmt.Errorf("%w: source URL must use http or https", ErrInvalid)
 			}
-		}
-		if err := validatePersistedText("source URL", source.URL); err != nil {
-			return EventInput{}, err
 		}
 		normalized.Sources[index] = source
 	}

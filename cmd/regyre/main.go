@@ -72,67 +72,11 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 
-	var db *sql.DB
-	var store app.Store
-	var pgStore *postgres.Store
-	var dbDesc string
-
-	sqliteOverride := strings.TrimSpace(*dbFlag)
-	dsn := os.Getenv("DATABASE_URL")
-	if config.Hosted && sqliteOverride != "" {
-		return errors.New("--db cannot be used in hosted mode")
+	db, store, pgStore, dbDesc, err := openAndMigrateStore(ctx, config, *dbFlag, *container)
+	if err != nil {
+		return err
 	}
-	if *container && (config.Hosted || sqliteOverride != "" || dsn == "") {
-		return errors.New("--container requires local mode and DATABASE_URL")
-	}
-	if sqliteOverride == "" && dsn != "" {
-		db, err = sql.Open("pgx", dsn)
-		if err != nil {
-			return errors.New("invalid DATABASE_URL")
-		}
-		defer db.Close()
-		db.SetMaxOpenConns(12)
-		db.SetMaxIdleConns(6)
-		db.SetConnMaxLifetime(30 * time.Minute)
-		db.SetConnMaxIdleTime(5 * time.Minute)
-		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = postgres.Migrate(migrationCtx, db)
-		cancel()
-		if err != nil {
-			return err
-		}
-		pgStore = postgres.NewStore(db)
-		store = pgStore
-		dbDesc = "PostgreSQL (DATABASE_URL)"
-	} else {
-		if config.Hosted {
-			return errors.New("DATABASE_URL is required in hosted mode")
-		}
-		sqlitePath := sqliteOverride
-		if sqlitePath == "" {
-			sqlitePath = strings.TrimSpace(os.Getenv("REGYRE_SQLITE_PATH"))
-		}
-		if sqlitePath == "" {
-			dir, err := os.UserConfigDir()
-			if err != nil {
-				return fmt.Errorf("locate user data directory; specify --db: %w", err)
-			}
-			sqlitePath = filepath.Join(dir, "regyre", "regyre.db")
-		}
-		db, err = sqlite.Open(sqlitePath)
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		err = sqlite.Migrate(migrationCtx, db)
-		cancel()
-		if err != nil {
-			return err
-		}
-		store = sqlite.NewStore(db)
-		dbDesc = sqlitePath
-	}
+	defer db.Close()
 
 	if migrateOnly {
 		return nil
@@ -163,39 +107,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	defer listener.Close()
 
-	service := app.New(store)
 	listenOrigin := "http://" + listener.Addr().String()
 	if *container {
 		listenOrigin = "http://" + loopbackOriginAddr(config.Addr)
 	}
-	origin := listenOrigin
-	var gateway *httpapi.Gateway
-	if config.Hosted {
-		origin = config.PublicOrigin
-		gateway = &httpapi.Gateway{
-			PublicOrigin:  origin,
-			OriginHost:    config.OriginHost,
-			Secret:        config.GatewaySecret,
-			OwnerEmail:    config.OwnerEmail,
-			OwnerPassword: config.OwnerPassword,
-			SessionStore:  pgStore,
-		}
-	}
-	toolServer := mcpapi.NewServerWithMode(service, origin, config.Hosted)
-	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return toolServer
-	}, &mcp.StreamableHTTPOptions{
-		JSONResponse:        true,
-		SessionTimeout:      15 * time.Minute,
-		MaxRequestBodyBytes: 64 << 20,
-		// The hosted gateway validates the exact origin Host before dispatching to MCP.
-		DisableLocalhostProtection: config.Hosted,
-	})
-	server := &http.Server{
-		Handler:           httpapi.Handler(service, store.Ping, webFS, toolHandler, gateway),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	server := buildHTTPServer(config, store, pgStore, webFS, listenOrigin)
 
 	log.Printf("regyre listening at %s", listenOrigin)
 	log.Printf("regyre mcp at %s/mcp", listenOrigin)
@@ -220,6 +136,105 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		return nil
+	}
+}
+
+func openAndMigrateStore(
+	ctx context.Context,
+	config serverConfig,
+	dbFlag string,
+	container bool,
+) (*sql.DB, app.Store, *postgres.Store, string, error) {
+	sqliteOverride := strings.TrimSpace(dbFlag)
+	dsn := os.Getenv("DATABASE_URL")
+	if config.Hosted && sqliteOverride != "" {
+		return nil, nil, nil, "", errors.New("--db cannot be used in hosted mode")
+	}
+	if container && (config.Hosted || sqliteOverride != "" || dsn == "") {
+		return nil, nil, nil, "", errors.New("--container requires local mode and DATABASE_URL")
+	}
+	if sqliteOverride == "" && dsn != "" {
+		db, err := sql.Open("pgx", dsn)
+		if err != nil {
+			return nil, nil, nil, "", errors.New("invalid DATABASE_URL")
+		}
+		db.SetMaxOpenConns(12)
+		db.SetMaxIdleConns(6)
+		db.SetConnMaxLifetime(30 * time.Minute)
+		db.SetConnMaxIdleTime(5 * time.Minute)
+		migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = postgres.Migrate(migrationCtx, db)
+		cancel()
+		if err != nil {
+			_ = db.Close()
+			return nil, nil, nil, "", err
+		}
+		pgStore := postgres.NewStore(db)
+		return db, pgStore, pgStore, "PostgreSQL (DATABASE_URL)", nil
+	}
+	if config.Hosted {
+		return nil, nil, nil, "", errors.New("DATABASE_URL is required in hosted mode")
+	}
+	sqlitePath := sqliteOverride
+	if sqlitePath == "" {
+		sqlitePath = strings.TrimSpace(os.Getenv("REGYRE_SQLITE_PATH"))
+	}
+	if sqlitePath == "" {
+		dir, err := os.UserConfigDir()
+		if err != nil {
+			return nil, nil, nil, "", fmt.Errorf("locate user data directory; specify --db: %w", err)
+		}
+		sqlitePath = filepath.Join(dir, "regyre", "regyre.db")
+	}
+	db, err := sqlite.Open(sqlitePath)
+	if err != nil {
+		return nil, nil, nil, "", err
+	}
+	migrationCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	err = sqlite.Migrate(migrationCtx, db)
+	cancel()
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, nil, "", err
+	}
+	return db, sqlite.NewStore(db), nil, sqlitePath, nil
+}
+
+func buildHTTPServer(
+	config serverConfig,
+	store app.Store,
+	pgStore *postgres.Store,
+	webFS fs.FS,
+	listenOrigin string,
+) *http.Server {
+	service := app.New(store)
+	origin := listenOrigin
+	var gateway *httpapi.Gateway
+	if config.Hosted {
+		origin = config.PublicOrigin
+		gateway = &httpapi.Gateway{
+			PublicOrigin:  origin,
+			OriginHost:    config.OriginHost,
+			Secret:        config.GatewaySecret,
+			OwnerEmail:    config.OwnerEmail,
+			OwnerPassword: config.OwnerPassword,
+			SessionStore:  pgStore,
+		}
+	}
+	toolServer := mcpapi.NewServerWithMode(service, origin, config.Hosted)
+	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return toolServer
+	}, &mcp.StreamableHTTPOptions{
+		JSONResponse:        true,
+		SessionTimeout:      15 * time.Minute,
+		MaxRequestBodyBytes: 64 << 20,
+		// The hosted gateway validates the exact origin Host before dispatching to MCP.
+		DisableLocalhostProtection: config.Hosted,
+	})
+	return &http.Server{
+		Handler:           httpapi.Handler(service, store.Ping, webFS, toolHandler, gateway),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 }
 
