@@ -18,6 +18,7 @@ import {
   type GraphLayout,
   type GraphLayoutNode,
 } from "../lib/graphLayout";
+import { findNextFocusNode } from "../lib/graphNavigation";
 import "../styles/graph-canvas.css";
 
 const MIN_ZOOM = 0.005;
@@ -529,43 +530,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         return;
       }
 
-      const originX = currentNode.x + currentNode.width / 2;
-      const originY = currentNode.y + currentNode.height / 2;
-      const direction =
-        key === "ArrowRight"
-          ? { x: 1, y: 0 }
-          : key === "ArrowLeft"
-            ? { x: -1, y: 0 }
-            : key === "ArrowDown"
-              ? { x: 0, y: 1 }
-              : { x: 0, y: -1 };
-      const candidates = layout.nodes
-        .filter((node) => node.event.id !== currentNode.event.id)
-        .map((node) => {
-          const deltaX =
-            node.x + node.width / 2 - originX;
-          const deltaY =
-            node.y + node.height / 2 - originY;
-          const primary =
-            deltaX * direction.x + deltaY * direction.y;
-          const secondary =
-            Math.abs(deltaX * direction.y) +
-            Math.abs(deltaY * direction.x);
-
-          return {
-            node,
-            primary,
-            secondary,
-          };
-        })
-        .filter((candidate) => candidate.primary > 1)
-        .sort(
-          (left, right) =>
-            left.primary + left.secondary * 1.8 -
-              (right.primary + right.secondary * 1.8) ||
-            left.node.event.id.localeCompare(right.node.event.id),
-        );
-      const nextNode = candidates[0]?.node;
+      const nextNode = findNextFocusNode(layout.nodes, currentNode, key);
 
       if (nextNode) {
         focusNode(nextNode.event.id);

@@ -5,9 +5,9 @@ import {
 } from "react";
 import AgentHandoff from "../components/AgentHandoff";
 import BookMaintenance from "../components/BookMaintenance";
-import EventEditForm from "../components/EventEditForm";
 import EventComposer from "../components/EventComposer";
-import ForkForm from "../components/ForkForm";
+import ReaderEventCard from "../components/ReaderEventCard";
+import ReaderHero from "../components/ReaderHero";
 import { comparisonPair } from "../lib/comparison";
 import {
   ApiError,
@@ -18,7 +18,6 @@ import {
   fetchBranches,
   forkBranch,
   getRequestErrorMessage,
-  safeHttpUrl,
   type AppendEventsInput,
   type AppendEventsResult,
   type BookDetail,
@@ -26,18 +25,12 @@ import {
   type BranchDetail,
   type ForkInput,
 } from "../lib/books";
-import {
-  branchLabel,
-  eventKindLabel as formatEventKindLabel,
-  eventTitle,
-} from "../lib/format";
+import { branchLabel } from "../lib/format";
 import {
   AppLink,
   bookPath,
   clearLastLocation,
-  comparePath,
   getLocationSnapshot,
-  graphPath,
   navigate,
   saveLastLocation,
   useDocumentTitle,
@@ -61,10 +54,6 @@ type BranchState =
   | { status: "loading" }
   | { status: "ready"; detail: BranchDetail }
   | { status: "error"; message: string };
-
-function eventKindLabel(kind: string, baselineBranch: boolean): string {
-  return formatEventKindLabel(kind, { baselineBranch });
-}
 
 function ReaderSkeleton() {
   return (
@@ -823,59 +812,21 @@ export default function ReaderPage({
 
   return (
     <main className="page page--reader" id="main-content">
-      <header className="reader-hero">
-        <div className="reader-hero__copy">
-          <h1 id="reader-title" ref={headingRef} tabIndex={-1}>
-            {bookTitle}
-          </h1>
-          <p>{description}</p>
-        </div>
-
-        {/* biome-ignore lint/a11y/useSemanticElements: flex controls group preserves layout */}
-        <div className="reader-controls" role="group" aria-label="阅读控制">
-          <div className="branch-control">
-            <label htmlFor="branch-select">分支</label>
-            <select
-              className="select"
-              id="branch-select"
-              name="branch"
-              value={currentBranch?.id ?? ""}
-              onChange={(event) => handleBranchChange(event.target.value)}
-            >
-              {branches.map((branch) => (
-                <option value={branch.id} key={branch.id}>
-                  {branchLabel(branch)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <AppLink
-            className="button button--secondary"
-            href={graphPath(bookId, currentBranch?.id, readyBranch ? selectedEventId : null)}
-          >
-            关系图
-          </AppLink>
-          <button
-            className="button button--secondary"
-            type="button"
-            onClick={() => copyEventLink(selectedEventId)}
-            disabled={!readyBranch}
-          >
-            复制当前页链接
-          </button>
-          {canWrite && (
-            <button
-              className="button button--secondary"
-              type="button"
-              onClick={() => setMaintenanceOpen((current) => !current)}
-              aria-expanded={maintenanceOpen}
-              aria-controls="book-maintenance-panel"
-            >
-              {maintenanceOpen ? "收起维护" : "维护史书"}
-            </button>
-          )}
-        </div>
-      </header>
+      <ReaderHero
+        bookId={bookId}
+        bookTitle={bookTitle}
+        description={description}
+        headingRef={headingRef}
+        branches={branches}
+        currentBranch={currentBranch ?? null}
+        readyBranch={Boolean(readyBranch)}
+        selectedEventId={selectedEventId}
+        canWrite={canWrite}
+        maintenanceOpen={maintenanceOpen}
+        onBranchChange={handleBranchChange}
+        onCopyLink={() => copyEventLink(selectedEventId)}
+        onToggleMaintenance={() => setMaintenanceOpen((current) => !current)}
+      />
 
       {notice && (
         <div className="notice" role="status">
@@ -1025,282 +976,51 @@ export default function ReaderPage({
           {readyBranch && readyBranch.events.length > 0 && (
             <ol className="event-list">
               {readyBranch.events.map((event) => {
-                const isSelected = event.id === selectedEventId;
-                const title = eventTitle(event);
-                const isSpeculation = event.kind === "speculation";
-                const forkFormId = `fork-${event.id}`;
-                const editFormId = `edit-${event.id}`;
-                const forkHypothesis =
-                  readyBranch.branch.forkEventId === event.id
-                    ? readyBranch.branch.hypothesis.trim()
-                    : "";
-                const compareBranches = comparisonPair(
-                  branches,
-                  event.id,
-                  readyBranch.branch.id,
-                );
                 const relatedCausality = readyBranch.causality.filter(
                   (edge) =>
                     edge.sourceEventId === event.id ||
                     edge.targetEventId === event.id,
                 );
-                const eventClasses = [
-                  "event-item",
-                  isSelected ? "event-item--selected" : "",
-                  isSpeculation
-                    ? "event-item--speculation"
-                    : "event-item--baseline",
-                ]
-                  .filter(Boolean)
-                  .join(" ");
+                const compareBranches = comparisonPair(
+                  branches,
+                  event.id,
+                  readyBranch.branch.id,
+                );
 
                 return (
-                  <li
-                    className={eventClasses}
-                    id={`event-${event.id}`}
+                  <ReaderEventCard
                     key={event.id}
-                  >
-                    <article>
-                      <header className="event-heading">
-                        <div className="event-heading__main">
-                          <p
-                            className={`event-kind ${
-                              isSpeculation
-                                ? "event-kind--speculation"
-                                : "event-kind--baseline"
-                            }`}
-                          >
-                            {eventKindLabel(
-                              event.kind,
-                              readyBranch.branch.baseline,
-                            )}
-                          </p>
-                          <h3>
-                            <AppLink
-                              className="event-title-link"
-                              scroll={false}
-                              href={bookPath(
-                                bookId,
-                                readyBranch.branch.id,
-                                event.id,
-                              )}
-                              aria-current={
-                                isSelected ? "location" : undefined
-                              }
-                            >
-                              {title}
-                            </AppLink>
-                          </h3>
-                        </div>
-                        {event.displayTime?.trim() && (
-                          <span className="event-time">
-                            {event.displayTime.trim()}
-                          </span>
-                        )}
-                      </header>
-
-                      <p className="event-body">{event.body}</p>
-
-                      {forkHypothesis && (
-                        <section
-                          className="event-hypothesis"
-                          aria-labelledby={`fork-hypothesis-${event.id}`}
-                        >
-                          <h4 id={`fork-hypothesis-${event.id}`}>分叉假设</h4>
-                          <p>{forkHypothesis}</p>
-                        </section>
-                      )}
-
-                      {relatedCausality.length > 0 && (
-                        <section
-                          className="event-causality"
-                          aria-label={`《${title}》的因果关系`}
-                        >
-                          <h4>因果关系</h4>
-                          <ul>
-                            {relatedCausality.map((edge) => {
-                              const source = eventById.get(
-                                edge.sourceEventId,
-                              );
-                              const target = eventById.get(
-                                edge.targetEventId,
-                              );
-
-                              return (
-                                <li
-                                  key={`${edge.sourceEventId}-${edge.targetEventId}-${edge.explanation}`}
-                                >
-                                  <p className="causal-path">
-                                    {source ? (
-                                      <AppLink
-                                        scroll={false}
-                                        href={bookPath(
-                                          bookId,
-                                          readyBranch.branch.id,
-                                          source.id,
-                                        )}
-                                      >
-                                        《{eventTitle(source)}》
-                                      </AppLink>
-                                    ) : (
-                                      <span>{edge.sourceEventId}</span>
-                                    )}
-                                    <span aria-hidden="true">→</span>
-                                    {target ? (
-                                      <AppLink
-                                        scroll={false}
-                                        href={bookPath(
-                                          bookId,
-                                          readyBranch.branch.id,
-                                          target.id,
-                                        )}
-                                      >
-                                        《{eventTitle(target)}》
-                                      </AppLink>
-                                    ) : (
-                                      <span>{edge.targetEventId}</span>
-                                    )}
-                                  </p>
-                                  <p>{edge.explanation}</p>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </section>
-                      )}
-
-                      <footer className="event-footer">
-                        <div>
-                          {event.sources.length > 0 ? (
-                            <ul
-                              className="source-list"
-                              aria-label={`《${title}》的资料来源`}
-                            >
-                              {event.sources.map((source, sourceIndex) => {
-                                const href = safeHttpUrl(source.url);
-                                const label =
-                                  source.label.trim() || "未命名来源";
-
-                                return (
-                                  <li
-                                    className="source-item"
-                                    key={`${event.id}-${sourceIndex}`}
-                                  >
-                                    <span>{label}</span>
-                                    {href && (
-                                      <a
-                                        className="source-link"
-                                        href={href}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                      >
-                                        打开来源
-                                      </a>
-                                    )}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          ) : (
-                            <p className="source-empty">未附来源</p>
-                          )}
-                        </div>
-                        <div className="event-actions">
-                          <button
-                            className="text-button"
-                            type="button"
-                            onClick={() => copyEventLink(event.id)}
-                            aria-label={`复制《${title}》链接`}
-                          >
-                            复制链接
-                          </button>
-                          {canWrite && (
-                            <button
-                              className="text-button"
-                              type="button"
-                              onClick={() => {
-                                setEditEventId((current) =>
-                                  current === event.id ? null : event.id,
-                                );
-                                setForkEventId(null);
-                              }}
-                              aria-label={`修订《${title}》`}
-                              aria-expanded={editEventId === event.id}
-                              aria-controls={
-                                editEventId === event.id
-                                  ? editFormId
-                                  : undefined
-                              }
-                            >
-                              修订事件
-                            </button>
-                          )}
-                          {canWrite && (
-                            <button
-                              className="text-button"
-                              type="button"
-                              onClick={() => {
-                                setForkEventId((current) =>
-                                  current === event.id ? null : event.id,
-                                );
-                                setEditEventId(null);
-                              }}
-                              aria-label={`从《${title}》分叉`}
-                              aria-expanded={forkEventId === event.id}
-                              aria-controls={
-                                forkEventId === event.id
-                                  ? forkFormId
-                                  : undefined
-                              }
-                            >
-                              从此事件分叉
-                            </button>
-                          )}
-                          {compareBranches && (
-                            <AppLink
-                              className="text-button"
-                              href={comparePath(
-                                bookId,
-                                event.id,
-                                compareBranches[0],
-                                compareBranches[1],
-                              )}
-                              aria-label={`比较《${title}》之后的两个分支`}
-                            >
-                              比较后续
-                            </AppLink>
-                          )}
-                        </div>
-                      </footer>
-
-                      {forkEventId === event.id && (
-                        <ForkForm
-                          bookId={bookId}
-                          parentBranchId={readyBranch.branch.id}
-                          event={event}
-                          formId={forkFormId}
-                          onFork={createBranch}
-                          onCancel={() => setForkEventId(null)}
-                        />
-                      )}
-                      {editEventId === event.id && (
-                        <EventEditForm
-                          key={event.id}
-                          formId={editFormId}
-                          bookId={bookId}
-                          branchId={readyBranch.branch.id}
-                          event={event}
-                          expectedRevision={readyBranch.revision}
-                          expectedHeadId={readyBranch.branch.headEventId}
-                          onUpdated={handleEventUpdated}
-                          onReload={async () => {
-                            await reloadCurrentReaderData();
-                          }}
-                          onCancel={() => setEditEventId(null)}
-                        />
-                      )}
-                    </article>
-                  </li>
+                    bookId={bookId}
+                    readyBranch={readyBranch}
+                    event={event}
+                    eventById={eventById}
+                    relatedCausality={relatedCausality}
+                    compareBranches={compareBranches}
+                    isSelected={event.id === selectedEventId}
+                    canWrite={canWrite}
+                    forkOpen={forkEventId === event.id}
+                    editOpen={editEventId === event.id}
+                    onCopyLink={copyEventLink}
+                    onToggleEdit={(eventId) => {
+                      setEditEventId((current) =>
+                        current === eventId ? null : eventId,
+                      );
+                      setForkEventId(null);
+                    }}
+                    onToggleFork={(eventId) => {
+                      setForkEventId((current) =>
+                        current === eventId ? null : eventId,
+                      );
+                      setEditEventId(null);
+                    }}
+                    onFork={createBranch}
+                    onCancelFork={() => setForkEventId(null)}
+                    onEventUpdated={handleEventUpdated}
+                    onReload={async () => {
+                      await reloadCurrentReaderData();
+                    }}
+                    onCancelEdit={() => setEditEventId(null)}
+                  />
                 );
               })}
             </ol>
