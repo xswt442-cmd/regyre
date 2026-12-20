@@ -390,10 +390,18 @@ export default function GraphPage({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeDetail();
+      if (event.key !== "Escape" || event.defaultPrevented) {
+        return;
       }
+      if (
+        (event.target instanceof Node &&
+          document.querySelector(".appearance-menu")?.contains(event.target)) ||
+        document.querySelector('[role="dialog"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      closeDetail();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => {

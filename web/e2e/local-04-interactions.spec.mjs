@@ -345,7 +345,7 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
       .toBe(firstId);
 
     // Zoom in so viewport overflows horizontally, then drag background.
-    const zoomIn = page.getByRole("button", { name: "放大关系图", exact: true });
+    const zoomIn = page.getByRole("button", { name: "放大", exact: true });
     for (let i = 0; i < 4; i += 1) {
       if (await zoomIn.isEnabled()) {
         await zoomIn.click();
