@@ -46,6 +46,7 @@ type globalLoginState struct {
 	strikes      int
 	windowStart  time.Time
 	blockedUntil time.Time
+	lastFailure  time.Time
 }
 
 type Gateway struct {

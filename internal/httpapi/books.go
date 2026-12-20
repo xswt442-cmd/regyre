@@ -115,9 +115,26 @@ func booksAPI(service *app.Service, hosted bool, checkOwner func(*http.Request) 
 
 func forkBranch(service *app.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var input app.ForkInput
-		if !decode(w, r, &input) {
+		var body struct {
+			Name             string `json:"name"`
+			Hypothesis       string `json:"hypothesis"`
+			EventID          string `json:"eventId"`
+			ExpectedRevision *int64 `json:"expectedRevision,omitempty"`
+		}
+		if !decode(w, r, &body) {
 			return
+		}
+		input := app.ForkInput{
+			Name:       body.Name,
+			Hypothesis: body.Hypothesis,
+			EventID:    body.EventID,
+		}
+		if body.ExpectedRevision != nil {
+			if *body.ExpectedRevision < 1 {
+				writeJSON(w, http.StatusBadRequest, errorBody{Code: "invalid", Error: "expectedRevision must be a positive integer"})
+				return
+			}
+			input.ExpectedRevision = *body.ExpectedRevision
 		}
 		branch, err := service.Fork(r.Context(), r.PathValue("book"), r.PathValue("branch"), input)
 		writeResult(w, http.StatusCreated, branch, err)

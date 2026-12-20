@@ -370,6 +370,7 @@ func TestContainerBindAddrAndMigrateHosted(t *testing.T) {
 		{"[::1]:8080", "[::]:8080", false},
 		{"[::]:9090", "[::]:9090", false},
 		{"127.0.0.1:0", "", true},
+		{"127.0.0.1:00", "", true},
 	}
 	for _, tc := range tests {
 		got, err := containerBindAddr(tc.in)

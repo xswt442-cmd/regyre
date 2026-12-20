@@ -22,6 +22,13 @@ func TestP2IdempotencyPublicReadAndSnapshotTrim(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer func() {
+				if cur, err := svc.GetBook(ctx, book.ID); err == nil {
+					_, _ = svc.DeleteBook(ctx, book.ID, app.DeleteInput{
+						Confirm: true, ExpectedRevision: cur.Revision, ExpectedChangeVersion: cur.ChangeVersion,
+					})
+				}
+			}()
 
 			// Private book must be hidden from PublicRead.
 			if _, err := svc.GetBook(app.PublicRead(ctx), book.ID); !errors.Is(err, app.ErrNotFound) {
@@ -137,11 +144,91 @@ func TestP2IdempotencyPublicReadAndSnapshotTrim(t *testing.T) {
 			if histCtx.Branch.ForkEventID != nil || histCtx.Branch.Hypothesis != "" {
 				t.Fatalf("expected child fork metadata trimmed at snapshot, got %+v", histCtx.Branch)
 			}
+			if len(histCtx.ActiveHypotheses) != 0 {
+				t.Fatalf("expected no active hypotheses before fork event, got %+v", histCtx.ActiveHypotheses)
+			}
 			for _, entry := range histCtx.Lineage {
 				if entry.ForkEventID != nil && *entry.ForkEventID != first.Event.ID {
 					t.Fatalf("future forkEventId leaked in lineage: %+v", entry)
 				}
 			}
+
+			// First page (omitting SnapshotHeadID) and second page (explicit SnapshotHeadID) must match Lineage trimming.
+			baseTail, err := svc.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
+				ExpectedRevision: rev,
+				OperationID:      "p2-base-future",
+				ExpectedHeadID:   &b1.HeadEventID,
+				Event:            app.EventInput{Title: "Future base", Body: "after fork"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page1, err := svc.ReadContext(app.PublicRead(ctx), book.ID, child.ID, app.ContextInput{Limit: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page1.SnapshotHeadID == nil || page1.NextAfterEventID == nil {
+				t.Fatalf("expected snapshot head and next cursor on page1, got %+v", page1)
+			}
+			page2, err := svc.ReadContext(app.PublicRead(ctx), book.ID, child.ID, app.ContextInput{
+				SnapshotHeadID:   page1.SnapshotHeadID,
+				AfterEventID:     *page1.NextAfterEventID,
+				ExpectedRevision: page1.Revision,
+				Limit:            10,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range page1.Lineage {
+				if page1.Lineage[i].HeadEventID != nil && *page1.Lineage[i].HeadEventID == baseTail.Event.ID {
+					t.Fatalf("page1 lineage leaked future parent headEventId: %+v", page1.Lineage[i])
+				}
+				if (page1.Lineage[i].HeadEventID == nil) != (page2.Lineage[i].HeadEventID == nil) {
+					t.Fatalf("page1 vs page2 lineage head mismatch: p1=%+v p2=%+v", page1.Lineage[i], page2.Lineage[i])
+				}
+			}
+
+			// Concurrent PublicRead vs UpdateBook(visibility) must never panic or return unexpected errors.
+			var visWG sync.WaitGroup
+			visErrCh := make(chan error, 4)
+			visStart := make(chan struct{})
+			for i := range 2 {
+				visWG.Add(2)
+				go func(idx int) {
+					defer visWG.Done()
+					<-visStart
+					_, err := svc.ReadContext(app.PublicRead(ctx), book.ID, child.ID, app.ContextInput{Limit: 10})
+					if err != nil && !errors.Is(err, app.ErrNotFound) && !errors.Is(err, app.ErrOutsideHistory) {
+						visErrCh <- fmt.Errorf("PublicRead %d: %w", idx, err)
+					}
+				}(i)
+				go func(idx int) {
+					defer visWG.Done()
+					<-visStart
+					targetVis := "private"
+					if idx%2 == 1 {
+						targetVis = "public"
+					}
+					var c *app.ConflictError
+					_, err := svc.UpdateBook(ctx, book.ID, app.BookEdit{
+						Title: book.Title, Description: book.Description, Visibility: targetVis, ExpectedRevision: rev,
+					})
+					if err != nil && !errors.As(err, &c) {
+						visErrCh <- fmt.Errorf("UpdateBook %d: %w", idx, err)
+					}
+				}(i)
+			}
+			close(visStart)
+			visWG.Wait()
+			close(visErrCh)
+			for err := range visErrCh {
+				t.Fatal(err)
+			}
+			curBook, err := svc.GetBook(ctx, book.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rev = curBook.Revision
 
 			// DeleteBook conflict must expose CurrentChangeVersion.
 			_, err = svc.DeleteBook(ctx, book.ID, app.DeleteInput{
@@ -153,41 +240,58 @@ func TestP2IdempotencyPublicReadAndSnapshotTrim(t *testing.T) {
 				t.Fatalf("expected CurrentChangeVersion > 1 on DeleteBook conflict, got %+v", conflict)
 			}
 
-			// Concurrent interleaving of Append, Fork, UpdateEvent, DeleteBranch, DeleteBook must never panic or return 5xx-like errors.
+			// Concurrent interleaving of Append, Fork, UpdateEvent, DeleteBranch, DeleteBook must only return expected domain errors.
 			var wg sync.WaitGroup
+			start := make(chan struct{})
+			errCh := make(chan error, 5)
 			for i := range 5 {
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
+					<-start
+					var opErr error
 					switch idx {
 					case 0:
-						_, _ = svc.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
+						_, opErr = svc.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
 							ExpectedRevision: rev,
 							OperationID:      fmt.Sprintf("race-app-%d", idx),
 							ExpectedHeadID:   &b1.HeadEventID,
 							Event:            app.EventInput{Title: "Race", Body: "Race"},
 						})
 					case 1:
-						_, _ = svc.Fork(ctx, book.ID, book.BaselineBranchID, app.ForkInput{
+						_, opErr = svc.Fork(ctx, book.ID, book.BaselineBranchID, app.ForkInput{
 							Name: "Race Fork", Hypothesis: "h", EventID: b1.HeadEventID, ExpectedRevision: rev,
 						})
 					case 2:
-						_, _ = svc.UpdateEvent(ctx, book.ID, book.BaselineBranchID, b1.Events[0].ID, app.EventEdit{
+						_, opErr = svc.UpdateEvent(ctx, book.ID, book.BaselineBranchID, b1.Events[0].ID, app.EventEdit{
 							ExpectedRevision: rev, ExpectedHeadID: &b1.HeadEventID,
 							Event: app.EventInput{Title: "Edited", Body: "Edited"},
 						})
 					case 3:
-						_, _ = svc.DeleteBranch(ctx, book.ID, child.ID, app.DeleteInput{
+						_, opErr = svc.DeleteBranch(ctx, book.ID, child.ID, app.DeleteInput{
 							Confirm: true, ExpectedRevision: rev, ExpectedHeadID: child.HeadEventID,
 						})
 					case 4:
-						_, _ = svc.DeleteBook(ctx, book.ID, app.DeleteInput{
+						_, opErr = svc.DeleteBook(ctx, book.ID, app.DeleteInput{
 							Confirm: true, ExpectedRevision: rev, ExpectedChangeVersion: conflict.CurrentChangeVersion,
 						})
 					}
+					if opErr != nil {
+						var c *app.ConflictError
+						if !errors.Is(opErr, app.ErrNotFound) &&
+							!errors.As(opErr, &c) &&
+							!errors.Is(opErr, app.ErrOutsideHistory) {
+							errCh <- fmt.Errorf("goroutine %d unexpected error: %w", idx, opErr)
+						}
+					}
 				}(i)
 			}
+			close(start)
 			wg.Wait()
+			close(errCh)
+			for err := range errCh {
+				t.Fatal(err)
+			}
 		})
 	}
 }

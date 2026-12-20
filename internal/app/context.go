@@ -166,7 +166,7 @@ func (s *Service) ReadContext(
 				result.Branch.Hypothesis = ""
 			}
 		}
-		if input.SnapshotHeadID != nil {
+		if result.SnapshotHeadID != nil {
 			for i := range result.Lineage {
 				if result.Lineage[i].HeadEventID != nil {
 					if _, visible := visibleSet[*result.Lineage[i].HeadEventID]; !visible {

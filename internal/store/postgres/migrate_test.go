@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io/fs"
 	"os"
 	"testing"
@@ -109,6 +110,48 @@ func TestPostgresMigrateUpDownAndConstraints(t *testing.T) {
 		VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', $1, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'Self', 'Body', 'baseline')
 	`, book.BaselineBranchID); err == nil {
 		t.Fatalf("expected events_predecessor_not_self_check failure")
+	}
+
+	// Direct repo.UpdateEvent with wrong bookID must return ErrNotFound without deleting event_sources.
+	otherBook, err := svc.CreateBook(ctx, "PG Other", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cur, err := svc.GetBook(ctx, otherBook.ID); err == nil {
+			_, _ = svc.DeleteBook(ctx, otherBook.ID, app.DeleteInput{
+				Confirm: true, ExpectedRevision: cur.Revision, ExpectedChangeVersion: cur.ChangeVersion,
+			})
+		}
+	}()
+	sourced, err := svc.Append(ctx, book.ID, book.BaselineBranchID, app.AppendInput{
+		ExpectedRevision: book.Revision,
+		OperationID:      "pg-src-op",
+		ExpectedHeadID:   &res.Event.ID,
+		Event: app.EventInput{
+			Title:   "Sourced",
+			Body:    "Body",
+			Sources: []app.Source{{Label: "Keep", URL: "https://example.test/keep"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.WriteTx(ctx, func(repo app.WriteRepo) error {
+		return repo.UpdateEvent(ctx, otherBook.ID, sourced.Event.ID, app.EventInput{
+			Title: "Wrong",
+			Body:  "Wrong",
+		})
+	})
+	if !errors.Is(err, app.ErrNotFound) {
+		t.Fatalf("PG repo.UpdateEvent wrong book = %v, want ErrNotFound", err)
+	}
+	var pgSrcCount int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM event_sources WHERE event_id = $1`, sourced.Event.ID).Scan(&pgSrcCount); err != nil {
+		t.Fatal(err)
+	}
+	if pgSrcCount != 1 {
+		t.Fatalf("PG event_sources count = %d, want 1", pgSrcCount)
 	}
 
 	// DeleteBook with forked branch must succeed without violating branches_lineage_hypothesis_check.

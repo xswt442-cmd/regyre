@@ -516,19 +516,51 @@ func TestP1DualStorePaginationAndImpactedBranches(t *testing.T) {
 				t.Fatalf("expected ErrNotFound for wrong book UpdateEvent, got %v", err)
 			}
 
-			// Concurrent Append + Fork + Read stress test.
+			// Mixed concurrent UpdateEvent + Append + Fork + ReadContext stress test.
 			var wg sync.WaitGroup
+			start := make(chan struct{})
 			errCh := make(chan error, 12)
 			for g := range 6 {
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
-					_, err := svc.ReadContext(ctx, publicBook.ID, publicBook.BaselineBranchID, app.ContextInput{Limit: 20})
-					if err != nil {
-						errCh <- fmt.Errorf("concurrent ReadContext %d: %w", idx, err)
+					<-start
+					var opErr error
+					switch idx {
+					case 0, 1:
+						_, opErr = svc.ReadContext(ctx, publicBook.ID, publicBook.BaselineBranchID, app.ContextInput{Limit: 20})
+					case 2:
+						_, opErr = svc.Append(ctx, publicBook.ID, publicBook.BaselineBranchID, app.AppendInput{
+							ExpectedRevision: rev,
+							OperationID:      "p1-mixed-append",
+							ExpectedHeadID:   &b2Res.HeadEventID,
+							Event:            app.EventInput{Title: "Mixed append", Body: "body"},
+						})
+					case 3:
+						_, opErr = svc.Fork(ctx, publicBook.ID, publicBook.BaselineBranchID, app.ForkInput{
+							EventID:          baseHist.Events[5].ID,
+							Name:             "Mixed fork",
+							Hypothesis:       "mixed concurrency",
+							ExpectedRevision: rev,
+						})
+					case 4:
+						_, opErr = svc.UpdateEvent(ctx, publicBook.ID, forkB.ID, bRes.Event.ID, app.EventEdit{
+							ExpectedRevision: rev,
+							ExpectedHeadID:   &bRes.HeadEventID,
+							Event:            app.EventInput{Title: "Mixed edit", Body: "body"},
+						})
+					case 5:
+						_, opErr = svc.ReadContext(ctx, publicBook.ID, forkB.ID, app.ContextInput{Limit: 10})
+					}
+					if opErr != nil {
+						var c *app.ConflictError
+						if !errors.As(opErr, &c) && !errors.Is(opErr, app.ErrOutsideHistory) {
+							errCh <- fmt.Errorf("concurrent op %d: %w", idx, opErr)
+						}
 					}
 				}(g)
 			}
+			close(start)
 			wg.Wait()
 			close(errCh)
 			for err := range errCh {

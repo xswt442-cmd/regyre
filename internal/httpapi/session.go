@@ -24,6 +24,7 @@ const (
 	maxGlobalLoginFailures = 15
 	loginFailureWindow     = 15 * time.Minute
 	loginBlockDuration     = 5 * time.Minute
+	globalStrikeDecay      = time.Hour
 	maxLoginFailureEntries = 1024
 )
 
@@ -317,6 +318,15 @@ func (g *Gateway) recordLoginFailure(key string, now time.Time) {
 	}
 	g.loginFailures[key] = state
 
+	if now.Before(g.globalLogin.blockedUntil) {
+		return
+	}
+	if !g.globalLogin.lastFailure.IsZero() && now.Sub(g.globalLogin.lastFailure) >= globalStrikeDecay {
+		g.globalLogin.strikes = 0
+		g.globalLogin.failures = 0
+		g.globalLogin.windowStart = time.Time{}
+	}
+	g.globalLogin.lastFailure = now
 	if g.globalLogin.windowStart.IsZero() || now.Sub(g.globalLogin.windowStart) > loginFailureWindow {
 		g.globalLogin.windowStart = now
 		g.globalLogin.failures = 1
@@ -329,7 +339,9 @@ func (g *Gateway) recordLoginFailure(key string, now time.Time) {
 			backoffIdx = len(globalLoginBackoffs) - 1
 		}
 		g.globalLogin.blockedUntil = now.Add(globalLoginBackoffs[backoffIdx])
-		g.globalLogin.strikes++
+		if g.globalLogin.strikes < len(globalLoginBackoffs) {
+			g.globalLogin.strikes++
+		}
 		g.globalLogin.failures = 0
 		g.globalLogin.windowStart = time.Time{}
 	}

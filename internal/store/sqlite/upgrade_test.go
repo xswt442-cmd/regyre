@@ -1,12 +1,10 @@
 package sqlite
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/pressly/goose/v3"
 	"github.com/xswt442-cmd/regyre/internal/app"
 )
 
@@ -18,15 +16,11 @@ func TestUpgradePrivateHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	migrations, err := fs.Sub(files, "migrations")
+	provider, err := newProvider(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = previous.UpTo(ctx, 1); err != nil {
+	if _, err = provider.UpTo(ctx, 1); err != nil {
 		t.Fatal(err)
 	}
 	const book = "30fb8c54-f71b-400d-bf8f-d2b5f25721af"

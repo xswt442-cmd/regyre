@@ -61,7 +61,11 @@ func loadMigrateConfig(container bool) (serverConfig, error) {
 
 func containerBindAddr(addr string) (string, error) {
 	host, port, err := net.SplitHostPort(addr)
-	if err != nil || port == "0" {
+	if err != nil {
+		return "", errors.New("--container requires a fixed port")
+	}
+	portNum, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || portNum == 0 {
 		return "", errors.New("--container requires a fixed port")
 	}
 	ip := net.ParseIP(host)
@@ -69,7 +73,7 @@ func containerBindAddr(addr string) (string, error) {
 	if ip != nil && ip.To4() == nil {
 		bindHost = "::"
 	}
-	return net.JoinHostPort(bindHost, port), nil
+	return net.JoinHostPort(bindHost, strconv.FormatUint(portNum, 10)), nil
 }
 
 func loadServerConfigWithFlags(container bool, addrOverride string) (serverConfig, error) {

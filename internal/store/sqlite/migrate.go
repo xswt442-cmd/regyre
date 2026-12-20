@@ -74,12 +74,21 @@ func Open(path string) (*sql.DB, error) {
 	return db, nil
 }
 
-func Migrate(ctx context.Context, db *sql.DB) error {
+func newProvider(db *sql.DB) (*goose.Provider, error) {
 	migrations, err := fs.Sub(files, "migrations")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrations)
+	return goose.NewProvider(
+		goose.DialectSQLite3,
+		db,
+		migrations,
+		goose.WithGoMigrations(migration00005()),
+	)
+}
+
+func Migrate(ctx context.Context, db *sql.DB) error {
+	provider, err := newProvider(db)
 	if err != nil {
 		return err
 	}
