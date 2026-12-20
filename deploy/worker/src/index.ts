@@ -180,18 +180,24 @@ async function handleAssetRequest(
       route.staticAsset === true &&
       sanitized.status === 200 &&
       contentType.includes("text/html");
-    const response = missingStaticAsset
-      ? jsonError(404, "not_found", config.version)
-      : assetStatus === undefined ||
-          sanitized.status === assetStatus ||
-          sanitized.status < 200 ||
-          sanitized.status >= 300
-        ? sanitized
-        : new Response(sanitized.body, {
-            status: assetStatus,
-            statusText: "Not Found",
-            headers: sanitized.headers,
-          });
+    let response: Response;
+    if (missingStaticAsset) {
+      await sanitized.body?.cancel();
+      response = jsonError(404, "not_found", config.version);
+    } else if (
+      assetStatus === undefined ||
+      sanitized.status === assetStatus ||
+      sanitized.status < 200 ||
+      sanitized.status >= 300
+    ) {
+      response = sanitized;
+    } else {
+      response = new Response(sanitized.body, {
+        status: assetStatus,
+        statusText: "Not Found",
+        headers: sanitized.headers,
+      });
+    }
     logEvent(requestLog(route.kind, response.status, identity, config.version));
     return response;
   } catch {

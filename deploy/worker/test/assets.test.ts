@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import { validateBuildBindings } from "../src/config.js";
 import { spaContentSecurityPolicy, spaCspScriptHash } from "../src/http.js";
 import indexHtml from "../../../web/index.html?raw";
+import { createWorker } from "../src/index.js";
 import {
+  baseEnv,
   canonicalOrigin,
   createHarness,
   machineAudience,
@@ -208,21 +210,48 @@ describe("static assets and edge security headers", () => {
     );
   });
 
-  it("returns 404 JSON instead of SPA HTML for missing static assets", async () => {
-    const harness = createHarness({
-      assetResponse: new Response("<html>spa fallback</html>", {
-        status: 200,
-        headers: { "Content-Type": "text/html; charset=utf-8" },
-      }),
+  it("returns 404 JSON and cancels the SPA fallback body for missing static assets", async () => {
+    let cancelled = false;
+    const originRequests: string[] = [];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("<html>spa fallback</html>"));
+      },
+      cancel() {
+        cancelled = true;
+      },
     });
-    const response = await harness.fetch(
-      `${canonicalOrigin}/assets/missing-chunk.js`,
+    const env = baseEnv();
+    env.ASSETS = {
+      async fetch() {
+        return new Response(body, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8" },
+        });
+      },
+      connect() {
+        throw new Error("connect is not used by these tests");
+      },
+    };
+    const worker = createWorker({
+      async fetchOrigin(request) {
+        originRequests.push(request.url);
+        return new Response("origin", { status: 200 });
+      },
+    });
+    const response = await worker.fetch!(
+      new Request(
+        `${canonicalOrigin}/assets/missing-chunk.js`,
+      ) as Request<unknown, IncomingRequestCfProperties<unknown>>,
+      env,
+      {} as ExecutionContext,
     );
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
     expect(await response.json()).toEqual({ error: "not_found" });
-    expect(harness.originRequests).toHaveLength(0);
+    expect(cancelled).toBe(true);
+    expect(originRequests).toHaveLength(0);
   });
 
   it("validates Worker build bindings before deploy", () => {

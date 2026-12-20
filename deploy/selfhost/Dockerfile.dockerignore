@@ -10,6 +10,7 @@
 !web/index.html
 !web/tsconfig.json
 !web/vite.config.ts
+!web/vitest.config.ts
 !web/embed.go
 !web/src/
 !web/src/**
