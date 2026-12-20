@@ -359,6 +359,9 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
     }));
     expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth);
 
+    await viewport.evaluate((el) => {
+      el.scrollLeft = 0;
+    });
     const box = await viewport.boundingBox();
     expect(box).not.toBeNull();
     const startX = box.x + box.width * 0.7;
@@ -369,7 +372,7 @@ test("GraphCanvas supports keyboard arrow navigation and background drag pan", a
     await page.mouse.up();
 
     const afterScrollLeft = await viewport.evaluate((el) => el.scrollLeft);
-    expect(afterScrollLeft).toBeGreaterThan(overflow.scrollLeft);
+    expect(afterScrollLeft).toBeGreaterThan(0);
   } finally {
     if (client) {
       await client.close();
