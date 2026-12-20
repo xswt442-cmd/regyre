@@ -1,18 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-
+import { writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.mjs";
 
 import { startHostedRegyre } from "./server.mjs";
 
-const evidenceDirectory = fileURLToPath(
-  new URL("../../testplace/v0.0.2/p5/", import.meta.url),
-);
 const viewportMatrix = [
   { id: "desktop", width: 1440, height: 900 },
   { id: "narrow", width: 390, height: 844 },
@@ -27,8 +21,7 @@ async function prepareForScreenshot(page) {
   });
 }
 
-async function captureViewportMatrix(page, name, beforeCapture) {
-  await mkdir(evidenceDirectory, { recursive: true });
+async function captureViewportMatrix(page, testInfo, name, beforeCapture) {
   const measurements = [];
 
   for (const viewport of viewportMatrix) {
@@ -49,7 +42,7 @@ async function captureViewportMatrix(page, name, beforeCapture) {
     ).toBeLessThanOrEqual(1);
     const filename = `${name}-${viewport.id}.png`;
     await page.screenshot({
-      path: join(evidenceDirectory, filename),
+      path: testInfo.outputPath(filename),
       animations: "disabled",
     });
     measurements.push({ viewport: viewport.id, overflow });
@@ -581,7 +574,9 @@ test("P7 hosted gateway, owner session, browser writes, and MCP links", async ({
 test("P4 hosted anonymous empty home, public-only read, private 404, and owner login", async ({
   page,
   request,
-}) => {
+  browserErrors,
+}, testInfo) => {
+  browserErrors.allowConsoleError(/status of (401|404)/);
   let server;
   let client;
   const matrix = {};
@@ -604,6 +599,7 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await expect(page.locator(".state-panel--empty p")).toHaveCount(0);
     matrix.emptyHome = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-anonymous-empty-home",
     );
 
@@ -692,6 +688,7 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await expect(page.getByText("P4 私密史书")).toHaveCount(0);
     matrix.publicShelf = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-anonymous-public-shelf",
     );
 
@@ -705,6 +702,7 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await expect(page.getByRole("button", { name: "保存事件", exact: true })).toHaveCount(0);
     matrix.publicReader = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-anonymous-public-reader",
     );
 
@@ -716,6 +714,7 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     ).toHaveCount(0);
     matrix.publicGraph = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-anonymous-public-graph",
       async (browserPage) => {
         await browserPage.getByRole("button", {
@@ -739,6 +738,7 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     await expect(page.getByText("公开推演后续", { exact: true })).toBeVisible();
     matrix.publicCompare = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-anonymous-public-compare",
     );
 
@@ -819,11 +819,9 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
     );
     expect(retracted.status).toBe(404);
 
-    await mkdir(evidenceDirectory, { recursive: true });
     await writeFile(
-      join(evidenceDirectory, "p4-browser-matrix.json"),
+      testInfo.outputPath("p4-browser-matrix.json"),
       JSON.stringify({
-        baseCommit: "379dc63",
         viewportMatrix,
         screenshots: matrix,
         anonymous: {
@@ -848,7 +846,9 @@ test("P4 hosted anonymous empty home, public-only read, private 404, and owner l
 
 test("P4 hosted session probe failure exposes retry and recovers", async ({
   page,
-}) => {
+  browserErrors,
+}, testInfo) => {
+  browserErrors.allowConsoleError(/status of 500/);
   let server;
   let failSessionProbe = true;
 
@@ -878,6 +878,7 @@ test("P4 hosted session probe failure exposes retry and recovers", async ({
     await expect(retry).toBeVisible();
     const screenshots = await captureViewportMatrix(
       page,
+      testInfo,
       "p4-session-probe-retry",
     );
 
@@ -1072,6 +1073,90 @@ test("P7 hosted handoff refresh and book maintenance preserve concurrent private
     await page.getByRole("button", { name: "载入最新史书信息", exact: true }).click();
     await expect(page.getByLabel("史书标题", { exact: true })).toHaveValue("B 外部改名");
     await expect(page.getByLabel("史书介绍", { exact: true })).toHaveValue("B 再次更新介绍");
+  } finally {
+    if (client) {
+      await client.close();
+    }
+    if (server) {
+      await server.stop();
+    }
+  }
+});
+
+test("Hosted 401 session expiration prompts re-login while preserving composer draft", async ({
+  page,
+  browserErrors,
+}) => {
+  browserErrors.allowConsoleError(/status of 401/);
+  let server;
+  let client;
+
+  try {
+    server = await startHostedRegyre();
+    client = await connectMcp(server.endpoint, "e2e-hosted-401-draft");
+    const created = await callSuccess(client, "create_book", {
+      title: `托管 401 草稿保留 ${randomUUID().slice(0, 8)}`,
+      description: "会话过期后重新登录不丢失草稿。",
+    });
+    const book = created.book;
+
+    await page.goto(`${server.origin}/books/${book.id}`, {
+      waitUntil: "domcontentloaded",
+    });
+    await page.getByRole("button", { name: "维护者登录", exact: true }).click();
+    const loginDialog = page.getByRole("dialog");
+    await loginDialog.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await loginDialog.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await loginDialog.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(loginDialog).toHaveCount(0);
+
+    const composer = page.locator(".composer");
+    await expect(composer).toBeVisible();
+    const draftTitle = "会话过期后仍应保留的标题";
+    const draftBody = "重新登录后直接再次提交即可保存。";
+    await composer.getByLabel("事件标题", { exact: true }).fill(draftTitle);
+    await composer.getByLabel("事件正文", { exact: true }).fill(draftBody);
+
+    // Rotate owner session epoch via a second login + DELETE /api/session.
+    const secondLogin = await server.gatewayRequest("/api/session", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: server.publicOrigin,
+      },
+      body: JSON.stringify({
+        email: server.ownerEmail,
+        password: server.ownerPassword,
+      }),
+    });
+    expect(secondLogin.status).toBe(204);
+    const cookieHeader = parseOwnerCookie(secondLogin.headers).header;
+    const logoutResponse = await server.gatewayRequest("/api/session", {
+      method: "DELETE",
+      headers: {
+        Cookie: cookieHeader,
+        Origin: server.publicOrigin,
+      },
+    });
+    expect(logoutResponse.status).toBe(204);
+
+    // Submitting with the expired cookie returns 401 and opens OwnerLoginDialog.
+    await composer.getByRole("button", { name: "保存事件", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(composer.getByLabel("事件标题", { exact: true })).toHaveValue(draftTitle);
+    await expect(composer.getByLabel("事件正文", { exact: true })).toHaveValue(draftBody);
+
+    // Re-login in place and submit the preserved draft.
+    const reloginDialog = page.getByRole("dialog");
+    await reloginDialog.getByLabel("邮箱", { exact: true }).fill(server.ownerEmail);
+    await reloginDialog.getByLabel("密码", { exact: true }).fill(server.ownerPassword);
+    await reloginDialog.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(reloginDialog).toHaveCount(0);
+
+    await expect(composer.getByLabel("事件标题", { exact: true })).toHaveValue(draftTitle);
+    await expect(composer.getByLabel("事件正文", { exact: true })).toHaveValue(draftBody);
+    await composer.getByRole("button", { name: "保存事件", exact: true }).click();
+    await expect(page.getByRole("heading", { name: draftTitle, exact: true })).toBeVisible();
   } finally {
     if (client) {
       await client.close();

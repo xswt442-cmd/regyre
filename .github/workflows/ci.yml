@@ -8,14 +8,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   docs:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       - run: node scripts/scan-secrets.mjs
@@ -26,6 +31,7 @@ jobs:
 
   integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17
@@ -43,13 +49,13 @@ jobs:
       REGYRE_E2E_DATABASE_URL: postgres://postgres:ci@127.0.0.1/local_browser?sslmode=disable
       REGYRE_E2E_HOSTED_DATABASE_URL: postgres://postgres:ci@127.0.0.1/hosted_browser?sslmode=disable
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       - name: Prepare isolated databases
@@ -60,9 +66,10 @@ jobs:
           npm --prefix web ci
           npm --prefix web run lint
           npm --prefix web run typecheck
+          npm --prefix web run test
           npm --prefix web run build
       - name: Install native race detector prerequisites
-        run: sudo apt-get install -y build-essential
+        run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Go checks and dual-store integration
         run: |
           test -z "$(gofmt -l cmd internal web)"

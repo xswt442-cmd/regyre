@@ -54,7 +54,7 @@ export const SECRET_RULES = [
   {
     name: "credential assignment",
     pattern:
-      /(?:\b|_)(?:api[_-]?key|apikey|secret(?:[_-]?key)?|aws[_-]?secret[_-]?access[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|bearer[_-]?token|password|passwd|private[_-]?key|signing[_-]?key)\b\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[A-Za-z0-9+/_=-]{16,})/i,
+      /(?:\b|_)(?:api[_-]?key|apikey|secret(?:[_-]?key)?|aws[_-]?secret[_-]?access[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|bearer[_-]?token|password|passwd|private[_-]?key|signing[_-]?key)\b["'`]?\s*[:=]\s*(?<value>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|[^\s"'`\\,;]{16,})/i,
     validate: (match) =>
       looksLikeSecret(match.groups.value, { minimumLength: 20, minimumEntropy: 4 }),
   },
@@ -171,13 +171,32 @@ async function scanTrackedFiles() {
 
   for (const filePath of trackedPaths) {
     const absolutePath = resolve(root, filePath);
-    const fileStats = await lstat(absolutePath);
+    let fileStats;
+    try {
+      fileStats = await lstat(absolutePath);
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        skippedFiles += 1;
+        continue;
+      }
+      throw error;
+    }
     if (!fileStats.isFile()) {
       skippedFiles += 1;
       continue;
     }
 
-    const text = decodeUtf8(await readFile(absolutePath));
+    let contents;
+    try {
+      contents = await readFile(absolutePath);
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        skippedFiles += 1;
+        continue;
+      }
+      throw error;
+    }
+    const text = decodeUtf8(contents);
     if (text === null) {
       skippedFiles += 1;
       continue;

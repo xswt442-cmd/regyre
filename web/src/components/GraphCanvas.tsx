@@ -423,6 +423,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       if (initialNode) {
         locate(initialNode.event.id);
       } else {
+        // biome-ignore lint/suspicious/noFocusedTests: fit() zooms graph to viewport
         fit();
       }
     }, [
@@ -604,6 +605,7 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
 
         if (event.key === "0") {
           event.preventDefault();
+          // biome-ignore lint/suspicious/noFocusedTests: fit() zooms graph to viewport
           fit();
           return;
         }

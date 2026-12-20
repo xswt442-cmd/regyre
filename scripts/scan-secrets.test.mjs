@@ -31,4 +31,29 @@ test("ignores synthetic repeating hex and placeholders", () => {
     scanText(`REGYRE_OWNER_PASSWORD=replace-with-a-random-password`),
     [],
   );
+  assert.deepEqual(
+    scanText(`{"GATEWAY_SECRET": "<placeholder>", "password": "example-password-123456"}`),
+    [],
+  );
+});
+
+test("detects quoted JSON keys, single-quoted keys, and unquoted secrets with symbols", () => {
+  const hex64 = "4f8c2a91e07b3d6519c8a4f20b7e51d3a6c9482e7f1b0d53c8a29e4f16b703d5";
+  const symbolPassword = "K7!mQ2@xR9#pL4$zV8^nW1";
+
+  const jsonSecret = scanText(`{"GATEWAY_SECRET": "${hex64}"}`);
+  assert.equal(jsonSecret.length, 1);
+  assert.equal(jsonSecret[0].rule, "credential assignment");
+
+  const jsonPassword = scanText(`{"password": "${symbolPassword}"}`);
+  assert.equal(jsonPassword.length, 1);
+  assert.equal(jsonPassword[0].rule, "credential assignment");
+
+  const singleQuoted = scanText(`{'api_key': '${hex64}'}`);
+  assert.equal(singleQuoted.length, 1);
+  assert.equal(singleQuoted[0].rule, "credential assignment");
+
+  const unquoted = scanText(`REGYRE_OWNER_PASSWORD=${symbolPassword}`);
+  assert.equal(unquoted.length, 1);
+  assert.equal(unquoted[0].rule, "credential assignment");
 });

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -310,17 +311,23 @@ func TestP2ArchiveHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
-		ExpectedRevision: book.Revision,
-		OperationID:      "http-archive-second",
-		ExpectedHeadID:   &first.Event.ID,
-		Event: app.EventInput{
-			Title: "Second event",
-			Body:  strings.Repeat("large archive body ", 1<<16),
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	var second app.AppendResult
+	prevHeadID := first.Event.ID
+	for index := 1; index <= 7; index++ {
+		res, err := service.Append(ctx, book.ID, baseline.ID, app.AppendInput{
+			ExpectedRevision: book.Revision,
+			OperationID:      fmt.Sprintf("http-archive-large-%d", index),
+			ExpectedHeadID:   &prevHeadID,
+			Event: app.EventInput{
+				Title: fmt.Sprintf("Large event %d", index),
+				Body:  strings.Repeat("large archive body ", 9000),
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second = res
+		prevHeadID = res.Event.ID
 	}
 	child, err := service.Fork(ctx, book.ID, baseline.ID, app.ForkInput{
 		Name:       "Archive child",
@@ -357,7 +364,7 @@ func TestP2ArchiveHTTP(t *testing.T) {
 	if archive.FormatVersion != "regyre.book.v1" ||
 		archive.Book.ID != book.ID ||
 		len(archive.Branches) != 2 ||
-		len(archive.Events) != 3 ||
+		len(archive.Events) != 9 ||
 		second.Event.ID == "" {
 		t.Fatalf("JSON export = %+v", archive)
 	}

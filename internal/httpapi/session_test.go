@@ -352,7 +352,7 @@ func TestHostedLoginRateLimitIgnoresXForwardedForAndBoundsMap(t *testing.T) {
 
 	// Spoofing X-Forwarded-For cannot evade rate limit for the same trusted X-Regyre-Client-IP.
 	for i := 0; i < maxLoginFailures; i++ {
-		req := httptest.NewRequest(http.MethodPost, "https://origin.example.test/api/session", bytes.NewBufferString(`{"email":"owner@example.test","password":"wrong-password-1234567890"}`))
+		req := httptest.NewRequest(http.MethodPost, "https://origin.example.test/api/session", bytes.NewBufferString(`{"email":"owner@example.test","password":"example-wrong-password-123456"}`))
 		req.Host = "origin.example.test"
 		req.Header.Set(gatewaySecretHeader, testGatewaySecret)
 		req.Header.Set(gatewayClientHeader, "owner")

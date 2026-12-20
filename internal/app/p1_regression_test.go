@@ -256,10 +256,28 @@ func TestP1DualStorePaginationAndImpactedBranches(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer func() {
+				if current, err := svc.GetBook(ctx, publicBook.ID); err == nil {
+					_, _ = svc.DeleteBook(ctx, publicBook.ID, app.DeleteInput{
+						Confirm:               true,
+						ExpectedRevision:      current.Revision,
+						ExpectedChangeVersion: current.ChangeVersion,
+					})
+				}
+			}()
 			privateBook, err := svc.CreateBook(ctx, "Private Chronicle", "hidden from public")
 			if err != nil {
 				t.Fatal(err)
 			}
+			defer func() {
+				if current, err := svc.GetBook(ctx, privateBook.ID); err == nil {
+					_, _ = svc.DeleteBook(ctx, privateBook.ID, app.DeleteInput{
+						Confirm:               true,
+						ExpectedRevision:      current.Revision,
+						ExpectedChangeVersion: current.ChangeVersion,
+					})
+				}
+			}()
 			updBook, err := svc.UpdateBook(ctx, publicBook.ID, app.BookEdit{
 				Title:            publicBook.Title,
 				Description:      publicBook.Description,

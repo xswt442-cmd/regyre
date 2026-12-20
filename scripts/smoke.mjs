@@ -50,7 +50,16 @@ async function stopProcess(process) {
     return;
   }
   process.kill();
-  await Promise.race([once(process, "exit"), delay(5_000)]);
+  const timerController = new AbortController();
+  const timeout = delay(5_000, undefined, {
+    ref: false,
+    signal: timerController.signal,
+  }).catch(() => {});
+  try {
+    await Promise.race([once(process, "exit"), timeout]);
+  } finally {
+    timerController.abort();
+  }
   if (isProcessRunning(process)) {
     process.kill("SIGKILL");
     await once(process, "exit");

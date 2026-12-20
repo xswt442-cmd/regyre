@@ -17,6 +17,8 @@ COPY --from=ui /src/web/dist web/dist
 RUN CGO_ENABLED=0 go build -trimpath -o /regyre ./cmd/regyre
 
 FROM scratch
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /regyre /regyre
 USER 65532:65532
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 CMD ["/regyre", "healthcheck"]
 ENTRYPOINT ["/regyre","--container"]

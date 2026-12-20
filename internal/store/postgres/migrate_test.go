@@ -50,6 +50,9 @@ func TestPostgresMigrateUpDownAndConstraints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.ExecContext(ctx, "TRUNCATE TABLE books CASCADE"); err != nil {
+		t.Fatalf("truncate books before DownTo(0): %v", err)
+	}
 	if _, err := provider.DownTo(ctx, 0); err != nil {
 		t.Fatalf("goose DownTo(0) failed: %v", err)
 	}

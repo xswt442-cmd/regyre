@@ -14,6 +14,9 @@
 *.jsonc text eol=lf
 *.svg text eol=lf
 *.sh text eol=lf
+deploy/selfhost/regyre.env.example text eol=lf
+**/Dockerfile text eol=lf
+Makefile text eol=lf
 
 *.png binary
 *.jpg binary

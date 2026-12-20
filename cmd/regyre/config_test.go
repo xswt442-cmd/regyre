@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strconv"
 	"strings"
@@ -281,6 +283,80 @@ func TestLoopbackOriginAddr(t *testing.T) {
 			t.Errorf("loopbackOriginAddr(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+}
+
+func TestRunHealthcheck(t *testing.T) {
+	t.Run("local ready", func(t *testing.T) {
+		clearServerConfigEnvironment(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/readyz" {
+				t.Errorf("path = %q, want /readyz", r.URL.Path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ready":true}`))
+		}))
+		defer srv.Close()
+
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		if err := run(t.Context(), []string{"healthcheck", "--addr", addr}); err != nil {
+			t.Fatalf("healthcheck returned unexpected error: %v", err)
+		}
+	})
+
+	t.Run("non-200 failure", func(t *testing.T) {
+		clearServerConfigEnvironment(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer srv.Close()
+
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		if err := run(t.Context(), []string{"healthcheck", "--addr", addr}); err == nil {
+			t.Fatal("expected error for non-200 status")
+		}
+	})
+
+	t.Run("malformed body failure", func(t *testing.T) {
+		clearServerConfigEnvironment(t)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("not-json"))
+		}))
+		defer srv.Close()
+
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		if err := run(t.Context(), []string{"healthcheck", "--addr", addr}); err == nil {
+			t.Fatal("expected error for malformed JSON body")
+		}
+	})
+
+	t.Run("hosted headers attached", func(t *testing.T) {
+		clearServerConfigEnvironment(t)
+		secret := strings.Repeat("ab", 32)
+		t.Setenv("REGYRE_MODE", "hosted")
+		t.Setenv("REGYRE_ORIGIN_HOST", "origin.example.test")
+		t.Setenv("REGYRE_GATEWAY_SECRET", secret)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != "origin.example.test" {
+				t.Errorf("Host = %q, want origin.example.test", r.Host)
+			}
+			if r.Header.Get("X-Regyre-Gateway-Secret") != secret {
+				t.Errorf("missing or wrong gateway secret header")
+			}
+			if r.Header.Get("X-Regyre-Client") != "owner" {
+				t.Errorf("X-Regyre-Client = %q, want owner", r.Header.Get("X-Regyre-Client"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ready":true}`))
+		}))
+		defer srv.Close()
+
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		if err := run(t.Context(), []string{"healthcheck", "--addr", addr}); err != nil {
+			t.Fatalf("hosted healthcheck returned unexpected error: %v", err)
+		}
+	})
 }
 
 func TestContainerBindAddrAndMigrateHosted(t *testing.T) {

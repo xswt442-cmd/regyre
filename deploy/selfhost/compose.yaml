@@ -15,6 +15,11 @@ services:
       retries: 15
   app:
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     build:
       context: ../..
       dockerfile: deploy/selfhost/Dockerfile
@@ -23,6 +28,12 @@ services:
       REGYRE_ADDR: 127.0.0.1:${REGYRE_PORT:-8080}
     ports:
       - "127.0.0.1:${REGYRE_PORT:-8080}:${REGYRE_PORT:-8080}"
+    healthcheck:
+      test: ["CMD", "/regyre", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
     depends_on:
       postgres:
         condition: service_healthy

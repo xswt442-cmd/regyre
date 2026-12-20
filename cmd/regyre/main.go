@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,6 +39,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "healthcheck" {
+		return runHealthcheck(ctx, args[1:])
+	}
 	migrateOnly := false
 	flagArgs := args
 	if len(args) > 0 && args[0] == "migrate" {
@@ -54,7 +58,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if fsFlags.NArg() > 0 {
-		return errors.New("usage: regyre [migrate] [--db path] [--addr host:port] [--open] [--container]")
+		return errors.New("usage: regyre [migrate|healthcheck] [--db path] [--addr host:port] [--open] [--container]")
 	}
 
 	var config serverConfig
@@ -217,6 +221,62 @@ func run(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
+}
+
+func runHealthcheck(ctx context.Context, args []string) error {
+	fsFlags := flag.NewFlagSet("regyre healthcheck", flag.ContinueOnError)
+	addrFlag := fsFlags.String("addr", "", "HTTP server address to probe (overrides REGYRE_ADDR)")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
+	}
+	if fsFlags.NArg() > 0 {
+		return errors.New("usage: regyre healthcheck [--addr host:port]")
+	}
+
+	addr := strings.TrimSpace(*addrFlag)
+	if addr == "" {
+		addr = strings.TrimSpace(os.Getenv("REGYRE_ADDR"))
+	}
+	if addr == "" {
+		addr = defaultServerAddr
+	}
+	addr = loopbackOriginAddr(addr)
+
+	reqCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/readyz", nil)
+	if err != nil {
+		return fmt.Errorf("healthcheck request: %w", err)
+	}
+	if os.Getenv("REGYRE_MODE") == "hosted" {
+		if originHost := strings.TrimSpace(os.Getenv("REGYRE_ORIGIN_HOST")); originHost != "" {
+			req.Host = originHost
+		}
+		if secret := os.Getenv("REGYRE_GATEWAY_SECRET"); secret != "" {
+			req.Header.Set("X-Regyre-Gateway-Secret", secret)
+		}
+		req.Header.Set("X-Regyre-Client", "owner")
+	}
+
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("healthcheck failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthcheck returned HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Ready bool `json:"ready"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return fmt.Errorf("healthcheck invalid JSON: %w", err)
+	}
+	if !payload.Ready {
+		return errors.New("healthcheck reported not ready")
+	}
+	return nil
 }
 
 func openBrowser(targetURL string) {

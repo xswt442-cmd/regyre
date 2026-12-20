@@ -7,7 +7,7 @@ const browserChannel = process.env.REGYRE_BROWSER_CHANNEL;
 
 export default defineConfig({
   testDir: path.join(webDirectory, "e2e"),
-  testMatch: ["regyre.spec.mjs", "hosted.spec.mjs"],
+  testMatch: ["*.spec.mjs"],
   outputDir: path.resolve(webDirectory, "../testplace/e2e-results"),
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),

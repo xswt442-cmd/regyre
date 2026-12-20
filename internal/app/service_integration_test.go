@@ -94,8 +94,18 @@ func TestServicePostgresLifecycle(t *testing.T) {
 		t.Fatalf("idempotent replay changed result: first=%+v replay=%+v", first, replayed)
 	}
 
+	normalizedTitle := firstInput
+	normalizedTitle.Event.Title = " First event "
+	replayed, err = service.Append(ctx, book.ID, branch.ID, normalizedTitle)
+	if err != nil {
+		t.Fatalf("normalized payload error = %v, want idempotent replay", err)
+	}
+	if replayed.Event.ID != first.Event.ID {
+		t.Fatalf("normalized replay event = %s, want %s", replayed.Event.ID, first.Event.ID)
+	}
+
 	changedPayload := firstInput
-	changedPayload.Event.Title = " First event "
+	changedPayload.Event.Title = "Different event"
 	_, err = service.Append(ctx, book.ID, branch.ID, changedPayload)
 	var conflict *app.ConflictError
 	if !errors.As(err, &conflict) {
