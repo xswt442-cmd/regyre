@@ -19,15 +19,17 @@ import {
   type EventInput,
   type Source,
 } from "../lib/books";
-import { branchLabel, eventTitle } from "../lib/format";
+import { branchLabel } from "../lib/format";
 import { useDraftSnapshot } from "../lib/useDraftSnapshot";
 import { generateUuid } from "../lib/uuid";
-
-interface SourceDraft {
-  key: string;
-  label: string;
-  url: string;
-}
+import CausalityListEditor, {
+  type CausalDraft,
+  type CausalFieldErrors,
+} from "./CausalityListEditor";
+import SourceListEditor, {
+  type SourceDraft,
+  type SourceFieldErrors,
+} from "./SourceListEditor";
 
 interface EventDraft {
   key: string;
@@ -37,28 +39,10 @@ interface EventDraft {
   sources: SourceDraft[];
 }
 
-interface CausalDraft {
-  key: string;
-  sourceRef: string;
-  targetKey: string;
-  explanation: string;
-}
-
-interface SourceFieldErrors {
-  label?: string;
-  url?: string;
-}
-
 interface EventFieldErrors {
   title?: string;
   body?: string;
   sources: Record<string, SourceFieldErrors>;
-}
-
-interface CausalFieldErrors {
-  source?: string;
-  target?: string;
-  explanation?: string;
 }
 
 interface ComposerErrors {
@@ -835,129 +819,43 @@ export default function EventComposer({
                 )}
               </div>
 
-              <fieldset className="source-editor">
-                <legend>
-                  {eventIndex === 0
+              <SourceListEditor
+                baseId={eventBaseId}
+                sources={eventDraft.sources}
+                errors={eventErrors?.sources ?? {}}
+                disabled={submitting}
+                onAdd={() => addSource(eventDraft.key)}
+                onUpdate={(sourceKey, patch) =>
+                  updateSource(eventDraft.key, sourceKey, patch)
+                }
+                onRemove={(sourceKey) =>
+                  removeSource(eventDraft.key, sourceKey)
+                }
+                legend={
+                  eventIndex === 0
                     ? "资料来源"
-                    : `事件 ${eventIndex + 1} 资料来源`}
-                </legend>
-                {eventIndex === 0 && (
-                  <p className="field-hint">
-                    可暂不附来源。阅读页会明确标出无来源记录。
-                  </p>
-                )}
-
-                {eventDraft.sources.map((source, sourceIndex) => {
-                  const sourceErrors = eventErrors?.sources[source.key];
-                  const labelId = `${eventBaseId}-source-label-${source.key}`;
-                  const urlId = `${eventBaseId}-source-url-${source.key}`;
-                  const labelErrorId =
-                    `${eventBaseId}-source-label-error-${source.key}`;
-                  const urlErrorId =
-                    `${eventBaseId}-source-url-error-${source.key}`;
-
-                  return (
-                    <div className="source-row" key={source.key}>
-                      <div className="source-row__header">
-                        <span className="source-row__number">
-                          来源 {sourceIndex + 1}
-                        </span>
-                        <button
-                          className="text-button"
-                          type="button"
-                          onClick={() =>
-                            removeSource(eventDraft.key, source.key)
-                          }
-                          aria-label={
-                            eventIndex === 0
-                              ? `删除第 ${sourceIndex + 1} 条来源`
-                              : `删除事件 ${eventIndex + 1} 的第 ${sourceIndex + 1} 条来源`
-                          }
-                          disabled={submitting}
-                        >
-                          删除
-                        </button>
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor={labelId}>
-                          {sourcePrefix}来源说明
-                        </label>
-                        <input
-                          className="input"
-                          id={labelId}
-                          name={`event-${eventIndex + 1}-source-label-${sourceIndex}`}
-                          value={source.label}
-                          onChange={(event) =>
-                            updateSource(eventDraft.key, source.key, {
-                              label: event.target.value,
-                            })
-                          }
-                          aria-invalid={Boolean(sourceErrors?.label)}
-                          aria-describedby={
-                            sourceErrors?.label
-                              ? labelErrorId
-                              : undefined
-                          }
-                          placeholder="例如：馆藏档案编号、访谈或文章"
-                          autoComplete="off"
-                          disabled={submitting}
-                        />
-                        {sourceErrors?.label && (
-                          <p className="field-error" id={labelErrorId}>
-                            {sourceErrors.label}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="field">
-                        <label htmlFor={urlId}>
-                          {sourcePrefix}来源链接
-                        </label>
-                        <input
-                          className="input"
-                          id={urlId}
-                          name={`event-${eventIndex + 1}-source-url-${sourceIndex}`}
-                          type="url"
-                          value={source.url}
-                          onChange={(event) =>
-                            updateSource(eventDraft.key, source.key, {
-                              url: event.target.value,
-                            })
-                          }
-                          aria-invalid={Boolean(sourceErrors?.url)}
-                          aria-describedby={
-                            sourceErrors?.url ? urlErrorId : undefined
-                          }
-                          placeholder="https://"
-                          inputMode="url"
-                          autoComplete="url"
-                          disabled={submitting}
-                        />
-                        {sourceErrors?.url && (
-                          <p className="field-error" id={urlErrorId}>
-                            {sourceErrors.url}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-
-                <button
-                  className="button button--secondary"
-                  type="button"
-                  onClick={() => addSource(eventDraft.key)}
-                  disabled={submitting}
-                  aria-label={
-                    eventIndex === 0
-                      ? "添加来源"
-                      : `添加事件 ${eventIndex + 1} 来源`
-                  }
-                >
-                  添加来源
-                </button>
-              </fieldset>
+                    : `事件 ${eventIndex + 1} 资料来源`
+                }
+                hint={
+                  eventIndex === 0
+                    ? "可暂不附来源。阅读页会明确标出无来源记录。"
+                    : undefined
+                }
+                labelPrefix={sourcePrefix}
+                namePrefix={`event-${eventIndex + 1}`}
+                numberClassName="source-row__number"
+                removeLabel={(sourceIndex) =>
+                  eventIndex === 0
+                    ? `删除第 ${sourceIndex + 1} 条来源`
+                    : `删除事件 ${eventIndex + 1} 的第 ${sourceIndex + 1} 条来源`
+                }
+                addAriaLabel={
+                  eventIndex === 0
+                    ? "添加来源"
+                    : `添加事件 ${eventIndex + 1} 来源`
+                }
+                labelPlaceholder="例如：馆藏档案编号、访谈或文章"
+              />
             </section>
           );
         })}
@@ -971,164 +869,17 @@ export default function EventComposer({
           添加同批事件
         </button>
 
-        <section className="causality-editor" aria-labelledby={`${baseId}-causality-title`}>
-          <header className="causality-editor__header">
-            <h3 id={`${baseId}-causality-title`}>因果关系</h3>
-            <button
-              className="text-button"
-              type="button"
-              onClick={addCausalEdge}
-              disabled={submitting}
-            >
-              添加因果边
-            </button>
-          </header>
-
-          {causalityDraft.length === 0 ? (
-            <p className="field-hint">可选。说明一个事件如何影响另一个事件。</p>
-          ) : (
-            causalityDraft.map((edge, edgeIndex) => {
-              const edgeErrors = errors.causality[edge.key];
-              const edgeBaseId = `${baseId}-causal-${edge.key}`;
-              const sourceId = `${edgeBaseId}-source`;
-              const targetId = `${edgeBaseId}-target`;
-              const explanationId = `${edgeBaseId}-explanation`;
-              const sourceErrorId = `${edgeBaseId}-source-error`;
-              const targetErrorId = `${edgeBaseId}-target-error`;
-              const explanationErrorId = `${edgeBaseId}-explanation-error`;
-              const targetIndex = draft.findIndex(
-                (eventDraft) => eventDraft.key === edge.targetKey,
-              );
-              const batchSources =
-                targetIndex === -1
-                  ? draft
-                  : draft.slice(0, targetIndex);
-
-              return (
-                <fieldset className="causal-row" key={edge.key}>
-                  <legend>因果边 {edgeIndex + 1}</legend>
-                  <button
-                    className="text-button causal-row__remove"
-                    type="button"
-                    onClick={() => removeCausalEdge(edge.key)}
-                    aria-label={`删除第 ${edgeIndex + 1} 条因果边`}
-                    disabled={submitting}
-                  >
-                    删除
-                  </button>
-
-                  <div className="field">
-                    <label htmlFor={sourceId}>
-                      因果来源 {edgeIndex + 1}
-                    </label>
-                    <select
-                      className="select"
-                      id={sourceId}
-                      value={edge.sourceRef}
-                      onChange={(event) =>
-                        updateCausalEdge(edge.key, {
-                          sourceRef: event.target.value,
-                        })
-                      }
-                      aria-invalid={Boolean(edgeErrors?.source)}
-                      aria-describedby={
-                        edgeErrors?.source ? sourceErrorId : undefined
-                      }
-                      disabled={submitting}
-                    >
-                      <option value="">选择已有事件或本批前序事件</option>
-                      {visibleEvents.map((visibleEvent) => (
-                        <option
-                          value={`event:${visibleEvent.id}`}
-                          key={`event:${visibleEvent.id}`}
-                        >
-                          已有 · {eventTitle(visibleEvent)}
-                        </option>
-                      ))}
-                      {batchSources.map((batchEvent) => (
-                        <option
-                          value={`key:${batchEvent.key}`}
-                          key={`key:${batchEvent.key}`}
-                        >
-                          本批 · {batchEvent.title.trim() || "未命名事件"}
-                        </option>
-                      ))}
-                    </select>
-                    {edgeErrors?.source && (
-                      <p className="field-error" id={sourceErrorId}>
-                        {edgeErrors.source}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor={targetId}>
-                      因果目标 {edgeIndex + 1}
-                    </label>
-                    <select
-                      className="select"
-                      id={targetId}
-                      value={edge.targetKey}
-                      onChange={(event) =>
-                        updateCausalEdge(edge.key, {
-                          targetKey: event.target.value,
-                        })
-                      }
-                      aria-invalid={Boolean(edgeErrors?.target)}
-                      aria-describedby={
-                        edgeErrors?.target ? targetErrorId : undefined
-                      }
-                      disabled={submitting}
-                    >
-                      <option value="">选择本批事件</option>
-                      {draft.map((batchEvent, batchIndex) => (
-                        <option value={batchEvent.key} key={batchEvent.key}>
-                          事件 {batchIndex + 1} ·{" "}
-                          {batchEvent.title.trim() || "未命名事件"}
-                        </option>
-                      ))}
-                    </select>
-                    {edgeErrors?.target && (
-                      <p className="field-error" id={targetErrorId}>
-                        {edgeErrors.target}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor={explanationId}>
-                      因果说明 {edgeIndex + 1}
-                    </label>
-                    <textarea
-                      className="textarea textarea--short"
-                      id={explanationId}
-                      value={edge.explanation}
-                      onChange={(event) =>
-                        updateCausalEdge(edge.key, {
-                          explanation: event.target.value,
-                        })
-                      }
-                      aria-invalid={Boolean(edgeErrors?.explanation)}
-                      aria-describedby={
-                        edgeErrors?.explanation
-                          ? explanationErrorId
-                          : undefined
-                      }
-                      rows={3}
-                      placeholder="说明影响路径，而不只是时间先后"
-                      disabled={submitting}
-                    />
-                    {edgeErrors?.explanation && (
-                      <p className="field-error" id={explanationErrorId}>
-                        {edgeErrors.explanation}
-                      </p>
-                    )}
-                  </div>
-                </fieldset>
-              );
-            })
-          )}
-        </section>
+        <CausalityListEditor
+          baseId={baseId}
+          draft={draft}
+          visibleEvents={visibleEvents}
+          causalityDraft={causalityDraft}
+          errors={errors.causality}
+          disabled={submitting}
+          onAdd={addCausalEdge}
+          onUpdate={updateCausalEdge}
+          onRemove={removeCausalEdge}
+        />
 
         {staleDraft && (
           <div className="status-message status-message--error" role="alert">

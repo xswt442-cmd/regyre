@@ -19,17 +19,10 @@ import {
 } from "../lib/books";
 import { useDraftSnapshot } from "../lib/useDraftSnapshot";
 import { generateUuid } from "../lib/uuid";
-
-interface SourceDraft {
-  key: string;
-  label: string;
-  url: string;
-}
-
-interface SourceErrors {
-  label?: string;
-  url?: string;
-}
+import SourceListEditor, {
+  type SourceDraft,
+  type SourceFieldErrors as SourceErrors,
+} from "./SourceListEditor";
 
 interface EventErrors {
   title?: string;
@@ -479,94 +472,21 @@ export default function EventEditForm({
           />
         </div>
 
-        <fieldset className="event-edit__sources">
-          <legend>资料来源</legend>
-          {sources.length === 0 && (
-            <p className="field-hint">当前事件没有资料来源。</p>
-          )}
-          {sources.map((source, index) => {
-            const labelId = `${baseId}-source-label-${source.key}`;
-            const urlId = `${baseId}-source-url-${source.key}`;
-            const labelErrorId = `${baseId}-source-label-error-${source.key}`;
-            const urlErrorId = `${baseId}-source-url-error-${source.key}`;
-            const sourceErrors = errors.sources[source.key];
-
-            return (
-              <div className="event-edit__source" key={source.key}>
-                <div className="event-edit__source-heading">
-                  <span>来源 {index + 1}</span>
-                  <button
-                    className="text-button"
-                    type="button"
-                    onClick={() => removeSource(source.key)}
-                    disabled={submitting}
-                  >
-                    删除来源
-                  </button>
-                </div>
-                <div className="field">
-                  <label htmlFor={labelId}>来源说明</label>
-                  <input
-                    className="input"
-                    id={labelId}
-                    value={source.label}
-                    onChange={(changeEvent) =>
-                      updateSource(source.key, {
-                        label: changeEvent.target.value,
-                      })
-                    }
-                    aria-invalid={Boolean(sourceErrors?.label)}
-                    aria-describedby={
-                      sourceErrors?.label ? labelErrorId : undefined
-                    }
-                    autoComplete="off"
-                    disabled={submitting}
-                  />
-                  {sourceErrors?.label && (
-                    <p className="field-error" id={labelErrorId}>
-                      {sourceErrors.label}
-                    </p>
-                  )}
-                </div>
-                <div className="field">
-                  <label htmlFor={urlId}>来源链接</label>
-                  <input
-                    className="input"
-                    id={urlId}
-                    type="url"
-                    value={source.url}
-                    onChange={(changeEvent) =>
-                      updateSource(source.key, {
-                        url: changeEvent.target.value,
-                      })
-                    }
-                    aria-invalid={Boolean(sourceErrors?.url)}
-                    aria-describedby={
-                      sourceErrors?.url ? urlErrorId : undefined
-                    }
-                    placeholder="https://"
-                    inputMode="url"
-                    autoComplete="url"
-                    disabled={submitting}
-                  />
-                  {sourceErrors?.url && (
-                    <p className="field-error" id={urlErrorId}>
-                      {sourceErrors.url}
-                    </p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          <button
-            className="button button--secondary"
-            type="button"
-            onClick={addSource}
-            disabled={submitting}
-          >
-            添加来源
-          </button>
-        </fieldset>
+        <SourceListEditor
+          baseId={baseId}
+          sources={sources}
+          errors={errors.sources}
+          disabled={submitting}
+          onAdd={addSource}
+          onUpdate={updateSource}
+          onRemove={removeSource}
+          legend="资料来源"
+          hint={sources.length === 0 ? "当前事件没有资料来源。" : undefined}
+          fieldsetClassName="event-edit__sources"
+          rowClassName="event-edit__source"
+          rowHeaderClassName="event-edit__source-heading"
+          removeButtonText="删除来源"
+        />
 
         {preview?.confirmationRequired && (
           <section
