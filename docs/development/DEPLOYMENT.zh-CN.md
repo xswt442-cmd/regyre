@@ -125,7 +125,7 @@ Worker 的构建命令和产物说明见 [Worker README](../../deploy/worker/REA
 
 Worker 删除客户端提供的 `X-Regyre-Gateway-Secret` 和 `X-Regyre-Client`，再使用自身受限配置写入这两个头。Go 校验回环源站 Host、网关密钥和客户端类型。浏览器写请求还必须带公开 Origin。
 
-Worker 只向 Go 转发会话 Cookie `__Host-regyre`，并保留 MCP 协议头和流式请求所需字段。动态响应禁用缓存。
+Worker 只向 Go 转发会话 Cookie `__Host-regyre`，并保留 MCP 协议头和流式请求所需字段。动态响应与 HTML 页面设置 `Cache-Control: no-store`；带内容哈希的 `/assets/*` 静态资源返回 `public, max-age=31536000, immutable`。Worker 默认下发 `Strict-Transport-Security: max-age=31536000; includeSubDomains`，启用前需确保主域及全部子域均已配置有效 HTTPS。
 
 ## 会话与可见性
 

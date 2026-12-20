@@ -125,7 +125,7 @@ Public `/mcp` uses a separate Access service token for each agent. The Worker us
 
 The Worker removes client-provided `X-Regyre-Gateway-Secret` and `X-Regyre-Client`, then writes both from its restricted configuration. Go checks the loopback origin Host, gateway secret, and client type. Browser writes must also carry the public Origin.
 
-The Worker forwards only the `__Host-regyre` session cookie to Go and preserves MCP protocol headers and fields needed for streaming requests. Dynamic responses disable caching.
+The Worker forwards only the `__Host-regyre` session cookie to Go and preserves MCP protocol headers and fields needed for streaming requests. Dynamic responses and HTML pages set `Cache-Control: no-store`, while content-hashed `/assets/*` files return `public, max-age=31536000, immutable`. The Worker sends `Strict-Transport-Security: max-age=31536000; includeSubDomains`, so the apex domain and all subdomains must serve valid HTTPS before enabling it.
 
 ## Sessions and visibility
 

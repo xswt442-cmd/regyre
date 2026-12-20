@@ -39,8 +39,8 @@ Branch directly from that June 1 showcase and suppose both companies stayed at t
 <summary>Linux · Run the single executable (zero-config SQLite)</summary>
 
 ```sh
-chmod +x ./regyre-v0.0.2-linux-amd64
-./regyre-v0.0.2-linux-amd64 --open
+chmod +x ./regyre-v0.0.3-linux-amd64
+./regyre-v0.0.3-linux-amd64 --open
 ```
 
 </details>
@@ -49,7 +49,7 @@ chmod +x ./regyre-v0.0.2-linux-amd64
 <summary>Windows · Run the single executable (PowerShell)</summary>
 
 ```powershell
-.\regyre-v0.0.2-windows-amd64.exe --open
+.\regyre-v0.0.3-windows-amd64.exe --open
 ```
 
 </details>

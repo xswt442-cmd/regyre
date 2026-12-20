@@ -21,7 +21,7 @@
 
 带 JSON 请求体的 `POST`、`PATCH` 和 `DELETE` 必须使用 `Content-Type: application/json`。JSON 解码拒绝未知字段、缺失必填字段和尾随值。导入与 MCP 请求体上限为 64 MiB，其他 JSON 请求上限为 1 MiB。
 
-业务 API 使用 5 秒处理超时，响应设置 `Cache-Control: no-store`。就绪检查在 2 秒内检查数据库连接。
+常规业务 API 使用 5 秒处理超时，导入与导出请求使用 60 秒处理超时，响应设置 `Cache-Control: no-store`。就绪检查在 2 秒内检查数据库连接。请求体超限返回 `413 payload_too_large`，登录限流或全局退避期间返回 `429 rate_limited`。
 
 ## 会话
 
@@ -292,8 +292,10 @@ HTTP 错误采用以下结构。
 | `403` | `forbidden` | Host、Origin、网关客户端类型或访问来源不允许。 |
 | `404` | `not_found` | 史书、分支或事件不存在，或匿名请求读取私密史书。 |
 | `409` | `conflict` | 修订版本、分支末尾、操作载荷或删除依赖冲突。 |
+| `413` | `payload_too_large` | 请求体体积超出服务端限制（常规 JSON 为 1 MiB，导入与 MCP 为 64 MiB）。 |
 | `415` | `invalid` | JSON 请求体未使用 `application/json`。 |
 | `422` | `outside_history` | 引用不在请求可见的历史或快照中。 |
+| `429` | `rate_limited` | 触发登录单 IP 限流或全局滑动窗口退避。 |
 | `503` | `unavailable` | 服务或数据库暂时不可用。 |
 
 ## MCP 传输

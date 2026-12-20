@@ -21,7 +21,7 @@ Book, branch, and event IDs are UUID strings. Operation IDs, batch keys, and bra
 
 `POST`, `PATCH`, and `DELETE` requests with JSON bodies must use `Content-Type: application/json`. JSON decoding rejects unknown fields, missing required fields, and trailing values. Import and MCP bodies accept up to 64 MiB. Other JSON requests accept up to 1 MiB.
 
-Business API requests use a 5-second timeout, and responses set `Cache-Control: no-store`. Readiness checks test the database within 2 seconds.
+Regular business API requests use a 5-second timeout, while import and export requests use a 60-second timeout; responses set `Cache-Control: no-store`. Readiness checks test the database within 2 seconds. Oversized request bodies return `413 payload_too_large`, and login rate-limit or global backoff rejections return `429 rate_limited`.
 
 ## Sessions
 
@@ -292,8 +292,10 @@ HTTP errors use the following structure.
 | `403` | `forbidden` | Disallowed Host, Origin, gateway client type, or access source. |
 | `404` | `not_found` | Missing book, branch, or event, or an anonymous read of a private book. |
 | `409` | `conflict` | Revision, branch head, operation payload, or deletion dependency conflict. |
+| `413` | `payload_too_large` | Request body exceeds the server limit (1 MiB for regular JSON; 64 MiB for import and MCP). |
 | `415` | `invalid` | A JSON body does not use `application/json`. |
 | `422` | `outside_history` | A reference is outside the requested visible history or snapshot. |
+| `429` | `rate_limited` | Triggered per-IP login rate limiting or global sliding-window backoff. |
 | `503` | `unavailable` | The service or database is temporarily unavailable. |
 
 ## MCP transport

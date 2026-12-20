@@ -39,8 +39,8 @@
 <summary>Linux · 直接运行单二进制（零配置 SQLite）</summary>
 
 ```sh
-chmod +x ./regyre-v0.0.2-linux-amd64
-./regyre-v0.0.2-linux-amd64 --open
+chmod +x ./regyre-v0.0.3-linux-amd64
+./regyre-v0.0.3-linux-amd64 --open
 ```
 
 </details>
@@ -49,7 +49,7 @@ chmod +x ./regyre-v0.0.2-linux-amd64
 <summary>Windows · 直接运行单二进制（PowerShell）</summary>
 
 ```powershell
-.\regyre-v0.0.2-windows-amd64.exe --open
+.\regyre-v0.0.3-windows-amd64.exe --open
 ```
 
 </details>

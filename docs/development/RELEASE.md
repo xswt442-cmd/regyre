@@ -7,7 +7,7 @@
 以下命令以 Bash 为例，打包与烟测仅依赖 Go 和 Node.js：
 
 ```sh
-tag=v0.0.2
+tag=v0.0.3
 node scripts/release.mjs "$tag"
 node scripts/package.mjs linux windows
 node scripts/release.mjs "$tag" --assets dist
@@ -42,7 +42,7 @@ node scripts/smoke.mjs dist/regyre-"$tag"-linux-amd64
 
 ## 失败与恢复
 
-检查 PR、远端 Tag、运行记录和草稿。CI 失败时在 `dev` 修复，在新的候选提交上重新验证。发布期间出现临时故障时对原运行执行 `gh run rerun <运行ID> --failed`，复用成功构建的资产。草稿恢复只补缺失的文件，发现同名文件不同则停止核查。
+检查 PR、远端 Tag、运行记录和草稿。CI 失败时在 `dev` 修复，在新的候选提交上重新验证。发布期间出现临时故障时对原运行执行 `gh run rerun <运行ID> --failed`，复用成功构建的资产。草稿恢复上传资产时使用 `--clobber` 覆盖并清理已过期的旧资产，校验哈希一致后再继续发布。
 
 Tag 指向冲突、正式资产错误或权限不足时停止发布，保留现有 Tag 和文件。已发布版本的问题通过新版本修正。用户可取回上一份已验证的单二进制，切换前先确认数据库结构兼容，必要时从备份恢复到独立库并验证。
 
