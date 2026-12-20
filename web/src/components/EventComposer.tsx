@@ -8,6 +8,7 @@ import {
 import {
   ApiError,
   getRequestErrorMessage,
+  safeHttpUrl,
   type AppendEventsInput,
   type AppendEventsResult,
   type BatchEventInput,
@@ -112,28 +113,6 @@ function createCausalDraft(): CausalDraft {
     targetKey: "",
     explanation: "",
   };
-}
-
-function safeHttpUrl(value: string | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-
-  try {
-    const url = new URL(value.trim());
-
-    if (url.protocol !== "http:" && url.protocol !== "https:") {
-      return null;
-    }
-
-    return url.toString();
-  } catch (error) {
-    if (error instanceof TypeError) {
-      return null;
-    }
-
-    throw error;
-  }
 }
 
 function normalizedEvent(draft: EventDraft): EventInput {

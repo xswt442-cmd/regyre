@@ -2,6 +2,7 @@ import {
   forwardRef,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -14,7 +15,6 @@ import type { GraphData } from "../lib/books";
 import {
   buildGraphLayout,
   type GraphLayout,
-  type GraphLayoutLane,
   type GraphLayoutNode,
 } from "../lib/graphLayout";
 import "../styles/graph-canvas.css";
@@ -51,15 +51,6 @@ interface PanState {
   startY: number;
   scrollLeft: number;
   scrollTop: number;
-}
-
-interface ViewportScroll {
-  top: number;
-}
-
-interface VisibleLaneLabel {
-  lane: GraphLayoutLane;
-  top: number;
 }
 
 function clampZoom(value: number): number {
@@ -104,16 +95,40 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     const viewportRef = useRef<HTMLDivElement>(null);
     const panRef = useRef<PanState | null>(null);
     const didInitialPositionRef = useRef(false);
+    const lastBookIdRef = useRef<string | null>(null);
+    const pendingFramesRef = useRef<number[]>([]);
+    const scrollFrameRef = useRef<number | null>(null);
+    const laneLabelRefs = useRef<Map<string, HTMLDivElement>>(new Map());
     const [zoom, setZoom] = useState(1);
+    const zoomRef = useRef(zoom);
+    zoomRef.current = zoom;
     const [isPanning, setIsPanning] = useState(false);
-    const [viewportScroll, setViewportScroll] =
-      useState<ViewportScroll>({
-        top: 0,
-      });
     const [viewportSize, setViewportSize] = useState<ViewportSize>({
       width: 0,
       height: 0,
     });
+
+    const cancelPendingFrames = useCallback((): void => {
+      for (const frame of pendingFramesRef.current) {
+        window.cancelAnimationFrame(frame);
+      }
+      pendingFramesRef.current = [];
+    }, []);
+
+    const scheduleAfterZoom = useCallback(
+      (callback: () => void): void => {
+        cancelPendingFrames();
+        const outer = window.requestAnimationFrame(() => {
+          const inner = window.requestAnimationFrame(() => {
+            pendingFramesRef.current = [];
+            callback();
+          });
+          pendingFramesRef.current = [inner];
+        });
+        pendingFramesRef.current = [outer];
+      },
+      [cancelPendingFrames],
+    );
 
     const layoutResult = useMemo<{
       layout: GraphLayout | null;
@@ -135,6 +150,8 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       }
     }, [graph]);
     const layout = layoutResult.layout;
+    const layoutRef = useRef(layout);
+    layoutRef.current = layout;
     const forkEventIds = useMemo(
       () =>
         new Set(
@@ -145,212 +162,201 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       [graph.branches],
     );
 
-    const visibleLaneLabels = useMemo<VisibleLaneLabel[]>(() => {
-      if (!layout || viewportSize.height === 0) {
-        return [];
+    const syncLaneLabels = useCallback((): void => {
+      const viewport = viewportRef.current;
+      const currentLayout = layoutRef.current;
+      const currentZoom = zoomRef.current;
+      if (!viewport || !currentLayout) {
+        return;
       }
-
-      if (zoom < 1) {
-        return [];
-      }
-
-      const visible: VisibleLaneLabel[] = [];
-      for (const lane of layout.lanes) {
-        const laneTop = lane.y * zoom - viewportScroll.top;
-
-        if (
-          laneTop < 0 ||
-          laneTop + LANE_LABEL_HEIGHT > viewportSize.height
-        ) {
+      const viewHeight = viewport.clientHeight;
+      const scrollTop = viewport.scrollTop;
+      for (const lane of currentLayout.lanes) {
+        const el = laneLabelRefs.current.get(lane.branchId);
+        if (!el) {
           continue;
         }
-
-        visible.push({ lane, top: laneTop });
+        const laneTop = lane.y * currentZoom - scrollTop;
+        const laneHeight = lane.height * currentZoom;
+        const laneBottom = laneTop + laneHeight;
+        const intersects = laneBottom > 0 && laneTop < viewHeight;
+        if (!intersects || laneHeight < LANE_LABEL_HEIGHT) {
+          el.style.visibility = "hidden";
+          continue;
+        }
+        const maxTop = Math.max(laneTop, laneBottom - LANE_LABEL_HEIGHT);
+        const clampedTop = Math.min(maxTop, Math.max(laneTop, 0));
+        el.style.visibility = "visible";
+        el.style.transform = `translate3d(0, ${clampedTop}px, 0)`;
       }
+    }, []);
 
-      return visible;
-    }, [
-      layout,
-      viewportScroll.top,
-      viewportSize.height,
-      zoom,
-    ]);
+    const scrollNodeIntoView = useCallback(
+      (node: GraphLayoutNode, targetZoom: number): void => {
+        const viewport = viewportRef.current;
+        if (!viewport || !layoutRef.current) {
+          return;
+        }
 
-    function scrollNodeIntoView(
-      node: GraphLayoutNode,
-      targetZoom: number,
-    ): void {
+        const applyScroll = (): void => {
+          const centerX = (node.x + node.width / 2) * targetZoom;
+          const centerY = (node.y + node.height / 2) * targetZoom;
+          const maxLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+          const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+          viewport.scrollLeft = Math.min(
+            maxLeft,
+            Math.max(0, centerX - viewport.clientWidth / 2),
+          );
+          viewport.scrollTop = Math.min(
+            maxTop,
+            Math.max(0, centerY - viewport.clientHeight / 2),
+          );
+          syncLaneLabels();
+        };
+
+        if (targetZoom === zoomRef.current) {
+          applyScroll();
+          return;
+        }
+
+        setZoom(targetZoom);
+        scheduleAfterZoom(applyScroll);
+      },
+      [scheduleAfterZoom, syncLaneLabels],
+    );
+
+    const fit = useCallback((): void => {
       const viewport = viewportRef.current;
-
-      if (!viewport || !layout) {
+      const currentLayout = layoutRef.current;
+      if (!viewport || !currentLayout) {
         return;
       }
 
-      const applyScroll = (): void => {
-        const centerX =
-          (node.x + node.width / 2) * targetZoom;
-        const centerY =
-          (node.y + node.height / 2) * targetZoom;
-        const maxLeft = Math.max(
-          0,
-          viewport.scrollWidth - viewport.clientWidth,
-        );
-        const maxTop = Math.max(
-          0,
-          viewport.scrollHeight - viewport.clientHeight,
-        );
-
-        viewport.scrollLeft = Math.min(
-          maxLeft,
-          Math.max(0, centerX - viewport.clientWidth / 2),
-        );
-        viewport.scrollTop = Math.min(
-          maxTop,
-          Math.max(0, centerY - viewport.clientHeight / 2),
-        );
-      };
-
-      if (targetZoom === zoom) {
-        applyScroll();
-        return;
-      }
-
-      setZoom(targetZoom);
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(applyScroll);
-      });
-    }
-
-    function fit(): void {
-      const viewport = viewportRef.current;
-
-      if (!viewport || !layout) {
-        return;
-      }
-
-      const availableWidth = Math.max(
-        1,
-        viewport.clientWidth - VIEWPORT_MARGIN,
-      );
-      const availableHeight = Math.max(
-        1,
-        viewport.clientHeight - VIEWPORT_MARGIN,
-      );
+      const availableWidth = Math.max(1, viewport.clientWidth - VIEWPORT_MARGIN);
+      const availableHeight = Math.max(1, viewport.clientHeight - VIEWPORT_MARGIN);
       const nextZoom = clampZoom(
         Math.min(
-          availableWidth / layout.width,
-          availableHeight / layout.height,
+          availableWidth / currentLayout.width,
+          availableHeight / currentLayout.height,
           1,
         ),
       );
 
       setZoom(nextZoom);
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          viewport.scrollLeft = Math.max(
-            0,
-            (layout.width * nextZoom - viewport.clientWidth) / 2,
-          );
-          viewport.scrollTop = Math.max(
-            0,
-            (layout.height * nextZoom - viewport.clientHeight) / 2,
-          );
-        });
+      scheduleAfterZoom(() => {
+        viewport.scrollLeft = Math.max(
+          0,
+          (currentLayout.width * nextZoom - viewport.clientWidth) / 2,
+        );
+        viewport.scrollTop = Math.max(
+          0,
+          (currentLayout.height * nextZoom - viewport.clientHeight) / 2,
+        );
+        syncLaneLabels();
       });
-    }
+    }, [scheduleAfterZoom, syncLaneLabels]);
 
-    function locate(eventId: string): void {
-      if (!layout) {
-        return;
-      }
+    const locate = useCallback(
+      (eventId: string): void => {
+        const currentLayout = layoutRef.current;
+        if (!currentLayout) {
+          return;
+        }
+        const node = currentLayout.nodeById.get(eventId);
+        if (!node) {
+          return;
+        }
+        const currentZoom = zoomRef.current;
+        scrollNodeIntoView(node, currentZoom < 0.65 ? 0.8 : currentZoom);
+      },
+      [scrollNodeIntoView],
+    );
 
-      const node = layout.nodeById.get(eventId);
+    const zoomAt = useCallback(
+      (factor: number, clientX?: number, clientY?: number): void => {
+        const viewport = viewportRef.current;
+        if (!viewport) {
+          return;
+        }
+        const currentZoom = zoomRef.current;
+        const nextZoom = clampZoom(currentZoom * factor);
+        if (nextZoom === currentZoom) {
+          return;
+        }
 
-      if (!node) {
-        return;
-      }
+        const bounds = viewport.getBoundingClientRect();
+        const anchorX =
+          clientX === undefined ? viewport.clientWidth / 2 : clientX - bounds.left;
+        const anchorY =
+          clientY === undefined ? viewport.clientHeight / 2 : clientY - bounds.top;
+        const worldX = (viewport.scrollLeft + anchorX) / currentZoom;
+        const worldY = (viewport.scrollTop + anchorY) / currentZoom;
 
-      scrollNodeIntoView(node, zoom < 0.65 ? 0.8 : zoom);
-    }
-
-    function zoomAt(
-      factor: number,
-      clientX?: number,
-      clientY?: number,
-    ): void {
-      const viewport = viewportRef.current;
-
-      if (!viewport) {
-        return;
-      }
-
-      const nextZoom = clampZoom(zoom * factor);
-
-      if (nextZoom === zoom) {
-        return;
-      }
-
-      const bounds = viewport.getBoundingClientRect();
-      const anchorX =
-        clientX === undefined
-          ? viewport.clientWidth / 2
-          : clientX - bounds.left;
-      const anchorY =
-        clientY === undefined
-          ? viewport.clientHeight / 2
-          : clientY - bounds.top;
-      const worldX = (viewport.scrollLeft + anchorX) / zoom;
-      const worldY = (viewport.scrollTop + anchorY) / zoom;
-
-      setZoom(nextZoom);
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          viewport.scrollLeft = Math.max(
-            0,
-            worldX * nextZoom - anchorX,
-          );
-          viewport.scrollTop = Math.max(
-            0,
-            worldY * nextZoom - anchorY,
-          );
+        setZoom(nextZoom);
+        scheduleAfterZoom(() => {
+          viewport.scrollLeft = Math.max(0, worldX * nextZoom - anchorX);
+          viewport.scrollTop = Math.max(0, worldY * nextZoom - anchorY);
+          syncLaneLabels();
         });
-      });
-    }
+      },
+      [scheduleAfterZoom, syncLaneLabels],
+    );
 
-    function zoomBy(factor: number): void {
-      zoomAt(factor);
-    }
+    const zoomBy = useCallback(
+      (factor: number): void => {
+        zoomAt(factor);
+      },
+      [zoomAt],
+    );
 
-    function focusNode(eventId: string): void {
-      const viewport = viewportRef.current;
-
-      if (!viewport) {
-        return;
-      }
-
-      locate(eventId);
-      window.requestAnimationFrame(() => {
-        findNodeButton(viewport, eventId)?.focus({
-          preventScroll: true,
+    const focusNode = useCallback(
+      (eventId: string): void => {
+        const viewport = viewportRef.current;
+        if (!viewport) {
+          return;
+        }
+        locate(eventId);
+        const frame = window.requestAnimationFrame(() => {
+          findNodeButton(viewport, eventId)?.focus({
+            preventScroll: true,
+          });
         });
-      });
-    }
+        pendingFramesRef.current.push(frame);
+      },
+      [locate],
+    );
 
-    useImperativeHandle(ref, () => ({
-      zoomBy,
-      fit,
-      locate,
-      focusNode,
-    }));
+    useImperativeHandle(
+      ref,
+      () => ({
+        zoomBy,
+        fit,
+        locate,
+        focusNode,
+      }),
+      [fit, focusNode, locate, zoomBy],
+    );
 
     useEffect(() => {
-      didInitialPositionRef.current = false;
-      setZoom(1);
-    }, [layout]);
+      return () => {
+        cancelPendingFrames();
+        if (scrollFrameRef.current !== null) {
+          window.cancelAnimationFrame(scrollFrameRef.current);
+          scrollFrameRef.current = null;
+        }
+      };
+    }, [cancelPendingFrames]);
+
+    useEffect(() => {
+      if (lastBookIdRef.current !== graph.book.id) {
+        lastBookIdRef.current = graph.book.id;
+        didInitialPositionRef.current = false;
+        setZoom(1);
+      }
+    }, [graph.book.id]);
 
     useLayoutEffect(() => {
       const viewport = viewportRef.current;
-
       if (!viewport) {
         return;
       }
@@ -360,27 +366,31 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
           width: viewport.clientWidth,
           height: viewport.clientHeight,
         };
-
         setViewportSize((current) =>
           current.width === nextSize.width &&
           current.height === nextSize.height
             ? current
             : nextSize,
         );
+        syncLaneLabels();
       };
 
       updateSize();
       const observer = new window.ResizeObserver(updateSize);
       observer.observe(viewport);
-
       return () => {
         observer.disconnect();
       };
-    }, []);
+    }, [syncLaneLabels]);
 
     useEffect(() => {
       onZoomChange?.(Math.round(zoom * 100));
-    }, [onZoomChange, zoom]);
+      syncLaneLabels();
+    }, [onZoomChange, syncLaneLabels, zoom]);
+
+    useEffect(() => {
+      syncLaneLabels();
+    }, [syncLaneLabels]);
 
     useEffect(() => {
       if (
@@ -417,8 +427,10 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       }
     }, [
       activeBranchId,
+      fit,
       graph.branches,
       layout,
+      locate,
       selectedEventId,
       viewportSize.height,
       viewportSize.width,
@@ -426,7 +438,6 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
 
     useEffect(() => {
       const viewport = viewportRef.current;
-
       if (!viewport) {
         return;
       }
@@ -435,7 +446,6 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
         if (!event.ctrlKey && !event.metaKey) {
           return;
         }
-
         event.preventDefault();
         zoomAt(
           event.deltaY < 0 ? 1.12 : 0.9,
@@ -447,11 +457,10 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       viewport.addEventListener("wheel", handleWheel, {
         passive: false,
       });
-
       return () => {
         viewport.removeEventListener("wheel", handleWheel);
       };
-    }, [layout, zoom]);
+    }, [zoomAt]);
 
     function handlePointerDown(
       event: ReactPointerEvent<HTMLDivElement>,
@@ -626,16 +635,35 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
     }
 
     function handleViewportScroll(): void {
-      const viewport = viewportRef.current;
-
-      if (!viewport) {
+      if (scrollFrameRef.current !== null) {
         return;
       }
-
-      setViewportScroll({
-        top: viewport.scrollTop,
+      scrollFrameRef.current = window.requestAnimationFrame(() => {
+        scrollFrameRef.current = null;
+        syncLaneLabels();
       });
     }
+
+    const focusedEventIds = useMemo(() => {
+      const focused = new Set<string>();
+      if (!layout || !selectedEventId) {
+        return focused;
+      }
+      let currentId: string | null = selectedEventId;
+      while (currentId && !focused.has(currentId)) {
+        focused.add(currentId);
+        currentId = layout.nodeById.get(currentId)?.event.predecessorId ?? null;
+      }
+      for (const edge of layout.causalEdges) {
+        if (edge.sourceEventId === selectedEventId) {
+          focused.add(edge.targetEventId);
+        }
+        if (edge.targetEventId === selectedEventId) {
+          focused.add(edge.sourceEventId);
+        }
+      }
+      return focused;
+    }, [layout, selectedEventId]);
 
     if (!layout) {
       return (
@@ -648,32 +676,16 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
       );
     }
 
-    const focusedEventIds = new Set<string>();
-    if (selectedEventId) {
-      const nodeLookup = new Map(layout.nodes.map((n) => [n.event.id, n]));
-      let currentId: string | null = selectedEventId;
-      while (currentId && !focusedEventIds.has(currentId)) {
-        focusedEventIds.add(currentId);
-        currentId = nodeLookup.get(currentId)?.event.predecessorId ?? null;
-      }
-      for (const edge of layout.causalEdges) {
-        if (edge.sourceEventId === selectedEventId) {
-          focusedEventIds.add(edge.targetEventId);
-        }
-        if (edge.targetEventId === selectedEventId) {
-          focusedEventIds.add(edge.sourceEventId);
-        }
-      }
-    }
-
     return (
       <section className="graph-shell" aria-label="史书关系图">
         <div className="graph-frame">
+          {/* biome-ignore lint/a11y/useSemanticElements: div viewport preserves overflow layout contract */}
           <div
             ref={viewportRef}
             className={`graph-viewport${isPanning ? " graph-viewport--panning" : ""}`}
             role="region"
             aria-label="可平移缩放的关系图"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable graph viewport supports keyboard arrow panning
             tabIndex={0}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
@@ -870,17 +882,26 @@ const GraphCanvas = forwardRef<GraphCanvasHandle, GraphCanvasProps>(
             </div>
           </div>
 
+          {/* biome-ignore lint/a11y/useSemanticElements: overlay container preserves absolute lane positioning */}
           <div
             className="graph-lane-overlay"
             role="list"
             aria-label="分支泳道"
           >
-            {visibleLaneLabels.map(({ lane, top }) => (
+            {layout.lanes.map((lane) => (
+              // biome-ignore lint/a11y/useSemanticElements: lane label overlay item matches role="list" parent
               <div
+                ref={(el) => {
+                  if (el) {
+                    laneLabelRefs.current.set(lane.branchId, el);
+                  } else {
+                    laneLabelRefs.current.delete(lane.branchId);
+                  }
+                }}
                 className={`graph-lane-label${lane.branchId === activeBranchId ? " graph-lane-label--active" : ""}`}
                 key={lane.branchId}
                 data-branch-lane-id={lane.branchId}
-                style={{ top }}
+                style={{ top: 0, visibility: "hidden" }}
                 role="listitem"
               >
                 <span>{lane.name}</span>

@@ -2,6 +2,7 @@ import {
   type FormEvent,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -142,6 +143,10 @@ interface BooksListProps {
 }
 
 function BooksList({ books, canWrite }: BooksListProps) {
+  const savedPaths = useMemo(
+    () => new Map(books.map((book) => [book.id, shelfBookPath(book)])),
+    [books],
+  );
   return (
     <ol className="book-list">
       {books.map((book) => {
@@ -153,7 +158,7 @@ function BooksList({ books, canWrite }: BooksListProps) {
           <li className="book-item" key={book.id}>
             <AppLink
               className="book-link"
-              href={shelfBookPath(book)}
+              href={savedPaths.get(book.id) ?? bookPath(book.id, book.baselineBranchId)}
               aria-label={`打开《${title}》`}
             >
               <span className="book-copy">
@@ -240,6 +245,7 @@ function CreateBookForm({
           <div className="field">
             <label htmlFor={titleId}>史书标题</label>
             <input
+              // biome-ignore lint/a11y/noAutofocus: user explicitly opened the create book form
               autoFocus
               className="input"
               id={titleId}
@@ -323,6 +329,8 @@ export default function ShelfPage() {
   }, []);
 
   useEffect(() => {
+    void requestKey;
+    void authenticated;
     const controller = new AbortController();
     setState({ status: "loading" });
 
@@ -487,7 +495,6 @@ export default function ShelfPage() {
         <div
           className="shelf-content"
           aria-busy={state.status === "loading"}
-          aria-live={state.status === "error" ? "assertive" : "polite"}
         >
           {state.status === "loading" && (
             <>

@@ -36,7 +36,7 @@ export function useLocation(): string {
 
 export function navigate(
   href: string,
-  options: { replace?: boolean } = {},
+  options: { replace?: boolean; scroll?: boolean } = {},
 ): void {
   const current = getLocationSnapshot();
 
@@ -48,7 +48,9 @@ export function navigate(
     window.history.replaceState(null, "", href);
   } else {
     window.history.pushState(null, "", href);
-    window.scrollTo({ top: 0, left: 0 });
+    if (options.scroll !== false) {
+      window.scrollTo({ top: 0, left: 0 });
+    }
   }
 
   window.dispatchEvent(new Event(navigationEvent));

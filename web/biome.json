@@ -12,18 +12,9 @@
     "enabled": true,
     "rules": {
       "preset": "recommended",
-      "a11y": {
-        "noAutofocus": "off",
-        "noNoninteractiveTabindex": "off",
-        "useAriaPropsSupportedByRole": "off",
-        "useSemanticElements": "off"
-      },
       "complexity": {
         "noImportantStyles": "off",
         "useOptionalChain": "off"
-      },
-      "correctness": {
-        "useExhaustiveDependencies": "off"
       },
       "style": {
         "noDescendingSpecificity": "off",

@@ -162,6 +162,8 @@ export default function AgentHandoff({
   const request = useRef<AbortController | null>(null);
   const autoTriggered = useRef(false);
   useEffect(() => {
+    void bookId;
+    void branch.id;
     return () => {
       request.current?.abort();
       setPreview(null);
@@ -169,6 +171,7 @@ export default function AgentHandoff({
     };
   }, [bookId, branch.id]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: auto-preview runs only when defaultOpen transitions to true
   useEffect(() => {
     if (defaultOpen && !autoTriggered.current) {
       autoTriggered.current = true;
@@ -376,8 +379,10 @@ export default function AgentHandoff({
                 <h3>交接预览</h3>
                 <p>末尾 ID 与选中事件 ID 均已固定在此预览中。</p>
               </div>
+              {/* biome-ignore lint/a11y/useSemanticElements: preformatted instruction text uses region label for screen readers */}
               <pre
                 className="agent-handoff__preview"
+                role="region"
                 aria-label="Agent 交接指令预览"
               >
                 {preview.instruction}

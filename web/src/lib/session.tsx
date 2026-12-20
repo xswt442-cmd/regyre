@@ -3,14 +3,17 @@ import {
   type FormEvent,
   type MouseEvent,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { setUnauthorizedHandler } from "./books";
 import { clearAllLastLocations } from "./routing";
+import { useFocusTrap } from "./useFocusTrap";
 
 export type AppMode = "local" | "hosted";
 
@@ -61,6 +64,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    void attempt;
     const controller = new AbortController();
     probeSession(controller.signal)
       .then((next) => {
@@ -96,7 +100,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setAttempt((n) => n + 1);
   }
 
-  async function logout() {
+  const openLogin = useCallback(() => setLoginOpen(true), []);
+
+  const logout = useCallback(async () => {
     if (loggingOut) {
       return;
     }
@@ -118,7 +124,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       setLoggingOut(false);
     }
-  }
+  }, [loggingOut]);
+
+  const contextValue = useMemo<SessionContextValue | null>(
+    () =>
+      state
+        ? {
+            ...state,
+            canWrite: state.authenticated || sessionExpired,
+            loggingOut,
+            openLogin,
+            logout,
+          }
+        : null,
+    [state, sessionExpired, loggingOut, openLogin, logout],
+  );
 
   if (error) {
     return (
@@ -132,7 +152,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       </main>
     );
   }
-  if (!state) {
+  if (!state || !contextValue) {
     return (
       <main className="page" id="main-content">
         <section className="state-panel" role="status">
@@ -142,15 +162,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     );
   }
   return (
-    <SessionContext.Provider
-      value={{
-        ...state,
-        canWrite: state.authenticated || sessionExpired,
-        loggingOut,
-        openLogin: () => setLoginOpen(true),
-        logout,
-      }}
-    >
+    <SessionContext.Provider value={contextValue}>
       {children}
       {loginOpen && (
         <OwnerLoginDialog
@@ -189,7 +201,6 @@ function OwnerLoginDialog({ notice, onClose, onLoggedIn }: OwnerLoginDialogProps
   const dialogRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -197,54 +208,13 @@ function OwnerLoginDialog({ notice, onClose, onLoggedIn }: OwnerLoginDialogProps
   const [passwordInvalid, setPasswordInvalid] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    emailRef.current?.focus();
-    return () => {
-      previousFocusRef.current?.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        if (!submitting) {
-          event.preventDefault();
-          onClose();
-        }
-        return;
-      }
-      if (event.key !== "Tab" || !dialogRef.current) {
-        return;
-      }
-      const focusable = Array.from(
-        dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), [href], select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length === 0) {
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) {
-        return;
-      }
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, submitting]);
+  useFocusTrap({
+    active: true,
+    containerRef: dialogRef,
+    initialFocusRef: emailRef,
+    canClose: !submitting,
+    onEscape: onClose,
+  });
 
   function handleBackdropClick(event: MouseEvent<HTMLDivElement>) {
     if (event.target === event.currentTarget && !submitting) {
@@ -301,18 +271,13 @@ function OwnerLoginDialog({ notice, onClose, onLoggedIn }: OwnerLoginDialogProps
   }
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape key dismissal is handled by useFocusTrap
     <div
       className="login-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby={`${baseId}-title`}
       onClick={handleBackdropClick}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !submitting) {
-          event.preventDefault();
-          onClose();
-        }
-      }}
     >
       <div className="login-dialog" ref={dialogRef}>
         <header className="login-dialog__header">

@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -31,6 +33,7 @@ import {
   saveLastLocation,
   useDocumentTitle,
 } from "../lib/routing";
+import { useFocusTrap } from "../lib/useFocusTrap";
 import { useSession } from "../lib/session";
 import "../styles/graph-page.css";
 
@@ -259,48 +262,83 @@ export default function GraphPage({
   const [zoomPercentage, setZoomPercentage] = useState(100);
   const [forkOpen, setForkOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const detailPanelRef = useRef<HTMLElement>(null);
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia("(max-width: 900px)").matches : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const mq = window.matchMedia("(max-width: 900px)");
+    const update = () => setIsNarrow(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const data = state.status === "ready" ? state.data : null;
-  const location = data
-    ? resolveLocation(data, branchParam, eventParam)
-    : null;
+  const location = useMemo(
+    () => (data ? resolveLocation(data, branchParam, eventParam) : null),
+    [data, branchParam, eventParam],
+  );
   const activeBranch = location?.branch ?? null;
   const selectedEvent = location?.event ?? null;
   const selectedEventId = selectedEvent?.id ?? null;
   const invalidBranch = location?.invalidBranch ?? false;
   const invalidEvent = location?.invalidEvent ?? false;
   const switchedBranch = location?.switchedBranch ?? false;
-  const eventById = new Map(
-    data?.events.map((event) => [event.id, event]) ?? [],
+  const eventById = useMemo(
+    () => new Map(data?.events.map((event) => [event.id, event]) ?? []),
+    [data],
   );
-  const lineage = data
-    ? branchLineage(data.branches, activeBranch)
-    : [];
-  const visibleHistory = data && activeBranch ? visibleEventIds(data, activeBranch) : null;
-  const ancestorHypotheses = lineage
-    .slice(1)
-    .filter((branch) => branch.forkEventId && visibleHistory?.has(branch.forkEventId));
-  const selectedCausality =
-    data && selectedEvent
-      ? data.causality.filter(
-          (edge) =>
-            edge.sourceEventId === selectedEvent.id ||
-            edge.targetEventId === selectedEvent.id,
-        )
-      : [];
-  const selectedBranch =
-    data && selectedEvent
-      ? data.branches.find((branch) => branch.id === selectedEvent.branchId) ??
-        null
-      : null;
+  const lineage = useMemo(
+    () => (data ? branchLineage(data.branches, activeBranch) : []),
+    [data, activeBranch],
+  );
+  const visibleHistory = useMemo(
+    () => (data && activeBranch ? visibleEventIds(data, activeBranch) : null),
+    [data, activeBranch],
+  );
+  const ancestorHypotheses = useMemo(
+    () =>
+      lineage
+        .slice(1)
+        .filter(
+          (branch) => branch.forkEventId && visibleHistory?.has(branch.forkEventId),
+        ),
+    [lineage, visibleHistory],
+  );
+  const selectedCausality = useMemo(
+    () =>
+      data && selectedEvent
+        ? data.causality.filter(
+            (edge) =>
+              edge.sourceEventId === selectedEvent.id ||
+              edge.targetEventId === selectedEvent.id,
+          )
+        : [],
+    [data, selectedEvent],
+  );
+  const selectedBranch = useMemo(
+    () =>
+      data && selectedEvent
+        ? data.branches.find((branch) => branch.id === selectedEvent.branchId) ?? null
+        : null,
+    [data, selectedEvent],
+  );
   const forkHypothesis =
     activeBranch?.forkEventId === selectedEventId
       ? activeBranch.hypothesis.trim()
       : "";
-  const compareBranches =
-    data && activeBranch && selectedEventId
-      ? comparisonPair(data.branches, selectedEventId, activeBranch.id)
-      : null;
+  const compareBranches = useMemo(
+    () =>
+      data && activeBranch && selectedEventId
+        ? comparisonPair(data.branches, selectedEventId, activeBranch.id)
+        : null,
+    [data, activeBranch, selectedEventId],
+  );
   const headEvent =
     activeBranch?.headEventId
       ? eventById.get(activeBranch.headEventId) ?? null
@@ -316,60 +354,39 @@ export default function GraphPage({
     }
   }, [state.status]);
 
-  useEffect(() => {
-    if (!handoffOpen) {
-      return;
+  const closeHandoff = useCallback(() => setHandoffOpen(false), []);
+  useFocusTrap({
+    active: handoffOpen,
+    containerRef: handoffDialogRef,
+    initialFocusRef: handoffCloseRef,
+    onEscape: closeHandoff,
+  });
+
+  const closeDetail = useCallback((): void => {
+    const focusEventId = selectedEventId;
+
+    setForkOpen(false);
+    navigate(graphPath(bookId, activeBranch?.id ?? null, null), {
+      replace: true,
+      scroll: false,
+    });
+
+    if (focusEventId) {
+      window.requestAnimationFrame(() => {
+        canvasRef.current?.focusNode(focusEventId);
+      });
     }
+  }, [activeBranch?.id, bookId, selectedEventId]);
 
-    const previousFocus =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    handoffCloseRef.current?.focus();
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setHandoffOpen(false);
-        return;
-      }
-
-      if (event.key !== "Tab" || !handoffDialogRef.current) {
-        return;
-      }
-
-      const focusable = Array.from(
-        handoffDialogRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      const first = focusable[0];
-      const last = focusable.at(-1);
-
-      if (!first || !last) {
-        event.preventDefault();
-        return;
-      }
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      if (previousFocus?.isConnected) {
-        previousFocus.focus();
-      }
-    };
-  }, [handoffOpen]);
+  useFocusTrap({
+    active: isNarrow && Boolean(selectedEvent) && !handoffOpen && !forkOpen,
+    containerRef: detailPanelRef,
+    initialFocusRef: detailHeadingRef,
+    onEscape: closeDetail,
+  });
 
   useEffect(() => {
+    void requestKey;
     const controller = new AbortController();
     setState({ status: "loading" });
     setNotice(null);
@@ -398,6 +415,7 @@ export default function GraphPage({
     };
   }, [bookId, requestKey]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: depends on activeBranch identity/head fields to avoid needless URL rewrites
   useEffect(() => {
     if (!data || !activeBranch) {
       return;
@@ -445,6 +463,7 @@ export default function GraphPage({
     switchedBranch,
   ]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: locate only when selected event or active branch head changes
   useEffect(() => {
     if (!activeBranch) {
       return;
@@ -498,66 +517,6 @@ export default function GraphPage({
     };
   }, [copyMessage]);
 
-  function closeDetail(): void {
-    const focusEventId = selectedEventId;
-
-    setForkOpen(false);
-    navigate(
-      graphPath(bookId, activeBranch?.id ?? null, null),
-      { replace: true },
-    );
-
-    if (focusEventId) {
-      window.requestAnimationFrame(() => {
-        canvasRef.current?.focusNode(focusEventId);
-      });
-    }
-  }
-
-  useEffect(() => {
-    if (handoffOpen || (!selectedEvent && !forkOpen)) {
-      return;
-    }
-
-    function handleKeyDown(event: KeyboardEvent): void {
-      if (event.key !== "Escape") {
-        return;
-      }
-
-      if (
-        event.target instanceof Node &&
-        document.querySelector(".appearance-menu")?.contains(event.target)
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-
-      if (forkOpen) {
-        setForkOpen(false);
-        window.requestAnimationFrame(() => {
-          forkButtonRef.current?.focus();
-        });
-        return;
-      }
-
-      closeDetail();
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [
-    forkOpen,
-    handoffOpen,
-    selectedEvent,
-    selectedEventId,
-    activeBranch?.id,
-    bookId,
-  ]);
-
   function selectEvent(eventId: string): void {
     if (!data || !activeBranch) {
       return;
@@ -568,10 +527,7 @@ export default function GraphPage({
 
     setForkOpen(false);
     setNotice(null);
-    navigate(graphPath(bookId, targetBranch.id, eventId));
-    window.requestAnimationFrame(() => {
-      canvasRef.current?.locate(eventId);
-    });
+    navigate(graphPath(bookId, targetBranch.id, eventId), { scroll: false });
   }
 
   function handleBranchChange(nextBranchId: string): void {
@@ -587,15 +543,7 @@ export default function GraphPage({
 
     setForkOpen(false);
     setNotice(null);
-    navigate(
-      graphPath(bookId, branch.id, headEventId),
-    );
-
-    if (headEventId) {
-      window.requestAnimationFrame(() => {
-        canvasRef.current?.locate(headEventId);
-      });
-    }
+    navigate(graphPath(bookId, branch.id, headEventId), { scroll: false });
   }
 
   async function copyGraphLink(): Promise<void> {
@@ -656,8 +604,13 @@ export default function GraphPage({
         branch.id,
         branch.headEventId ?? input.eventId,
       ),
+      { scroll: false },
     );
-    setRequestKey((value) => value + 1);
+    fetchGraph(bookId)
+      .then((freshGraph) => {
+        setState({ status: "ready", data: freshGraph });
+      })
+      .catch(() => undefined);
   }
 
   if (state.status === "loading") {
@@ -782,7 +735,9 @@ export default function GraphPage({
           </li>
         </ul>
 
+        {/* biome-ignore lint/a11y/useSemanticElements: flex toolbar group preserves layout */}
         <div className="graph-page-zoom" role="group" aria-label="图缩放与定位">
+          {/* biome-ignore lint/a11y/useSemanticElements: flex stepper group preserves layout */}
           <div
             className="graph-page-zoom__stepper"
             role="group"
@@ -808,6 +763,7 @@ export default function GraphPage({
               +
             </button>
           </div>
+          {/* biome-ignore lint/a11y/useSemanticElements: flex action group preserves layout */}
           <div
             className="graph-page-zoom__actions"
             role="group"
@@ -948,8 +904,12 @@ export default function GraphPage({
               aria-hidden="true"
               tabIndex={-1}
             />
+            {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: aside becomes modal dialog on narrow viewports */}
             <aside
+              ref={detailPanelRef}
               className="graph-detail"
+              role={isNarrow ? "dialog" : undefined}
+              aria-modal={isNarrow ? true : undefined}
               aria-labelledby="graph-detail-title"
             >
               <header className="graph-detail__header">

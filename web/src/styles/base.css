@@ -140,6 +140,7 @@ p {
 .header-nav {
   display: flex;
   align-items: center;
+  gap: var(--space-3);
 }
 
 .header-link {
@@ -1747,10 +1748,6 @@ html.font-mono .shelf-intro h1 {
 .login-dialog__header h2 {
   margin: 0;
   font-size: 1.25rem;
-}
-
-.header-nav {
-  gap: var(--space-3);
 }
 
 .appearance-menu {

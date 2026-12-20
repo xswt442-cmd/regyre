@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -518,9 +519,10 @@ export default function ComparePage({
   const [activeSide, setActiveSide] = useState<SideName>("left");
 
   const graph = state.status === "ready" ? state.data : null;
-  const resolution = graph
-    ? resolveComparison(graph, anchorId, leftId, rightId)
-    : null;
+  const resolution = useMemo(
+    () => (graph ? resolveComparison(graph, anchorId, leftId, rightId) : null),
+    [graph, anchorId, leftId, rightId],
+  );
   const bookTitle =
     graph?.book.title.trim() ||
     (graph ? "未命名史书" : "分支比较");
@@ -534,6 +536,7 @@ export default function ComparePage({
   }, [state.status]);
 
   useEffect(() => {
+    void requestKey;
     const controller = new AbortController();
     setState({ status: "loading" });
 
@@ -571,6 +574,7 @@ export default function ComparePage({
         nextLeftId,
         nextRightId,
       ),
+      { scroll: false },
     );
   }
 
@@ -779,6 +783,7 @@ export default function ComparePage({
         </ol>
       </section>
 
+      {/* biome-ignore lint/a11y/useSemanticElements: flex tab strip preserves layout */}
       <div
         className="compare-side-tabs"
         role="group"

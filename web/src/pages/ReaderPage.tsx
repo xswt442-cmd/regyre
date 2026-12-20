@@ -151,6 +151,7 @@ export default function ReaderPage({
       ? loadedBranch
       : null;
   const reloadControllerRef = useRef<AbortController | null>(null);
+  const lastScrolledKeyRef = useRef<string | null>(null);
   const branchSnapshotEpochRef = useRef(0);
   const activeViewRef = useRef({
     bookId,
@@ -201,6 +202,8 @@ export default function ReaderPage({
   }, []);
 
   useEffect(() => {
+    void bookId;
+    void effectiveBranchId;
     branchSnapshotEpochRef.current += 1;
     reloadControllerRef.current?.abort();
     reloadControllerRef.current = null;
@@ -213,6 +216,7 @@ export default function ReaderPage({
   }, [bookState.status]);
 
   useEffect(() => {
+    void bookRequestKey;
     const controller = new AbortController();
     setBookState({ status: "loading" });
     setBranchState({ status: "idle" });
@@ -271,6 +275,7 @@ export default function ReaderPage({
     });
   }, [bookId, branchParam, effectiveBranchId, eventParam, location]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: isCurrentSnapshotRequest is a stable ref-backed helper
   useEffect(() => {
     if (!effectiveBranchId) {
       return;
@@ -307,17 +312,19 @@ export default function ReaderPage({
             ),
           };
         });
-        void Promise.all([
-          fetchBook(bookId, controller.signal),
-          fetchBranches(bookId, controller.signal),
-        ])
-          .then(([book, branches]) => {
-            if (!isCurrentSnapshotRequest(bookId, detail.branch.id, epoch, controller.signal)) {
-              return;
-            }
-            setBookState({ status: "ready", book, branches });
-          })
-          .catch(() => undefined);
+        if (branchRequestKey > 0) {
+          void Promise.all([
+            fetchBook(bookId, controller.signal),
+            fetchBranches(bookId, controller.signal),
+          ])
+            .then(([book, branches]) => {
+              if (!isCurrentSnapshotRequest(bookId, detail.branch.id, epoch, controller.signal)) {
+                return;
+              }
+              setBookState({ status: "ready", book, branches });
+            })
+            .catch(() => undefined);
+        }
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) {
@@ -375,6 +382,12 @@ export default function ReaderPage({
       return;
     }
 
+    const scrollKey = `${bookId}:${effectiveBranchId}:${eventParam}`;
+    if (lastScrolledKeyRef.current === scrollKey) {
+      return;
+    }
+    lastScrolledKeyRef.current = scrollKey;
+
     const frame = window.requestAnimationFrame(() => {
       document
         .getElementById(`event-${eventParam}`)
@@ -384,7 +397,7 @@ export default function ReaderPage({
     return () => {
       window.cancelAnimationFrame(frame);
     };
-  }, [eventParam, readyBranch]);
+  }, [bookId, effectiveBranchId, eventParam, readyBranch]);
 
   useEffect(() => {
     if (!copyMessage) {
@@ -624,7 +637,9 @@ export default function ReaderPage({
       });
       setBranchState({ status: "ready", detail });
       saveLastLocation(targetBookId, detail.branch.id, targetEventId);
-      navigate(bookPath(targetBookId, detail.branch.id, targetEventId));
+      navigate(bookPath(targetBookId, detail.branch.id, targetEventId), {
+        scroll: false,
+      });
     } catch (error) {
       if (controller.signal.aborted && !isCurrentSnapshotRequest(targetBookId, targetBranchId, epoch)) {
         return result;
@@ -817,6 +832,7 @@ export default function ReaderPage({
           <p>{description}</p>
         </div>
 
+        {/* biome-ignore lint/a11y/useSemanticElements: flex controls group preserves layout */}
         <div className="reader-controls" role="group" aria-label="阅读控制">
           <div className="branch-control">
             <label htmlFor="branch-select">分支</label>

@@ -114,16 +114,16 @@ export default function AppearanceMenu() {
         外观
       </button>
       {open && (
-        <div
+        <section
           className="appearance-popover"
           id={panelId}
-          role="region"
           aria-label="外观设置"
         >
           <div className="appearance-group">
             <span className="appearance-group__label">配色方案</span>
             <div className="appearance-swatches" role="radiogroup" aria-label="配色方案">
               {SCHEME_OPTIONS.map((option) => (
+                // biome-ignore lint/a11y/useSemanticElements: custom roving-tabindex radio button matches visual chip design
                 <button
                   key={option.id}
                   type="button"
@@ -166,6 +166,7 @@ export default function AppearanceMenu() {
             <span className="appearance-group__label">字体风格</span>
             <div className="appearance-segments" role="radiogroup" aria-label="字体风格">
               {FONT_OPTIONS.map((option) => (
+                // biome-ignore lint/a11y/useSemanticElements: custom roving-tabindex radio button matches segmented control design
                 <button
                   key={option.id}
                   type="button"
@@ -195,6 +196,7 @@ export default function AppearanceMenu() {
             <span className="appearance-group__label">画面氛围</span>
             <div className="appearance-segments" role="radiogroup" aria-label="画面氛围">
               {SURFACE_OPTIONS.map((option) => (
+                // biome-ignore lint/a11y/useSemanticElements: custom roving-tabindex radio button matches segmented control design
                 <button
                   key={option.id}
                   type="button"
@@ -224,6 +226,7 @@ export default function AppearanceMenu() {
             <span className="appearance-group__label">动效反馈</span>
             <div className="appearance-segments" role="radiogroup" aria-label="动效反馈">
               {MOTION_OPTIONS.map((option) => (
+                // biome-ignore lint/a11y/useSemanticElements: custom roving-tabindex radio button matches segmented control design
                 <button
                   key={option.id}
                   type="button"
@@ -248,7 +251,7 @@ export default function AppearanceMenu() {
               ))}
             </div>
           </div>
-        </div>
+        </section>
       )}
     </div>
   );

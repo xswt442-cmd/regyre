@@ -126,6 +126,7 @@ export default function ForkForm({
             aria-invalid={Boolean(errors.name)}
             aria-describedby={errors.name ? nameErrorId : undefined}
             autoComplete="off"
+            // biome-ignore lint/a11y/noAutofocus: user explicitly opened the fork form dialog
             autoFocus
             disabled={submitting}
           />

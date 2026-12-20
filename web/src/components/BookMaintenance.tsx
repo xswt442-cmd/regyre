@@ -155,6 +155,7 @@ function BookEditForm({
     currentVisibility !== snapshot.visibility;
   const staleDraft = isDirty && externallyChanged;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: snapshot.revision is read inside guard to prevent rolling back newer local saves
   useEffect(() => {
     if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
       setTitle(book.title);
@@ -452,6 +453,7 @@ function BranchEditForm({
     currentHypothesis !== snapshot.hypothesis;
   const staleDraft = isDirty && externallyChanged;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: snapshot.revision is read inside guard to prevent rolling back newer local saves
   useEffect(() => {
     if (!isDirty && externallyChanged && expectedRevision >= snapshot.revision) {
       setName(branch.name);

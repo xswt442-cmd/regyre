@@ -43,15 +43,6 @@ html.motion-flow {
   }
 }
 
-@keyframes popover-enter-calm {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @keyframes popover-enter-flow {
   from {
     opacity: 0;
