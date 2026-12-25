@@ -10,8 +10,19 @@ export function filename(target) {
   return `regyre-v${version}-${target}-amd64${target === "windows" ? ".exe" : ""}`;
 }
 
+export function desktopFilename(target) {
+  if (!targets.includes(target)) throw new Error("Expected linux or windows");
+  return target === "windows"
+    ? `regyre-desktop-v${version}-windows-amd64.exe`
+    : `regyre-desktop-v${version}-linux-amd64.AppImage`;
+}
+
+export function releaseAssets(platforms) {
+  return [...platforms.map(filename), ...platforms.map(desktopFilename)];
+}
+
 export function checksums(dir, platforms) {
-  const names = platforms.map(filename);
+  const names = releaseAssets(platforms);
   const lines = names.map(name => {
     const digest = createHash("sha256").update(readFileSync(join(dir, name))).digest("hex");
     return `${digest}  ${name}\n`;

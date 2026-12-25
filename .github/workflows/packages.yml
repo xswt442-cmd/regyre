@@ -22,6 +22,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
+      - name: Install pinned appimagetool
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/appimagetool-x86_64.AppImage"
+          curl -fsSL -o "$tool" "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tool" | sha256sum --check -
+          chmod +x "$tool"
+          echo "APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
       - name: Build standalone executable
         run: node scripts/package.mjs ${{ matrix.target }}
       - name: Verify checksum and run with a fresh SQLite database
@@ -34,6 +45,18 @@ jobs:
           bins=(dist/regyre-v*-${{ matrix.target }}-amd64${ext})
           test "${#bins[@]}" -eq 1
           node scripts/smoke.mjs "${bins[0]}"
+          ver="$(node -p "require('./web/package.json').version")"
+          if [ "${{ matrix.target }}" = "windows" ]; then
+            desktop_bins=(dist/regyre-desktop-v*-windows-amd64.exe)
+            test "${#desktop_bins[@]}" -eq 1
+            "${desktop_bins[0]}" --version > "$RUNNER_TEMP/desktop-version.txt"
+            grep -Fx "regyre-desktop $ver" "$RUNNER_TEMP/desktop-version.txt"
+          else
+            desktop_bins=(dist/regyre-desktop-v*-linux-amd64.AppImage)
+            test "${#desktop_bins[@]}" -eq 1
+            chmod +x "${desktop_bins[0]}"
+            APPIMAGE_EXTRACT_AND_RUN=1 "${desktop_bins[0]}" --version | grep -Fx "regyre-desktop $ver"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: regyre-${{ matrix.target }}

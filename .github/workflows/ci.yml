@@ -72,10 +72,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential
       - name: Go checks and dual-store integration
         run: |
-          test -z "$(gofmt -l cmd internal web)"
+          test -z "$(gofmt -l cmd internal web logo)"
           go vet ./...
           CGO_ENABLED=1 go test -race -p 1 -count=1 -v ./...
           CGO_ENABLED=0 go build -o bin/regyre ./cmd/regyre
+      - name: Desktop submodule checks
+        working-directory: desktop
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          CGO_ENABLED=0 go test -count=1 ./...
       - name: Upgrade the previous schema and repeat migration
         env:
           DATABASE_URL: postgres://postgres:ci@127.0.0.1/upgrade?sslmode=disable

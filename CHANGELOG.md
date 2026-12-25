@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.0.4]
+
+### 简体中文
+
+**新增**
+
+- 新增独立 `desktop/` 子模块与基于 MyGo 的轻量桌面客户端（Windows 无控制台单文件 `.exe`、Linux `.AppImage`），复用现有本地 SQLite 与 loopback HTTP/MCP 服务。
+- 支持系统托盘常驻、关闭主窗口最小化到托盘并保持 `/mcp` 在线，以及 `desktop.json` 原子持久化配置与原生设置小窗（端口策略、SQLite 路径与热重启失败回滚）。
+- 支持 WebView 外链转交系统默认浏览器、JSON/Markdown 导出原生保存对话框、渲染进程崩溃重载提示与固定端口冲突选择弹窗。
+
+**优化**
+
+- 将本地存储迁移、HTTP/MCP 服务装配与端口策略抽至 `internal/localapp`，支持默认自动回退端口与固定端口显式报错，并保持无头 CLI 零 GUI 依赖。
+
+### English
+
+**Added**
+
+- Added an isolated `desktop/` submodule and lightweight MyGo desktop client (console-free Windows `.exe` and Linux `.AppImage`) sharing the local SQLite and loopback HTTP/MCP runtime.
+- Added system tray residency to keep `/mcp` online when closing the main window, atomic `desktop.json` persistence, and a native settings window supporting port strategy, SQLite path, and hot-restart rollback.
+- Added WebView external link handoff to the default browser, native save dialogs for JSON/Markdown export, render-process crash reload prompts, and fixed-port conflict recovery dialogs.
+
+**Changed**
+
+- Extracted local storage migration, HTTP/MCP server assembly, and port policy into `internal/localapp`, supporting automatic port fallback and explicit fixed-port conflict errors while keeping the headless CLI free of GUI dependencies.
+
 ## [0.0.3] - 2026-12-21
 
 ### 简体中文

@@ -16,7 +16,7 @@ import (
 	"github.com/xswt442-cmd/regyre/logo"
 )
 
-var version = "dev"
+var version = "0.0.4"
 
 type desktopApp struct {
 	mu          sync.Mutex

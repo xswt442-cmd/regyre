@@ -66,7 +66,7 @@ jobs:
           node scripts/release.mjs "$tag" --assets dist > notes.md
           cd dist
           sha256sum --check SHA256SUMS
-          files=("regyre-$tag-linux-amd64" "regyre-$tag-windows-amd64.exe" SHA256SUMS)
+          files=("regyre-$tag-linux-amd64" "regyre-$tag-windows-amd64.exe" "regyre-desktop-$tag-windows-amd64.exe" "regyre-desktop-$tag-linux-amd64.AppImage" SHA256SUMS)
           if gh release view "$tag" --json isDraft > ../existing.json; then
             jq -e '.isDraft' ../existing.json
             gh release edit "$tag" --title "regyre $tag" --notes-file ../notes.md
