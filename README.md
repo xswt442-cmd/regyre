@@ -33,14 +33,28 @@
 
 ## 快速开始
 
-[下载发布程序](https://github.com/xswt442-cmd/regyre/releases/latest) · Linux amd64 与 Windows amd64 零依赖单二进制，内嵌网页界面与 SQLite，下载即可启动。
+[下载发布程序](https://github.com/xswt442-cmd/regyre/releases/latest) · 提供 Linux amd64 与 Windows amd64 的零依赖单二进制和桌面客户端，内嵌网页界面与 SQLite，下载即可启动。
+
+<details>
+<summary>桌面客户端 · Windows 与 Linux（托盘常驻 + 原生设置）</summary>
+
+Windows 下载 `regyre-desktop-v0.0.4-windows-amd64.exe` 后可直接双击启动，无控制台窗口。Linux 下载 `regyre-desktop-v0.0.4-linux-amd64.AppImage` 后授予执行权限并运行（需系统提供 GTK 4.14+ 与 WebKitGTK 6.0）：
+
+```sh
+chmod +x ./regyre-desktop-v0.0.4-linux-amd64.AppImage
+./regyre-desktop-v0.0.4-linux-amd64.AppImage
+```
+
+关闭主窗口默认最小化到系统托盘并保持 `/mcp` 在线；可通过托盘菜单复制 MCP 地址、在浏览器中打开，或在原生设置小窗调整端口策略、SQLite 路径和关窗行为。
+
+</details>
 
 <details>
 <summary>Linux · 直接运行单二进制（零配置 SQLite）</summary>
 
 ```sh
-chmod +x ./regyre-v0.0.3-linux-amd64
-./regyre-v0.0.3-linux-amd64 --open
+chmod +x ./regyre-v0.0.4-linux-amd64
+./regyre-v0.0.4-linux-amd64 --open
 ```
 
 </details>
@@ -49,7 +63,7 @@ chmod +x ./regyre-v0.0.3-linux-amd64
 <summary>Windows · 直接运行单二进制（PowerShell）</summary>
 
 ```powershell
-.\regyre-v0.0.3-windows-amd64.exe --open
+.\regyre-v0.0.4-windows-amd64.exe --open
 ```
 
 </details>

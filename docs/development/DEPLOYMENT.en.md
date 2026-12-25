@@ -2,7 +2,7 @@
 
 [简体中文](DEPLOYMENT.zh-CN.md)
 
-regyre has two deployment forms: a local single binary and private hosting. Both use the same Go domain service. They differ in storage backend, static asset source, and access boundary.
+regyre provides three runtime forms: a local single binary, a desktop client, and private hosting. All share the same Go domain service and differ in storage backend, desktop shell, static asset source, and access boundary.
 
 ## Local single binary
 
@@ -30,6 +30,22 @@ The first start creates the database directory, runs migrations, and checks SQLi
 The local binary embeds the Web build. Build with `npm --prefix web run build`, then build Go with `CGO_ENABLED=0`. Startup logs report the listening address, MCP address, and database location.
 
 `regyre migrate` runs migrations and exits. Normal startup runs the same migrations before listening. In hosted mode, `regyre migrate` requires only `REGYRE_MODE=hosted` and `DATABASE_URL`, with no HTTP listener or maintainer auth variables.
+
+## Desktop client
+
+The desktop client is built from the isolated `desktop/` submodule with `CGO_ENABLED=0`. It shares the default SQLite path and local loopback HTTP/MCP runtime:
+
+- Windows: launch `regyre-desktop-v0.0.4-windows-amd64.exe` directly with no console window.
+- Linux: run `chmod +x` on `regyre-desktop-v0.0.4-linux-amd64.AppImage` (requires system GTK 4.14+ and WebKitGTK 6.0: `libwebkitgtk-6.0-4` on Ubuntu/Debian, `webkitgtk6.0` on Fedora, `webkitgtk-6.0` on Arch).
+
+Pass `--version` to print the version and exit. Settings are stored in `regyre/desktop.json` under the user configuration directory (alongside the default `regyre.db`):
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `port` | `8080` | Target loopback port (`1`–`65535`). |
+| `portMode` | `"auto"` | `"auto"` falls back to a free port when busy; `"fixed"` prompts on conflict. |
+| `sqlitePath` | `""` | Empty uses the default SQLite path; otherwise points to a custom `.db` file. |
+| `closeBehavior` | `"minimize_to_tray"` | `"minimize_to_tray"` hides the window and keeps `/mcp` online; `"quit"` exits immediately. |
 
 ## Local container
 

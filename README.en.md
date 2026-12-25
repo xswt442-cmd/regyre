@@ -33,14 +33,28 @@ Branch directly from that June 1 showcase and suppose both companies stayed at t
 
 ## Quick start
 
-[Download a release](https://github.com/xswt442-cmd/regyre/releases/latest) for Linux amd64 or Windows amd64. Each download is a single zero-dependency executable with the web interface and SQLite built in.
+[Download a release](https://github.com/xswt442-cmd/regyre/releases/latest) for Linux amd64 or Windows amd64. Releases include both zero-dependency headless executables and desktop clients with the web interface and SQLite built in.
+
+<details>
+<summary>Desktop client · Windows and Linux (system tray + native settings)</summary>
+
+On Windows, launch `regyre-desktop-v0.0.4-windows-amd64.exe` directly with no console window. On Linux, grant execute permission to `regyre-desktop-v0.0.4-linux-amd64.AppImage` and run it (requires system GTK 4.14+ and WebKitGTK 6.0):
+
+```sh
+chmod +x ./regyre-desktop-v0.0.4-linux-amd64.AppImage
+./regyre-desktop-v0.0.4-linux-amd64.AppImage
+```
+
+Closing the main window minimizes to the system tray by default and keeps `/mcp` online. Use the tray menu to copy the MCP URL, open the reader in a browser, or open the native settings window to configure port policy, SQLite path, and close behavior.
+
+</details>
 
 <details>
 <summary>Linux · Run the single executable (zero-config SQLite)</summary>
 
 ```sh
-chmod +x ./regyre-v0.0.3-linux-amd64
-./regyre-v0.0.3-linux-amd64 --open
+chmod +x ./regyre-v0.0.4-linux-amd64
+./regyre-v0.0.4-linux-amd64 --open
 ```
 
 </details>
@@ -49,7 +63,7 @@ chmod +x ./regyre-v0.0.3-linux-amd64
 <summary>Windows · Run the single executable (PowerShell)</summary>
 
 ```powershell
-.\regyre-v0.0.3-windows-amd64.exe --open
+.\regyre-v0.0.4-windows-amd64.exe --open
 ```
 
 </details>
