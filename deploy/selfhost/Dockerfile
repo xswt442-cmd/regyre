@@ -6,7 +6,7 @@ COPY web web
 COPY logo logo
 RUN npm --prefix web run build
 
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.27-bookworm AS builder
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

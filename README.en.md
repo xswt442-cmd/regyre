@@ -66,7 +66,7 @@ docker compose -f deploy/selfhost/compose.yaml up --build -d
 </details>
 
 <details>
-<summary>Build from source · Go 1.26+, Node.js 24</summary>
+<summary>Build from source · Go 1.27+, Node.js 24</summary>
 
 Build the web bundle (embedded into Go) and launch locally (uses embedded SQLite by default):
 

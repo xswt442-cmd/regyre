@@ -66,7 +66,7 @@ docker compose -f deploy/selfhost/compose.yaml up --build -d
 </details>
 
 <details>
-<summary>从源码运行 · Go 1.26+、Node.js 24</summary>
+<summary>从源码运行 · Go 1.27+、Node.js 24</summary>
 
 先构建前端静态资源（供 Go 内嵌），再启动本地服务（默认使用嵌入式 SQLite）：
 
