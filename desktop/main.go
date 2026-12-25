@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -51,6 +52,70 @@ func (a *desktopApp) watchRuntimeErr(rt *localapp.Runtime) {
 			log.Printf("regyre-desktop: local server error: %v", err)
 		}
 	}()
+}
+
+func (a *desktopApp) openMainWindow(started *localapp.Runtime) {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:           "regyre",
+		Width:           1280,
+		Height:          840,
+		MinWidth:        900,
+		MinHeight:       600,
+		StateKey:        "main",
+		Hidden:          true,
+		BackgroundColor: "light-dark(#f6f1e7, #1b1712)",
+		URL:             started.Origin + "/",
+	})
+
+	a.mu.Lock()
+	a.mainWin = win
+	a.mu.Unlock()
+
+	_ = win.SetIcon(logo.AppIconPNG)
+	if runtime.GOOS == "darwin" {
+		_ = mygo.App.Dock.SetIcon(logo.AppIconPNG)
+	}
+	a.attachWebViewHandlers(win)
+
+	win.OnReadyToShow(func() {
+		win.Show()
+	})
+	win.OnClose(func(e *mygo.CloseEvent) {
+		switch a.lifecycle.OnMainWindowClose(a.currentConfig().CloseBehavior) {
+		case CloseActionHide:
+			e.PreventDefault()
+			win.Hide()
+		case CloseActionQuit:
+			mygo.App.Quit()
+		case CloseActionAllow:
+		}
+	})
+	win.OnClosed(func() {
+		a.mu.Lock()
+		if a.mainWin == win {
+			a.mainWin = nil
+		}
+		a.mu.Unlock()
+	})
+}
+
+func (a *desktopApp) startWithRuntime(started *localapp.Runtime) {
+	a.mu.Lock()
+	a.rt = started
+	hasTray := a.tray != nil
+	a.mu.Unlock()
+
+	log.Printf("regyre-desktop listening at %s (fallback=%v)", started.Origin, started.PortFallback)
+	log.Printf("regyre-desktop mcp at %s", started.MCPURL)
+	log.Printf("regyre-desktop database: %s", started.SQLitePath)
+	a.watchRuntimeErr(started)
+
+	if !hasTray {
+		a.initTray()
+	} else {
+		a.refreshTrayMenu()
+	}
+	a.openMainWindow(started)
 }
 
 func parseArgs(args []string) (showVersion bool, err error) {
@@ -119,7 +184,7 @@ func main() {
 		if !mygo.WebViewAvailable() {
 			log.Printf("regyre-desktop: system WebView runtime is unavailable")
 			go func() {
-				mygo.Dialog.Error("regyre", "System WebView runtime is unavailable. Please install Microsoft Edge WebView2 (Windows) or WebKitGTK 6.0 (Linux).")
+				mygo.Dialog.Error("regyre", "未检测到可用的系统 WebView 运行时。\n\nWindows 请安装 Microsoft Edge WebView2 Runtime；\nLinux 请安装 GTK 4.14+ 与 WebKitGTK 6.0。")
 				mygo.App.Quit()
 			}()
 			return
@@ -128,6 +193,45 @@ func main() {
 		started, err := localapp.Start(context.Background(), initialCfg.LocalAppOptions())
 		if err != nil {
 			log.Printf("regyre-desktop: start local server failed: %v", err)
+			if errors.Is(err, localapp.ErrPortInUse) {
+				go func() {
+					res, msgErr := mygo.Dialog.Message(mygo.MessageOptions{
+						Type:          mygo.MessageWarning,
+						Title:         "regyre",
+						Message:       fmt.Sprintf("固定端口 %d 已被占用", initialCfg.Port),
+						Detail:        "可临时改用空闲端口启动（不修改当前固定端口配置）、打开设置调整端口，或退出程序。",
+						Buttons:       []string{"临时改用空闲端口启动", "打开设置…", "退出"},
+						DefaultButton: 0,
+						CancelButton:  2,
+					})
+					mygo.App.WhenReady(func() {
+						if msgErr != nil || res.Button == 2 {
+							mygo.App.Quit()
+							return
+						}
+						if res.Button == 1 {
+							app.initTray()
+							app.openSettingsWindow()
+							return
+						}
+						fallbackRT, fbErr := localapp.Start(context.Background(), localapp.Options{
+							Port:       initialCfg.Port,
+							PortMode:   localapp.PortModeAuto,
+							SQLitePath: initialCfg.SQLitePath,
+						})
+						if fbErr != nil {
+							log.Printf("regyre-desktop: fallback start failed: %v", fbErr)
+							go func() {
+								mygo.Dialog.Error("regyre", fmt.Sprintf("Failed to start local server: %v", fbErr))
+								mygo.App.Quit()
+							}()
+							return
+						}
+						app.startWithRuntime(fallbackRT)
+					})
+				}()
+				return
+			}
 			go func() {
 				mygo.Dialog.Error("regyre", fmt.Sprintf("Failed to start local server: %v", err))
 				mygo.App.Quit()
@@ -135,58 +239,7 @@ func main() {
 			return
 		}
 
-		app.mu.Lock()
-		app.rt = started
-		app.mu.Unlock()
-
-		log.Printf("regyre-desktop listening at %s (fallback=%v)", started.Origin, started.PortFallback)
-		log.Printf("regyre-desktop mcp at %s", started.MCPURL)
-		log.Printf("regyre-desktop database: %s", started.SQLitePath)
-		app.watchRuntimeErr(started)
-
-		app.initTray()
-
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "regyre",
-			Width:           1280,
-			Height:          840,
-			MinWidth:        900,
-			MinHeight:       600,
-			StateKey:        "main",
-			Hidden:          true,
-			BackgroundColor: "light-dark(#f6f1e7, #1b1712)",
-			URL:             started.Origin + "/",
-		})
-
-		app.mu.Lock()
-		app.mainWin = win
-		app.mu.Unlock()
-
-		_ = win.SetIcon(logo.AppIconPNG)
-		if runtime.GOOS == "darwin" {
-			_ = mygo.App.Dock.SetIcon(logo.AppIconPNG)
-		}
-
-		win.OnReadyToShow(func() {
-			win.Show()
-		})
-		win.OnClose(func(e *mygo.CloseEvent) {
-			switch app.lifecycle.OnMainWindowClose(app.currentConfig().CloseBehavior) {
-			case CloseActionHide:
-				e.PreventDefault()
-				win.Hide()
-			case CloseActionQuit:
-				mygo.App.Quit()
-			case CloseActionAllow:
-			}
-		})
-		win.OnClosed(func() {
-			app.mu.Lock()
-			if app.mainWin == win {
-				app.mainWin = nil
-			}
-			app.mu.Unlock()
-		})
+		app.startWithRuntime(started)
 	})
 
 	runErr := mygo.App.Run()
