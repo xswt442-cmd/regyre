@@ -14,17 +14,15 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/xswt442-cmd/regyre/internal/app"
 	"github.com/xswt442-cmd/regyre/internal/httpapi"
-	"github.com/xswt442-cmd/regyre/internal/mcpapi"
+	"github.com/xswt442-cmd/regyre/internal/localapp"
 	"github.com/xswt442-cmd/regyre/internal/store/postgres"
 	"github.com/xswt442-cmd/regyre/internal/store/sqlite"
 	"github.com/xswt442-cmd/regyre/web"
@@ -180,11 +178,11 @@ func openAndMigrateStore(
 		sqlitePath = strings.TrimSpace(os.Getenv("REGYRE_SQLITE_PATH"))
 	}
 	if sqlitePath == "" {
-		dir, err := os.UserConfigDir()
+		var err error
+		sqlitePath, err = localapp.DefaultSQLitePath()
 		if err != nil {
-			return nil, nil, nil, "", fmt.Errorf("locate user data directory; specify --db: %w", err)
+			return nil, nil, nil, "", fmt.Errorf("specify --db: %w", err)
 		}
-		sqlitePath = filepath.Join(dir, "regyre", "regyre.db")
 	}
 	db, err := sqlite.Open(sqlitePath)
 	if err != nil {
@@ -207,7 +205,6 @@ func buildHTTPServer(
 	webFS fs.FS,
 	listenOrigin string,
 ) *http.Server {
-	service := app.New(store)
 	origin := listenOrigin
 	var gateway *httpapi.Gateway
 	if config.Hosted {
@@ -221,21 +218,7 @@ func buildHTTPServer(
 			SessionStore:  pgStore,
 		}
 	}
-	toolServer := mcpapi.NewServerWithMode(service, origin, config.Hosted)
-	toolHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
-		return toolServer
-	}, &mcp.StreamableHTTPOptions{
-		JSONResponse:        true,
-		SessionTimeout:      15 * time.Minute,
-		MaxRequestBodyBytes: 64 << 20,
-		// The hosted gateway validates the exact origin Host before dispatching to MCP.
-		DisableLocalhostProtection: config.Hosted,
-	})
-	return &http.Server{
-		Handler:           httpapi.Handler(service, store.Ping, webFS, toolHandler, gateway),
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
+	return localapp.NewHTTPServer(store, webFS, origin, config.Hosted, gateway)
 }
 
 func runHealthcheck(ctx context.Context, args []string) error {
