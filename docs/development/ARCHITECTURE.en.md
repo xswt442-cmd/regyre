@@ -8,6 +8,8 @@ regyre is a single-maintainer chronicle workspace. Browsers read, maintain, and 
 
 Local mode is the default. One CGO-free Go binary embeds the React production build. When `DATABASE_URL` is unset, it creates a SQLite file in the user configuration directory and listens on `127.0.0.1:8080`. Local mode requires no Docker, PostgreSQL, or model provider.
 
+The desktop client lives in the isolated `desktop/` submodule. It reuses `internal/localapp` to start the loopback HTTP/MCP service in-process, loads `http://127.0.0.1:<port>/` with MyGo and the system WebView, and provides a system tray and native settings window (`desktop.json`). Root `go.mod` and the headless `cmd/regyre` binary remain free of GUI dependencies.
+
 Local mode can also use `deploy/selfhost/compose.yaml` to start the application and PostgreSQL. This template still runs with local write access, publishes the application only on the host loopback address, and keeps PostgreSQL visible only on the Compose network.
 
 Hosted mode uses a Cloudflare Worker for static pages, the maintainer session gate, MCP machine identity verification, and origin proxying. The Go service runs on a private network, listens only on loopback, and connects to PostgreSQL. Anonymous visitors can read public books. After signing in, the maintainer can read and modify every book.
@@ -35,6 +37,8 @@ flowchart LR
 | Component | Responsibility |
 | --- | --- |
 | `cmd/regyre` | Parses startup arguments and environment variables, selects a storage backend, runs migrations, and wires HTTP and MCP. |
+| `internal/localapp` | Shares local SQLite open/migrate, HTTP/MCP assembly, automatic port fallback and fixed-port conflict detection, and graceful shutdown between CLI and desktop. |
+| `desktop` | Isolated Go submodule providing the MyGo WebView shell, single-instance lock, system tray, native settings window, and external-link/export adapters. |
 | `internal/app` | Applies book, branch, event, visibility, revision, archive, pagination, concurrency, and idempotency rules. |
 | `internal/store/sqlite` | Implements SQLite transactions and migrations with a pure Go driver. |
 | `internal/store/postgres` | Implements the same storage interface and migrations with PostgreSQL. |

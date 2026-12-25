@@ -2,7 +2,7 @@
 
 [English](DEPLOYMENT.en.md)
 
-regyre 有本地单二进制和私有托管两种部署形态。两种形态使用同一套 Go 领域服务，区别在存储后端、静态资源来源和访问边界。
+regyre 提供本地单二进制、桌面客户端和私有托管三种运行形态。它们共用同一套 Go 领域服务，区别在存储后端、桌面外壳、静态资源来源和访问边界。
 
 ## 本地单二进制
 
@@ -30,6 +30,22 @@ regyre 有本地单二进制和私有托管两种部署形态。两种形态使�
 本地二进制内嵌 Web 产物。构建时先执行 `npm --prefix web run build`，再用 `CGO_ENABLED=0` 构建 Go 程序。启动日志会列出监听地址、MCP 地址和数据库位置。
 
 `regyre migrate` 执行迁移后退出。正常启动也会在监听前执行同一组迁移。托管模式下运行 `regyre migrate` 只需提供 `REGYRE_MODE=hosted` 和 `DATABASE_URL`，无需 HTTP 监听或维护者认证变量。
+
+## 桌面客户端
+
+桌面客户端使用独立子模块 `desktop/` 构建，不依赖 CGO，启动后复用默认 SQLite 路径和本地 loopback HTTP/MCP 服务：
+
+- Windows：`regyre-desktop-v0.0.4-windows-amd64.exe` 直接双击启动，无控制台窗口。
+- Linux：`regyre-desktop-v0.0.4-linux-amd64.AppImage` 授予执行权限后运行，需系统提供 GTK 4.14+ 与 WebKitGTK 6.0（Ubuntu/Debian `libwebkitgtk-6.0-4`、Fedora `webkitgtk6.0`、Arch `webkitgtk-6.0`）。
+
+客户端支持 `--version` 输出版本号并退出。配置文件位于用户配置目录的 `regyre/desktop.json`（与默认 `regyre.db` 同目录）：
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `port` | `8080` | 目标监听端口（1–65535）。 |
+| `portMode` | `"auto"` | `"auto"` 遇占用自动回退空闲端口；`"fixed"` 遇占用弹窗提示。 |
+| `sqlitePath` | `""` | 空值表示使用默认路径，也可指定自定义 `.db` 文件。 |
+| `closeBehavior` | `"minimize_to_tray"` | `"minimize_to_tray"` 关窗隐藏并保持 `/mcp` 在线；`"quit"` 关窗直接退出。 |
 
 ## 本地容器
 

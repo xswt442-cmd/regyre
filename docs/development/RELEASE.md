@@ -2,12 +2,12 @@
 
 ## 准备候选版本
 
-在 `dev` 维护 Web 和 Worker 的 `package.json` 及对应锁文件，以及 [MCP 服务实现](../../internal/mcpapi/server.go) 中的版本号。将 [CHANGELOG](../../CHANGELOG.md) 中的实际变化归入唯一的版本章节，日期使用发布日，简体中文在前、英文在后。检查两种语言的内容和顺序，并按 [工程指南](../../AGENTS.md#verify) 执行验证。
+在 `dev` 维护 Web 和 Worker 的 `package.json` 及对应锁文件、[MCP 服务实现](../../internal/mcpapi/server.go) 与 [桌面入口](../../desktop/main.go) 中的版本号。将 [CHANGELOG](../../CHANGELOG.md) 中的实际变化归入唯一的版本章节，日期使用发布日，简体中文在前、英文在后。检查两种语言的内容和顺序，并按 [工程指南](../../AGENTS.md#verify) 执行验证。
 
 以下命令以 Bash 为例，打包与烟测仅依赖 Go 和 Node.js：
 
 ```sh
-tag=v0.0.3
+tag=v0.0.4
 node scripts/release.mjs "$tag"
 node scripts/package.mjs linux windows
 node scripts/release.mjs "$tag" --assets dist
@@ -38,7 +38,7 @@ node scripts/smoke.mjs dist/regyre-"$tag"-linux-amd64
 
 ### 验收正式下载
 
-匿名访问仓库和 Release 页面，确认标题、正文、正式状态、Tag 指向和三个资产（`regyre-<tag>-linux-amd64`、`regyre-<tag>-windows-amd64.exe`、`SHA256SUMS`）。将资产下载到新目录，执行 `sha256sum -c SHA256SUMS` 或使用 PowerShell `Get-FileHash` 逐项比对，分别在两个平台执行 `node scripts/smoke.mjs` 复测。程序未签名，哈希只用于检查完整性。
+匿名访问仓库和 Release 页面，确认标题、正文、正式状态、Tag 指向和五个资产（`regyre-<tag>-linux-amd64`、`regyre-<tag>-windows-amd64.exe`、`regyre-desktop-<tag>-windows-amd64.exe`、`regyre-desktop-<tag>-linux-amd64.AppImage`、`SHA256SUMS`）。将资产下载到新目录，执行 `sha256sum -c SHA256SUMS` 或使用 PowerShell `Get-FileHash` 逐项比对，分别在两个平台执行 `node scripts/smoke.mjs` 复测无头程序，并核对桌面客户端 `--version` 输出。程序未签名，哈希只用于检查完整性。
 
 ## 失败与恢复
 

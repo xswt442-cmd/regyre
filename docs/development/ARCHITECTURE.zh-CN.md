@@ -8,6 +8,8 @@ regyre 是单维护者的史书工作区。浏览器负责阅读、维护和关�
 
 本地模式是默认形态。一个无 CGO 的 Go 二进制内嵌 React 构建产物，未设置 `DATABASE_URL` 时在用户配置目录创建 SQLite 文件，默认监听 `127.0.0.1:8080`。本地模式不依赖 Docker、PostgreSQL 或模型提供商。
 
+桌面客户端位于独立子模块 `desktop/`，复用 `internal/localapp` 在进程内启动本地 loopback HTTP/MCP 服务，用 MyGo 与系统 WebView 直接加载 `http://127.0.0.1:<port>/`，并提供系统托盘常驻与原生设置小窗（配置保存在 `desktop.json`）。根 `go.mod` 与无头 `cmd/regyre` 不引入任何 GUI 依赖。
+
 本地模式也可以使用 `deploy/selfhost/compose.yaml` 启动应用和 PostgreSQL。该模板仍以本地写入权限运行，只把应用发布到宿主机回环地址，PostgreSQL 仅在 Compose 网络内可见。
 
 托管模式使用 Cloudflare Worker 提供静态页面、维护者会话门禁、MCP 机器身份校验和回源代理。Go 服务位于私有网络，只监听回环地址并连接 PostgreSQL。匿名访客可读取公开史书，维护者登录后可读取和修改全部史书。
@@ -35,6 +37,8 @@ flowchart LR
 | 组件 | 职责 |
 | --- | --- |
 | `cmd/regyre` | 解析启动参数和环境变量，选择存储后端，执行迁移，装配 HTTP 与 MCP 服务。 |
+| `internal/localapp` | 封装本地 SQLite 打开与迁移、HTTP/MCP 服务装配、端口自动回退与固定端口冲突判定、以及优雅停机，供 CLI 与桌面端共用。 |
+| `desktop` | 独立 Go 子模块，提供 MyGo WebView 桌面壳、单实例锁、系统托盘、原生设置小窗与外链/导出适配。 |
 | `internal/app` | 执行史书、分支、事件、可见性、修订、归档、分页、并发和幂等规则。 |
 | `internal/store/sqlite` | 使用纯 Go 驱动实现 SQLite 事务和迁移。 |
 | `internal/store/postgres` | 使用 PostgreSQL 实现同一存储接口和迁移。 |
