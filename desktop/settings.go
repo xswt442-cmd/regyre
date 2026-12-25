@@ -321,7 +321,9 @@ func (a *desktopApp) openSettingsWindow() {
 					}
 					if restarted && activeRT != nil {
 						a.watchRuntimeErr(activeRT)
-						if mainWin != nil && mainWin.Page() != nil {
+						if mainWin == nil {
+							a.openMainWindow(activeRT)
+						} else if mainWin.Page() != nil {
 							mainWin.Page().LoadURL(activeRT.Origin + "/")
 						}
 					}
