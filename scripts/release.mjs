@@ -16,6 +16,8 @@ for (const dir of ["web", "deploy/worker"]) {
 }
 const mcpVersionPattern = new RegExp(`Version:\\s*"${version.replaceAll(".", "\\.")}"`);
 assert.match(read("internal/mcpapi/server.go"), mcpVersionPattern, "MCP version mismatch");
+const desktopVersionPattern = new RegExp(`var version = "${version.replaceAll(".", "\\.")}"`);
+assert.match(read("desktop/main.go"), desktopVersionPattern, "Desktop version mismatch");
 const inlineScriptMatch = read("web/index.html").match(/<script>([\s\S]*?)<\/script>/);
 assert.ok(inlineScriptMatch, "Missing inline FOUC script in web/index.html");
 const inlineScriptHash = createHash("sha256").update(inlineScriptMatch[1], "utf8").digest("base64");
@@ -61,6 +63,6 @@ console.log(`# regyre ${tag}`);
 for (const i of [1, 3]) {
   console.log(`\n### ${parts[i]}\n\n${parts[i+1].trim()}`);
   if (links) console.log(i === 1
-    ? `\n**下载与校验**\n\n${links}\n\n程序未签名。用 \`sha256sum\` 或 PowerShell 的 \`Get-FileHash\` 核对 SHA256SUMS。Linux 下载后先用 \`chmod +x\` 授予执行权限，启动后打开 http://127.0.0.1:8080/。`
-    : `\n**Download and verify**\n\n${links}\n\nThe binaries are unsigned. Check SHA256SUMS with \`sha256sum\` or PowerShell \`Get-FileHash\`. On Linux, grant execute permission with \`chmod +x\`. Run the binary and open http://127.0.0.1:8080/.`);
+    ? `\n**下载与校验**\n\n${links}\n\n程序未签名。用 \`sha256sum\` 或 PowerShell 的 \`Get-FileHash\` 核对 SHA256SUMS。\n- 无头程序：Linux 下载后先用 \`chmod +x\` 授予执行权限，启动后打开 http://127.0.0.1:8080/。\n- 桌面客户端：Windows 可直接双击运行（无控制台窗口）；Linux 下载 \`.AppImage\` 后用 \`chmod +x\` 授予执行权限，需系统提供 GTK 4.14+ 与 WebKitGTK 6.0。`
+    : `\n**Download and verify**\n\n${links}\n\nThe binaries are unsigned. Check SHA256SUMS with \`sha256sum\` or PowerShell \`Get-FileHash\`.\n- Headless binaries: on Linux, grant execute permission with \`chmod +x\`, run the binary, and open http://127.0.0.1:8080/.\n- Desktop clients: launch the Windows \`.exe\` directly (no console window); on Linux, run \`chmod +x\` on the \`.AppImage\` (requires system GTK 4.14+ and WebKitGTK 6.0).`);
 }

@@ -39,7 +39,7 @@ func NewServerWithMode(service *app.Service, origin string, hosted bool) *mcp.Se
 		Name:        "regyre",
 		Title:       "regyre",
 		Description: description,
-		Version:     "0.0.3",
+		Version:     "0.0.4",
 	}, &mcp.ServerOptions{
 		Instructions: "Start with list_books or create_book. Read branch context before appending or changing data. Supply the revision returned by the first read, reuse snapshot cursors for pagination, and retry an append only with the same operationId and exact arguments.",
 	})
